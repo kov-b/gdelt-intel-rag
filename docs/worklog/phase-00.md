@@ -28,3 +28,17 @@
 - **Difficulties:** none.
 - **Decisions:** Marked both `ADR-000` and `ADR-001` as `proposed` per `.agents/workflows/adr.md` so the human reviewer promotes them to `accepted`.
 - **Next:** Configure the Python 3.12 `uv` project, `pyproject.toml`, and `Makefile` in Step 0.3.
+
+### Step 0.3 — Python project · 2026-12-09 03:00 UTC · commit pending
+- **Why:** Set up the `uv`-managed Python 3.12 package layout (`src/gdelt_intel/`), strict linting/typing gates (`ruff` + `mypy --strict`), pytest markers, and `Makefile` (§P0.3).
+- **What I did:**
+  - Created `.python-version` (`3.12`), `pyproject.toml` (only Phase 0 dependencies + dev tools), `README.md` stub (required by hatchling build metadata), `src/gdelt_intel/__init__.py`, `src/gdelt_intel/py.typed`, and `Makefile`.
+  - Ran `uv sync` to resolve and lock dependencies into `uv.lock`.
+  - Verified `scripts/privacy_check.py`, `ruff check`, `ruff format --check`, and `mypy --strict src`.
+- **Inputs:** Python 3.12.4, `uv 0.13.1`, Phase 0 dependency list from `§P0.3`.
+- **Outputs:** `.python-version`, `pyproject.toml`, `uv.lock`, `README.md`, `Makefile`, `src/gdelt_intel/__init__.py`, `src/gdelt_intel/py.typed`.
+- **Results:** `ruff check`, `ruff format --check`, `mypy --strict src` (`1` source file), and `scripts/privacy_check.py` (`46` candidate files) all passed.
+- **How much / how fast:** `51` resolved packages (`49` installed into `.venv`).
+- **Difficulties:** `hatchling` build metadata required `README.md` to exist; added a minimal Phase 0 `README.md` stub (with zero untagged metrics) and re-ran `uv sync` cleanly.
+- **Decisions:** Added `/Applications/Docker.app/Contents/Resources/bin` to `PATH` inside `Makefile` so `docker compose` works reliably across macOS shells.
+- **Next:** Configure local PostgreSQL + pgvector and Redis containers, roles, and idle RAM measurement in Step 0.4.
