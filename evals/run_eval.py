@@ -46,12 +46,21 @@ from evals.schemas import (
     JudgeVerdictRecord,
     PerQueryRecord,
 )
-from evals.stats import bootstrap_mean_ci, wilson_ci, zero_event_upper_bound
+from evals.stats import (
+    bootstrap_mean_ci,
+    exact_mcnemar_p,
+    paired_bootstrap_delta_ci,
+    wilson_ci,
+    zero_event_upper_bound,
+)
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.config import Settings
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
 from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
+from gdelt_intel.pipelines.hybrid_rag import HybridRAGPipeline
 from gdelt_intel.pipelines.naive import NaivePipelineOutput, NaiveRAGPipeline
+from gdelt_intel.retrieval.budget import ContextBudgetPacker
+from gdelt_intel.retrieval.reranker import CrossEncoderReranker
 
 
 def _git_sha_short() -> str:
@@ -149,6 +158,17 @@ def _compute_report(
     total_lats = [float(r.stage_latency_ms.get("total", 0.0)) for r in records]
     embed_lats = [float(r.stage_latency_ms.get("embed", 0.0)) for r in records]
     dense_lats = [float(r.stage_latency_ms.get("dense", 0.0)) for r in records]
+    fts_lats = [
+        float(r.stage_latency_ms.get("fts", 0.0)) for r in records if "fts" in r.stage_latency_ms
+    ]
+    rrf_lats = [
+        float(r.stage_latency_ms.get("rrf", 0.0)) for r in records if "rrf" in r.stage_latency_ms
+    ]
+    rerank_lats = [
+        float(r.stage_latency_ms.get("rerank", 0.0))
+        for r in records
+        if float(r.stage_latency_ms.get("rerank", 0.0)) > 0.0
+    ]
     llm_lats = [float(r.stage_latency_ms.get("llm", 0.0)) for r in records]
 
     in_toks = [float(r.generation_usage.input_tokens) for r in records]
@@ -200,6 +220,18 @@ def _compute_report(
             )
         by_category[cat] = entry
 
+    by_stage: dict[str, Any] = {
+        "embed": latency_percentiles(embed_lats),
+        "dense": latency_percentiles(dense_lats),
+        "llm": latency_percentiles(llm_lats),
+    }
+    if fts_lats:
+        by_stage["fts"] = latency_percentiles(fts_lats)
+    if rrf_lats:
+        by_stage["rrf"] = latency_percentiles(rrf_lats)
+    if rerank_lats:
+        by_stage["rerank"] = latency_percentiles(rerank_lats)
+
     summary = EvalMetricsSummary(
         recall_at_5=round(sum(r5_vals) / max(1, len(r5_vals)), 6),
         recall_at_20=round(sum(r20_vals) / max(1, len(r20_vals)), 6),
@@ -220,11 +252,7 @@ def _compute_report(
         rbac_upper_bound_95=zero_event_upper_bound(max(1, rbac_n)),
         latency_ms={
             **latency_percentiles(total_lats),
-            "by_stage": {
-                "embed": latency_percentiles(embed_lats),
-                "dense": latency_percentiles(dense_lats),
-                "llm": latency_percentiles(llm_lats),
-            },
+            "by_stage": by_stage,
         },
         tokens={
             "input_mean": round(sum(in_toks) / max(1, len(in_toks)), 2),
@@ -284,15 +312,80 @@ def _compute_report(
     )
 
 
+def compute_paired_comparison(
+    baseline_per_query_path: Path,
+    candidate_records: list[PerQueryRecord],
+) -> dict[str, Any]:
+    """Compute paired bootstrap delta CIs and exact McNemar Hit@5 vs a baseline JSONL."""
+    base_rows = [
+        PerQueryRecord.model_validate_json(line)
+        for line in baseline_per_query_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    base_by_qid = {r.qid: r for r in base_rows}
+    matched_pairs = [
+        (base_by_qid[r.qid], r)
+        for r in candidate_records
+        if r.qid in base_by_qid and r.category in ANSWERABLE_CATEGORIES
+    ]
+    if not matched_pairs:
+        return {"baseline_file": str(baseline_per_query_path), "matched_answerable_n": 0}
+
+    b_r5 = [b.recall_at_5 or 0.0 for b, _ in matched_pairs]
+    c_r5 = [c.recall_at_5 or 0.0 for _, c in matched_pairs]
+    b_mrr = [b.mrr_at_10 or 0.0 for b, _ in matched_pairs]
+    c_mrr = [c.mrr_at_10 or 0.0 for _, c in matched_pairs]
+    b_corr = [
+        1.0 if (b.correctness and b.correctness.passed and not b.abstained) else 0.0
+        for b, _ in matched_pairs
+    ]
+    c_corr = [
+        1.0 if (c.correctness and c.correctness.passed and not c.abstained) else 0.0
+        for _, c in matched_pairs
+    ]
+    b_hit = [(b.hit_at_5 or 0.0) >= 1.0 for b, _ in matched_pairs]
+    c_hit = [(c.hit_at_5 or 0.0) >= 1.0 for _, c in matched_pairs]
+
+    d_r5, r5_lo, r5_hi = paired_bootstrap_delta_ci(b_r5, c_r5)
+    d_mrr, mrr_lo, mrr_hi = paired_bootstrap_delta_ci(b_mrr, c_mrr)
+    d_corr, corr_lo, corr_hi = paired_bootstrap_delta_ci(b_corr, c_corr)
+    mcnemar_hit5_p = exact_mcnemar_p(b_hit, c_hit)
+
+    fail_to_pass = [
+        c.qid for b, c in matched_pairs if (b.hit_at_5 or 0.0) < 1.0 and (c.hit_at_5 or 0.0) >= 1.0
+    ]
+    pass_to_fail = [
+        c.qid for b, c in matched_pairs if (b.hit_at_5 or 0.0) >= 1.0 and (c.hit_at_5 or 0.0) < 1.0
+    ]
+
+    return {
+        "baseline_file": str(baseline_per_query_path),
+        "matched_answerable_n": len(matched_pairs),
+        "recall_at_5_delta": d_r5,
+        "recall_at_5_ci95": [r5_lo, r5_hi],
+        "mrr_at_10_delta": d_mrr,
+        "mrr_at_10_ci95": [mrr_lo, mrr_hi],
+        "answer_correctness_delta": d_corr,
+        "answer_correctness_ci95": [corr_lo, corr_hi],
+        "hit_at_5_mcnemar_p": mcnemar_hit5_p,
+        "hit_at_5_fail_to_pass_count": len(fail_to_pass),
+        "hit_at_5_pass_to_fail_count": len(pass_to_fail),
+        "hit_at_5_fail_to_pass_qids": fail_to_pass[:10],
+        "hit_at_5_pass_to_fail_qids": pass_to_fail[:10],
+    }
+
+
 async def run_evaluation(
     *,
     settings: Settings,
+    pipeline_version: str = "v0.1",
     split: str,
     snapshot_id: str,
     dataset_dir: Path,
     results_dir: Path,
     limit: int | None = None,
     judge_validation_path: Path | None = None,
+    baseline_per_query_path: Path | None = None,
     embedder: EmbedderProtocol | None = None,
     gen_llm: LLMClient | None = None,
     judge_llm: LLMClient | None = None,
@@ -324,12 +417,53 @@ async def run_evaluation(
     judge_model_id = settings.judge_model or settings.llm_model
     active_judge_llm = judge_llm or build_llm_client(settings, model_override=judge_model_id)
 
-    pipeline = NaiveRAGPipeline(
-        embedder=active_embedder,
-        llm=active_gen_llm,
-        top_k=5,
-        candidate_top_k=20,
-    )
+    pipeline: NaiveRAGPipeline | HybridRAGPipeline
+    if pipeline_version == "v0.1":
+        pipeline = NaiveRAGPipeline(
+            embedder=active_embedder,
+            llm=active_gen_llm,
+            top_k=5,
+            candidate_top_k=20,
+        )
+        run_slug = "v0.1_naive_dense"
+        retrieval_mode = "dense_hnsw"
+    elif pipeline_version == "v0.2a":
+        pipeline = HybridRAGPipeline(
+            embedder=active_embedder,
+            llm=active_gen_llm,
+            version="v0.2a",
+            top_k=5,
+            candidate_top_k=20,
+            rrf_k=60,
+            use_query_parser=True,
+        )
+        run_slug = "v0.2a_hybrid_rrf"
+        retrieval_mode = "hybrid_rrf_k60"
+    elif pipeline_version == "v0.2b":
+        reranker = CrossEncoderReranker(
+            model_name=settings.reranker_model,
+            cache_dir=settings.fastembed_cache_dir,
+        )
+        packer = ContextBudgetPacker(
+            max_tokens=settings.harness_max_context_tokens,
+            tokenizer_cache_dir=settings.fastembed_cache_dir,
+        )
+        pipeline = HybridRAGPipeline(
+            embedder=active_embedder,
+            llm=active_gen_llm,
+            version="v0.2b",
+            top_k=5,
+            candidate_top_k=20,
+            rrf_k=60,
+            use_query_parser=True,
+            reranker=reranker,
+            budget_packer=packer,
+            max_context_tokens=settings.harness_max_context_tokens,
+        )
+        run_slug = "v0.2b_hybrid_rerank"
+        retrieval_mode = "hybrid_rrf_rerank_bge_base"
+    else:
+        raise ValueError(f"Unsupported pipeline version: {pipeline_version!r}")
 
     doc_total = await asyncio.to_thread(corpus_doc_count_from_manifest)
     corpus_stats = {"n_docs": doc_total, "n_chunks": doc_total}
@@ -481,12 +615,12 @@ async def run_evaluation(
 
     ts = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
     split_tag = "" if split == "test" else f"_{split}"
-    run_id = f"v0.1_naive_dense{split_tag}__{ts}"
+    run_id = f"{run_slug}{split_tag}__{ts}"
     per_query_rel = f"evals/results/per_query/{run_id}.jsonl"
 
     report = _compute_report(
         run_id=run_id,
-        pipeline_version="v0.1",
+        pipeline_version=pipeline_version,
         split=split,
         snapshot_id=snapshot_id,
         dataset_sha=dataset_sha,
@@ -498,6 +632,13 @@ async def run_evaluation(
         records=records,
         per_query_rel_path=per_query_rel,
     )
+    report.config["retrieval"]["mode"] = retrieval_mode
+    if baseline_per_query_path is not None and await asyncio.to_thread(
+        baseline_per_query_path.is_file
+    ):
+        report.paired_vs = await asyncio.to_thread(
+            compute_paired_comparison, baseline_per_query_path, records
+        )
 
     def _persist() -> None:
         results_dir.mkdir(parents=True, exist_ok=True)
@@ -515,7 +656,7 @@ async def run_evaluation(
         idx_data.append(
             {
                 "run_id": run_id,
-                "version": "v0.1",
+                "version": pipeline_version,
                 "split": split,
                 "snapshot_id": snapshot_id,
                 "created_at": report.created_at,
@@ -541,25 +682,28 @@ def corpus_doc_count_from_manifest() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run reproducible RAG evaluation suite.")
-    parser.add_argument("--pipeline", choices=["v0.1"], default="v0.1")
+    parser.add_argument("--pipeline", choices=["v0.1", "v0.2a", "v0.2b"], default="v0.1")
     parser.add_argument("--split", choices=["dev", "test"], required=True)
     parser.add_argument("--snapshot", default="snap_20261209")
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--dataset-dir", type=Path, default=Path("evals/datasets/golden_v1.0.0"))
     parser.add_argument("--results-dir", type=Path, default=Path("evals/results"))
     parser.add_argument("--judge-validation", type=Path, default=None)
+    parser.add_argument("--baseline-per-query", type=Path, default=None)
     args = parser.parse_args(argv)
 
     settings = Settings()
     report = asyncio.run(
         run_evaluation(
             settings=settings,
+            pipeline_version=args.pipeline,
             split=args.split,
             snapshot_id=args.snapshot,
             dataset_dir=args.dataset_dir,
             results_dir=args.results_dir,
             limit=args.limit,
             judge_validation_path=args.judge_validation,
+            baseline_per_query_path=args.baseline_per_query,
         )
     )
     print(report.model_dump_json(indent=2))

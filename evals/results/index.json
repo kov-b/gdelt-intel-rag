@@ -20,5 +20,27 @@
     "answer_correctness": 0.330769,
     "rbac_leak_count": 0,
     "superseded_by": null
+  },
+  {
+    "run_id": "v0.2a_hybrid_rrf_dev__2026-12-09T21-48-08Z",
+    "version": "v0.2a",
+    "split": "dev",
+    "snapshot_id": "snap_20261209",
+    "created_at": "2026-12-09T21:48:08Z",
+    "recall_at_5": 0.464286,
+    "answer_correctness": 0.285714,
+    "rbac_leak_count": 0,
+    "superseded_by": null
+  },
+  {
+    "run_id": "v0.2a_hybrid_rrf__2026-12-09T21-51-27Z",
+    "version": "v0.2a",
+    "split": "test",
+    "snapshot_id": "snap_20261209",
+    "created_at": "2026-12-09T21:51:28Z",
+    "recall_at_5": 0.446154,
+    "answer_correctness": 0.292308,
+    "rbac_leak_count": 0,
+    "superseded_by": null
   }
 ]
