@@ -88,3 +88,17 @@
 - **Difficulties:** Initial `[src:...]` regex `[^\]]+` terminated early on list-index brackets such as `containers[0].mem_mib`; updated `CLAIM_RE`, `SRC_TAG_RE`, and `strip_file` to `(?:[^\[\]]|\[\d+\])+` so indexed paths verify and strip cleanly.
 - **Decisions:** Exempted `"95% CI"`, `"95% upper bound"`, and `"95% confidence"` inside `claims.py lint` per `docs/templates/claims_syntax.md`.
 - **Next:** Configure SHA-pinned GitHub Actions CI (`.github/workflows/ci.yml`) and `scripts/gates/phase_0.sh` in Step 0.7.
+
+### Step 0.7 — CI workflow and Phase 0 gate · 2026-12-09 03:21 UTC · commit pending
+- **Why:** Automate continuous verification with SHA-pinned GitHub Actions (Postgres + Redis service containers, privacy guard, lint, strict mypy, tests, claims check, gitleaks, pip-audit) and implement `scripts/gates/phase_0.sh` (§P0.7).
+- **What I did:**
+  - Resolved full 40-character commit SHAs for `actions/checkout`, `astral-sh/setup-uv`, and `gitleaks/gitleaks-action` and authored `.github/workflows/ci.yml`.
+  - Implemented `scripts/gates/phase_0.sh` to validate container health, run `make check`, run `test_claims.py`, launch `uvicorn` on port `18080`, exercise `/health` and `/whoami` (authorized and unauthorized), save `reports/env/phase0_smoke.json`, rebuild `docs/metrics_ledger.md`, verify claims, and run `gitleaks`.
+  - Ran `make gate P=0` and `pip-audit` locally.
+- **Inputs:** `.github/workflows/ci.yml`, `scripts/gates/phase_0.sh`, `db/init_db.sh`.
+- **Outputs:** `.github/workflows/ci.yml`, `scripts/gates/phase_0.sh`, `reports/env/phase0_smoke.json`, updated `docs/metrics_ledger.md`.
+- **Results:** `make gate P=0` passed (`39` tests, `94.02%` coverage); live smoke `/health` returned 200 [src:reports/env/phase0_smoke.json#health_status_code] in 27.03 ms [src:reports/env/phase0_smoke.json#health_latency_ms], `/whoami` with valid ES256 token returned 200 [src:reports/env/phase0_smoke.json#whoami_auth_status_code] in 34.88 ms [src:reports/env/phase0_smoke.json#whoami_latency_ms], `/whoami` without token returned 401 [src:reports/env/phase0_smoke.json#whoami_unauth_status_code]; `gitleaks` (`0` leaks across `7` commits) and `pip-audit` (`0` vulnerabilities) passed.
+- **How much / how fast:** `39` tests completed in `1.09` s; live smoke `/health` + `/whoami` completed under `35` ms each.
+- **Difficulties:** none.
+- **Decisions:** Used `gitleaks/gitleaks-action` pinned by commit SHA and `uv run --with pip-audit pip-audit` in CI rather than adding security scanners as runtime dependencies.
+- **Next:** Capture the environment snapshot (`reports/env/phase0_env.json`), update `ADR-001`, and complete the Phase 0 gate & Engineering Log / Learning Note in Step 0.8.

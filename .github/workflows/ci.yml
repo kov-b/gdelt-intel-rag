@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "phase-*"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: change_me_superuser
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=15
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "6379:6379"
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    env:
+      APP_ENV: ci
+      POSTGRES_PASSWORD: change_me_superuser
+      APP_OWNER_PASSWORD: change_me_owner
+      APP_WRITER_PASSWORD: change_me_writer
+      APP_READER_PASSWORD: change_me_reader
+      APP_CHECKPOINT_PASSWORD: change_me_ckpt
+      APP_AUDITOR_PASSWORD: change_me_auditor
+      APP_MAINT_PASSWORD: change_me_maint
+      DATABASE_URL: postgresql://app_reader:change_me_reader@127.0.0.1:5432/gdelt_rag_live
+      DATABASE_URL_WRITER: postgresql://app_writer:change_me_writer@127.0.0.1:5432/gdelt_rag_live
+      DATABASE_URL_OWNER: postgresql://app_owner:change_me_owner@127.0.0.1:5432/gdelt_rag_live
+      EVAL_DATABASE_URL: postgresql://app_reader:change_me_reader@127.0.0.1:5432/gdelt_rag_eval
+      CHECKPOINT_DATABASE_URL: postgresql://app_checkpoint:change_me_ckpt@127.0.0.1:5432/gdelt_rag_live
+      DATABASE_URL_MAINT: postgresql://app_maint:change_me_maint@127.0.0.1:5432/gdelt_rag_live
+      REDIS_URL: redis://127.0.0.1:6379/0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv and Python 3.12
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Initialize PostgreSQL roles and databases
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGPASSWORD: change_me_superuser
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          bash db/init_db.sh
+
+      - name: Privacy guard
+        run: uv run python scripts/privacy_check.py
+
+      - name: Ruff lint and format check
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Mypy strict check
+        run: uv run mypy --strict src
+
+      - name: Pytest with coverage
+        run: uv run pytest --cov=gdelt_intel --cov-fail-under=85 -q
+
+      - name: Verify Markdown claims
+        run: |
+          shopt -s nullglob
+          MD_FILES=(docs/worklog/*.md docs/scoping.md docs/metrics_ledger.md docs/engineering_log.md docs/adr/*.md docs/learning/*.md)
+          uv run python scripts/claims.py verify "${MD_FILES[@]}"
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Dependency audit (pip-audit)
+        run: uv run --with pip-audit pip-audit
