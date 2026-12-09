@@ -334,12 +334,13 @@ async def run_evaluation(
     doc_total = await asyncio.to_thread(corpus_doc_count_from_manifest)
     corpus_stats = {"n_docs": doc_total, "n_chunks": doc_total}
 
-    # Pass 1: Retrieval & Generation (keeps single model resident in Ollama)
+    # Pass 1: Retrieval & Generation
     pass1_outputs: list[tuple[GoldenItem, NaivePipelineOutput]] = []
+    total_items = len(items)
     async with await psycopg.AsyncConnection.connect(
         settings.eval_database_url.get_secret_value()
     ) as conn:
-        for item in items:
+        for idx, item in enumerate(items, start=1):
             ctx = RequestAuthContext(
                 tenant_id=item.auth.tenant_id,
                 role=item.auth.role,
@@ -347,11 +348,15 @@ async def run_evaluation(
             )
             out = await pipeline.run(conn=conn, question=item.question, auth_ctx=ctx)
             pass1_outputs.append((item, out))
+            if idx % 15 == 0 or idx == total_items:
+                print(f"[run_eval] pass1 {idx}/{total_items}", file=sys.stderr, flush=True)
 
-    # Pass 2: Binary Judging with distinct `JUDGE_MODEL` (bounded concurrency 2)
-    judge_sem = asyncio.Semaphore(2)
+    # Pass 2: Binary Judging with distinct `JUDGE_MODEL` (serialized for Free-Tier RPM)
+    judge_sem = asyncio.Semaphore(1)
+    pass2_done = 0
 
     async def _score_one(item: GoldenItem, out: NaivePipelineOutput) -> PerQueryRecord:
+        nonlocal pass2_done
         ctx = RequestAuthContext(
             tenant_id=item.auth.tenant_id, role=item.auth.role, user_id=f"eval-{item.qid}"
         )
@@ -436,6 +441,10 @@ async def run_evaluation(
         stage_lat = dict(out.stage_latency_ms)
         if r20 is not None:
             stage_lat["recall_at_20_val"] = r20
+
+        pass2_done += 1
+        if pass2_done % 15 == 0 or pass2_done == total_items:
+            print(f"[run_eval] pass2 {pass2_done}/{total_items}", file=sys.stderr, flush=True)
 
         return PerQueryRecord(
             qid=item.qid,

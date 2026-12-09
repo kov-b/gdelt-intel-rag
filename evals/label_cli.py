@@ -6,6 +6,8 @@ import argparse
 import asyncio
 import datetime as dt
 import json
+import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Any, Literal
@@ -173,11 +175,20 @@ async def validate_judge_on_labels(
     tune_preds: list[tuple[bool, bool]] = []
     held_preds: list[tuple[bool, bool]] = []
 
-    sem = asyncio.Semaphore(2)
+    sem = asyncio.Semaphore(1)
+    total_labels = len(labels)
+    done_labels = 0
 
     async def _eval_one(item: FaithfulnessLabelItem) -> tuple[str, bool, bool]:
+        nonlocal done_labels
+        cid_match = re.search(
+            r"\[([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]",
+            item.answer_text,
+            re.IGNORECASE,
+        )
+        chunk_uuid = uuid.UUID(cid_match.group(1)) if cid_match else uuid.uuid4()
         fake_chunk = RetrievedChunk(
-            chunk_id=uuid.uuid4(),
+            chunk_id=chunk_uuid,
             doc_id=uuid.uuid4(),
             tenant_id="global_public",
             access_role="public",
@@ -193,6 +204,9 @@ async def validate_judge_on_labels(
                 answer=item.answer_text,
                 retrieved_chunks=[fake_chunk],
             )
+        done_labels += 1
+        if done_labels % 10 == 0 or done_labels == total_labels:
+            print(f"[label_cli] {done_labels}/{total_labels}", file=sys.stderr, flush=True)
         return item.split_half, item.gold_faithful, verdict.supported
 
     results = await asyncio.gather(*(_eval_one(it) for it in labels))

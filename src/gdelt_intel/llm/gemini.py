@@ -92,7 +92,10 @@ class GeminiLLMClient:
                 if status not in _RETRYABLE_STATUS_CODES or attempt >= self._max_retries:
                     raise
                 if status == 429:
-                    m = re.search(r"retry in ([0-9]+(?:\.[0-9]+)?)s", str(exc), re.IGNORECASE)
+                    msg = str(exc)
+                    if "PerDay" in msg or "per day" in msg.lower():
+                        raise
+                    m = re.search(r"retry in ([0-9]+(?:\.[0-9]+)?)s", msg, re.IGNORECASE)
                     if m is not None:
                         delay = min(90.0, float(m.group(1)) + 1.5)
                     else:

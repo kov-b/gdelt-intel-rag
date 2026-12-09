@@ -221,3 +221,31 @@ async def test_ollama_client_mock_transport_and_factory(tmp_path: Path) -> None:
 
     lite35 = GeminiLLMClient(api_key="test-key", model="gemini-3.5-flash-lite")
     assert lite35._thinking_config() is None
+
+    per_day_calls = 0
+
+    class _PerDayModels:
+        async def generate_content(
+            self, *, model: str, contents: str, config: object
+        ) -> SimpleNamespace:
+            nonlocal per_day_calls
+            del model, contents, config
+            per_day_calls += 1
+            raise genai_errors.APIError(
+                429,
+                {
+                    "error": {
+                        "message": "quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+                    }
+                },
+            )
+
+    fail_fast_cli = GeminiLLMClient(
+        api_key="test-key",
+        model="gemini-3.8-flash",
+        max_retries=5,
+        client=SimpleNamespace(aio=SimpleNamespace(models=_PerDayModels())),
+    )
+    with pytest.raises(genai_errors.APIError):
+        await fail_fast_cli.generate_text(prompt="hello")
+    assert per_day_calls == 1
