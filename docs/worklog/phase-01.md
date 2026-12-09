@@ -69,3 +69,17 @@
 - **Difficulties:** none.
 - **Decisions:** Included `RENDER_VERSION` in `content_sha256` so future card-template upgrades can trigger clean re-renders without colliding with `v1` hashes.
 - **Next:** Generate deterministic synthetic tenant documents, canary tokens, unique facts, and `manifest.json` in Step 1.6.
+
+### Step 1.6 — Synthetic tenant documents · 2026-12-09 03:49 UTC · commit pending
+- **Why:** Create realistic frozen multi-tenant, multi-role enterprise fixtures with deterministic canary tokens and unique facts for exact gold labeling and zero-leakage testing (§P1.6, §S3.1(b)).
+- **What I did:**
+  - Implemented `scripts/generate_tenant_docs.py` (`seed=20261209`, `created_with: "deterministic_template_v1"`) and generated `315` Markdown documents across `acme_corp` (`150`), `beta_bank` (`150`), and `test_adversarial` (`15`), plus `data/tenant_docs/manifest.json`.
+  - Updated `docs/data_card.md` with exact document counts, synthetic disclosure, and canary rules.
+  - Added `tests/unit/test_tenant_docs.py` asserting per-tenant/role counts, canary + unique-fact presence in all `30` restricted docs, and zero canaries in non-restricted docs.
+- **Inputs:** Fixed seed `20261209`, `25` supplier/branch country profiles, `5` adversarial injection templates.
+- **Outputs:** `scripts/generate_tenant_docs.py`, `data/tenant_docs/{acme_corp,beta_bank,test_adversarial}/*.md`, `data/tenant_docs/manifest.json`, updated `docs/data_card.md`, `tests/unit/test_tenant_docs.py`.
+- **Results:** `315` docs generated (`30` restricted with `CNRY-<tenant>-<8 hex>` canaries); `test_tenant_docs.py` passed (`1` test, `0.03` s); `ruff` clean.
+- **How much / how fast:** `315` files + manifest generated and verified in under `1` s.
+- **Difficulties:** none.
+- **Decisions:** Generated tenant fixtures deterministically (`deterministic_template_v1`) per §P1.6 because `GEMINI_API_KEY` is unset in Phase 1; ~33% of tenant documents include multi-paragraph appendices so `512`-token chunking produces multi-chunk records.
+- **Next:** Implement token-aware chunking (`chunker.py`), ONNX embedding (`embedder.py`), batched idempotent loaders (`loaders.py`, `tenant_docs.py`), optional BigQuery loader (`bigquery_loader.py`), and ingestion CLI (`cli.py`) in Steps 1.7–1.8 and 1.11.

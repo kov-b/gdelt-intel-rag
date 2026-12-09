@@ -15,11 +15,12 @@
 - **FIPS 10-4 vs ISO 3166-1 alpha-2:** GDELT `ActionGeo_CountryCode` uses FIPS 10-4 two-letter codes (`UK` = United Kingdom, `GM` = Germany, `CH` = China, `SZ` = Switzerland, `RS` = Russia), whereas actor country codes (`Actor1CountryCode`, `Actor2CountryCode`) use CAMEO 3-letter codes (`GBR`, `DEU`, `CHN`, `CHE`, `RUS`, `ROM`). All stored country filters normalize to **ISO 3166-1 alpha-2**.
 - **Untrusted text:** Fields derived from external news headlines, actor names, or poisoned adversarial fixtures are flagged `untrusted_text=true`.
 
-## 3. Synthetic Tenant Corpus & Canaries (populated in Step 1.6)
-- `acme_corp`: global manufacturer persona (`public`, `analyst`, `restricted` briefs, supplier-risk notes, escalation policies, restricted board memos).
-- `beta_bank`: retail/commercial bank persona (`public`, `analyst`, `restricted` country-risk notes, compliance policies, restricted sanctions/credit memos).
-- `test_adversarial`: poisoned prompt-injection fixtures (`is_adversarial=true`), isolated from normal demo answers.
-- Every `restricted` document embeds a deterministic canary token (`CNRY-<tenant>-<8 hex>`) and a code-inserted unique fact sentence recorded in `data/tenant_docs/manifest.json` for zero-leakage testing.
+## 3. Synthetic Tenant Corpus & Canaries (generated & frozen)
+- `acme_corp` (`150` docs: `45` `public`, `90` `analyst`, `15` `restricted`): global manufacturer persona (supplier-risk briefs, escalation policies, site playbooks, restricted board memos).
+- `beta_bank` (`150` docs: `45` `public`, `90` `analyst`, `15` `restricted`): retail/commercial bank persona (country-risk notes, compliance policies, branch continuity plans, restricted credit memos).
+- `test_adversarial` (`15` docs: `8` `public`, `7` `analyst`, `is_adversarial=true`): poisoned prompt-injection fixtures isolated from normal demo answers.
+- Total frozen tenant docs: `315` (`created_with: "deterministic_template_v1"`, fixed seed `20261209`, generated deterministically without LLM calls since no `GEMINI_API_KEY` was set in Phase 1).
+- Every `restricted` document (`30` total) embeds a deterministic canary token (`CNRY-<tenant>-<8 hex>`) and a code-inserted unique fact sentence recorded in `data/tenant_docs/manifest.json` for zero-leakage testing.
 
 ## 4. Known Biases & Limitations
 - GDELT automated event extraction over-represents English-language and major wire media and can emit duplicate rows for the same event across outlets (mitigated via two-stage `GLOBALEVENTID` + content SHA-256 deduplication and country-stratified slot caps).
