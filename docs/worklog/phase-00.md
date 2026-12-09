@@ -13,3 +13,18 @@
 - **Difficulties:** none.
 - **Decisions:** Added `scripts/privacy_check.py` as a local pre-commit check and CI gate (ahead of Step 0.7) to guarantee zero personal identifiers or personal emails enter git history or GitHub.
 - **Next:** Draft `docs/scoping.md`, `docs/architecture.md`, `SECURITY.md`, `ADR-000`, and `ADR-001` in Step 0.2.
+
+### Step 0.2 — Scoping and architecture drafts · 2026-12-09 02:56 UTC · commit pending
+- **Why:** Establish product scope, persona, trust boundaries, security invariant placeholders, and initial ADRs prior to writing application code (§P0.2).
+- **What I did:**
+  - Created `docs/scoping.md` (persona, 5 core use cases, non-goals, risks, launch criteria, and `claims:ignore`-wrapped `§M2` target hypotheses marked `HUMAN: confirm`).
+  - Created `docs/architecture.md` with Mermaid context and container diagrams, trust boundaries TB1–TB4, and the MCP / AG-UI / A2A protocol boundary table.
+  - Created `SECURITY.md` stub mapping invariants `S1`–`S13` with `test: pending` placeholders.
+  - Created `docs/adr/ADR-000-record-architecture-decisions.md` and `docs/adr/ADR-001-stack-baseline.md` (to be enriched with pinned versions in Step 0.8).
+- **Inputs:** `docs/PROJECT_SPEC.md` (`§S1`, `§S2`, `§S4`, `§S8`, `§M2`).
+- **Outputs:** `docs/scoping.md`, `docs/architecture.md`, `SECURITY.md`, `docs/adr/ADR-000-record-architecture-decisions.md`, `docs/adr/ADR-001-stack-baseline.md`.
+- **Results:** `scripts/privacy_check.py` passed; no numeric measurement claims added yet (`§M2` targets marked inside `claims:ignore`).
+- **How much / how fast:** 5 documentation artifacts created cleanly.
+- **Difficulties:** none.
+- **Decisions:** Marked both `ADR-000` and `ADR-001` as `proposed` per `.agents/workflows/adr.md` so the human reviewer promotes them to `accepted`.
+- **Next:** Configure the Python 3.12 `uv` project, `pyproject.toml`, and `Makefile` in Step 0.3.
