@@ -96,7 +96,7 @@ Branch: `phase-2-eval-harness`
 - **Next:** Resume Step 2.7 (`v0.1` TEST 210 items), Step 2.8 (`100` DEV error-analysis traces & 15 dissections), and Step 2.9 (`BENCHMARKS.md`, Entry #03, Learning Note, `make gate P=2`) after midnight PT quota reset.
 
 
-### Step 2.7 — Immutable `v0.1` TEST baseline & canary prefix redaction hardening · 2026-12-09 21:35 UTC · commit pending
+### Step 2.7 — Immutable `v0.1` TEST baseline & canary prefix redaction hardening · 2026-12-09 21:35 UTC · commit `43a6089`
 - **Why:** Establish the immutable `210`-item `golden_v1.0.0` TEST baseline (`v0.1`) on `snap_20261209` using calibrated `faithfulness_v2` + Rogan-Gladen correction, confirm `0` RBAC leaks, and harden trace redaction (`§P2.7`, `A2.4`, `S10`).
 - **What I did:**
   - Tuned Pass 2 judging concurrency to `Semaphore(8)` in `evals/run_eval.py` for Paid-Tier throughput (`\$5.00` spend cap active per updated `DEV-001`) and executed `python -m evals.run_eval --pipeline v0.1 --split test --snapshot snap_20261209 --judge-validation reports/judge_validation/faithfulness_v1.json`.
@@ -109,3 +109,18 @@ Branch: `phase-2-eval-harness`
 - **Difficulties:** Partial `CNRY-acme_corp` refusal string slipped past the strict 8-hex-only regex in `redact_canaries()`; broadened regex to `CNRY-[A-Za-z0-9_-]+` with a unit regression guard.
 - **Decisions:** Locked `v0.1_naive_dense__2026-12-09T21-32-11Z.json` as immutable baseline without re-running TEST.
 - **Next:** Generate `10` DEV diagnostic traces, export `100`-trace DEV error analysis (`taxonomy.md` + `15` dissections), and complete Phase 2 reporting (Steps 2.8–2.9).
+
+
+### Step 2.8 — Error analysis on 100 DEV traces, axial taxonomy & 15 failure dissections · 2026-12-09 21:38 UTC · commit pending
+- **Why:** Diagnose the exact first-failure stages driving `v0.1` DEV misses so Phase 3 (`v0.2a`–`v0.2c`) and Phase 5 (`v0.3`) target measured bottlenecks (`§P2.8`, `A2.5`).
+- **What I did:**
+  - Generated `10` DEV-only diagnostic paraphrases (`evals/results/per_query/v0.1_dev_diag10.jsonl`, cost `\$0.01021`, `0` RBAC leaks) targeting DEV-pool `gold_doc_ids` only.
+  - Executed `python -m evals.export_error_analysis` combining `90` golden DEV traces + `10` DEV diagnostic traces into `evals/error_analysis/v0.1/{traces.md,coding_sheet.csv}` and `reports/error_analysis/v0.1_taxonomy.json`.
+  - Authored `evals/error_analysis/v0.1/taxonomy.md` and `15` detailed failure dissections (`FD-1` through `FD-15`) in `evals/error_analysis/v0.1/dissections.md` per `docs/templates/failure_dissection.md` with restricted previews redacted (`S10`).
+- **Inputs:** `evals/results/per_query/v0.1_naive_dense_dev__2026-12-09T20-33-12Z.jsonl`, `evals/results/per_query/v0.1_dev_diag10.jsonl`, `snap_20261209`.
+- **Outputs:** `evals/results/per_query/v0.1_dev_diag10.jsonl`, `evals/error_analysis/v0.1/{traces.md,coding_sheet.csv,taxonomy.md,dissections.md}`, `reports/error_analysis/v0.1_taxonomy.json`.
+- **Results:** Across 100[src:reports/error_analysis/v0.1_taxonomy.json#total_traces] coded DEV traces: 50[src:reports/error_analysis/v0.1_taxonomy.json#passing_traces] passed (`no_failure_pass`) and 50[src:reports/error_analysis/v0.1_taxonomy.json#failing_traces] failed (39[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_lexical_or_entity_miss] `retrieval_lexical_or_entity_miss`, 7[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_multihop_incomplete] `retrieval_multihop_incomplete`, 3[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.over_abstention_false_refusal] `over_abstention_false_refusal`, 1[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.hallucination_or_unsupported_claim] `hallucination_or_unsupported_claim`, 0[src:reports/security/phase2_canary_probes.json#leak_count] RBAC leaks).
+- **How much / how fast:** `10` DEV diagnostic runs finished in `18 s` (`$0.01021`); error-analysis export completed in under `1 s` with `0` clear `CNRY-` strings.
+- **Difficulties:** none.
+- **Decisions:** `92%` (`46 / 50`) of all failing DEV traces trace back to first-stage dense retrieval misses, locking FTS + SQL country/date filters + cross-encoder reranking as Phase 3's top lever.
+- **Next:** Capture Phase 2 coverage summary, author `BENCHMARKS.md`, Entry #03, Phase 2 Learning Note, update `CHANGELOG.md` and `docs/progress.md`, run `make gate P=2`, verify CI, merge `--no-ff`, and tag `phase-2-done` (Step 2.9).
