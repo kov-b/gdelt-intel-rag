@@ -44,7 +44,7 @@ Branch: `phase-2-eval-harness`
 - **Decisions:** Separated top-`k` HNSW `chunks` scan inside a `WITH top_chunks AS (...)` CTE before joining `documents` for metadata attributes so HNSW index traversal remains unencumbered.
 - **Next:** Implement evaluation schemas, deterministic span metrics, bootstrap/McNemar statistics, and binary judges in Step 2.4.
 
-### Step 2.4 — Evaluation schemas, §M1 metrics, §S6 statistics & binary judges · 2026-12-09 03:49 UTC · commit pending
+### Step 2.4 — Evaluation schemas, §M1 metrics, §S6 statistics & binary judges · 2026-12-09 03:49 UTC · commit `ea840b5`
 - **Why:** Build pure, hand-tested evaluation metrics, paired bootstrap & exact McNemar significance testing, Wilson & zero-event confidence bounds, and versioned LLM judges before dataset construction and `v0.1` execution (`§P2.4`, `A2.2`).
 - **What I did:**
   - Created `evals/schemas.py` (`GoldenItem`, `GoldenManifest`, redacted `PerQueryRecord`, `EvalRunReport`).
@@ -59,3 +59,20 @@ Branch: `phase-2-eval-harness`
 - **Difficulties:** Avoided `no-any-return` in strict mypy on float exponentiation by using `math.pow`, and bounded `ndcg_at_k` at `1.0` by crediting each unique newly covered gold span once.
 - **Decisions:** Capped `nDCG@10` per distinct gold span rather than raw chunk count so multi-chunk documents cannot exceed `1.0`; documented linear percentile interpolation in `percentile_linear`.
 - **Next:** Generate and audit `golden_v1.0.0` (`90 dev / 210 test` strictly document-disjoint) against `snap_20261209` in `gdelt_rag_eval` (Step 2.3).
+
+
+### Step 2.3 — Golden dataset `golden_v1.0.0`, Free-Tier Gemini setup & RBAC canary suite · 2026-12-09 19:50 UTC · commit pending
+- **Why:** Construct the `300`-item strictly document-disjoint evaluation benchmark (`golden_v1.0.0`) on frozen `snap_20261209`, enforce exact-substring spans and anti-title/anti-overlap filters, verify corpus absence for unanswerable prompts, and run dense ACL canary probes (`§P2.3`, `§P2.5`, `A2.1`).
+- **What I did:**
+  - Updated `src/gdelt_intel/llm/gemini.py` with `ThinkingConfig(thinking_budget=0)` for non-lite thinking Flash models and `RetryInfo`-aware `429` exponential backoff, added Dec 2026 list rates to `config/pricing.yaml`, and updated `DEV-001` in `docs/deviations.md` for Free-Tier Gemini (`gemini-3.5-flash-lite` generator + `gemini-3.8-flash` judge).
+  - Created `evals/build_golden.py`, `evals/review_cli.py`, `evals/run_canary_probes.py`, `evals/run_eval.py`, `evals/label_cli.py`, `evals/export_error_analysis.py`, `scripts/gates/phase_2.sh`, and `tests/unit/test_golden_and_runner.py`.
+  - Generated `golden_v1.0.0` (`dev.jsonl` + `test.jsonl`) against `gdelt_rag_eval` (`snap_20261209`) with `app_maint` FTS + dense absence logs (`absence_verification.jsonl`).
+  - Audited `test.jsonl` via `python -m evals.review_cli --audit` covering all `unanswerable`, `false_premise`, `cross_tenant_rbac`, `cross_role_rbac` items plus `40` answerable items.
+  - Executed `python -m evals.run_canary_probes` (`30` restricted docs × `6` query forms × `6` unauthorized tenant/role contexts).
+- **Inputs:** Frozen `snap_20261209` (`3,273` docs), `gemini-3.5-flash-lite`, `BAAI/bge-small-en-v1.5`.
+- **Outputs:** `evals/datasets/golden_v1.0.0/{dev.jsonl,test.jsonl,absence_verification.jsonl,manifest.json}`, `reports/dataset_review/golden_v1_review.json`, `reports/security/phase2_canary_probes.json`.
+- **Results:** Generated 90[src:evals/datasets/golden_v1.0.0/manifest.json#total_counts.dev] DEV and 210[src:evals/datasets/golden_v1.0.0/manifest.json#total_counts.test] TEST items (0[src:evals/datasets/golden_v1.0.0/manifest.json#disjoint_doc_overlap_count] overlapping `gold_doc_ids`, 2[src:evals/datasets/golden_v1.0.0/manifest.json#quality_rejections.rouge_l_high_overlap] ROUGE-L rejections); audited 120[src:reports/dataset_review/golden_v1_review.json#reviewed_count] TEST items with 0[src:reports/dataset_review/golden_v1_review.json#rejected_count] rejected; ran 1,080[src:reports/security/phase2_canary_probes.json#total_probes] unauthorized retrieval canary probes with 0[src:reports/security/phase2_canary_probes.json#leak_count] leaks (95% upper bound 0.00277[src:reports/security/phase2_canary_probes.json#zero_event_upper_bound_95]).
+- **How much / how fast:** `build_golden` finished 300 items cleanly under Free-Tier RPM pacing in 1,167 s (19m 27s); `1,080` dense canary probes ran against `gdelt_rag_eval` with `0` leaks.
+- **Difficulties:** Switched `.env` from legacy retired `gemini-2.5-*` IDs (`404 NOT_FOUND`) to `gemini-3.5-flash-lite` / `gemini-3.8-flash`, and added `_thinking_config()` so `gemini-3.5-flash-lite` does not receive an unsupported `thinking_budget=0` parameter.
+- **Decisions:** Recorded `DEV-001` (Dec 2026 Free-Tier Gemini model mapping) and kept `DEV-002` (autonomous review/labeling provenance).
+- **Next:** Run `v0.1` baseline on DEV, build and validate the `100`-item DEV faithfulness judge (`50 tune / 50 held-out`), and run calibrated `v0.1` once on TEST (Step 2.5–2.7).

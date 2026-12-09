@@ -24,6 +24,15 @@ def _flatten_numeric(obj: Any, prefix: str = "") -> list[tuple[str, int | float]
     return items
 
 
+def _fmt_num(val: int | float) -> str:
+    if isinstance(val, int) or isinstance(val, bool):
+        return str(val)
+    raw = str(val)
+    if "e" in raw.lower():
+        return f"{val:.10f}".rstrip("0").rstrip(".") or "0"
+    return raw
+
+
 def build_ledger(repo_root: Path) -> str:
     """Build Markdown ledger grouped by artifact `kind` with verified [src:...] tags."""
     candidates: list[Path] = []
@@ -66,7 +75,9 @@ def build_ledger(repo_root: Path) -> str:
             for json_path, num_val in numeric_rows:
                 if json_path in ("schema_version",):
                     continue
-                lines.append(f"| `{rel}` | `{json_path}` | {num_val} [src:{rel}#{json_path}] |")
+                lines.append(
+                    f"| `{rel}` | `{json_path}` | {_fmt_num(num_val)} [src:{rel}#{json_path}] |"
+                )
         lines.append("")
 
     return "\n".join(lines)

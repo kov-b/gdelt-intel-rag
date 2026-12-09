@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import time
 from typing import Any, TypeVar
 
@@ -51,6 +52,12 @@ class GeminiLLMClient:
     def model_name(self) -> str:
         return self._model
 
+    def _thinking_config(self) -> genai_types.ThinkingConfig | None:
+        low = self._model.lower()
+        if "flash" in low and "lite" not in low and not low.startswith("gemini-2.0"):
+            return genai_types.ThinkingConfig(thinking_budget=0)
+        return None
+
     async def _call_with_retry(
         self,
         *,
@@ -84,7 +91,14 @@ class GeminiLLMClient:
                 status = getattr(exc, "code", None)
                 if status not in _RETRYABLE_STATUS_CODES or attempt >= self._max_retries:
                     raise
-                delay = min(30.0, (0.5 * (2**attempt)) + random.uniform(0.0, 0.25))  # noqa: S311
+                if status == 429:
+                    m = re.search(r"retry in ([0-9]+(?:\.[0-9]+)?)s", str(exc), re.IGNORECASE)
+                    if m is not None:
+                        delay = min(90.0, float(m.group(1)) + 1.5)
+                    else:
+                        delay = min(65.0, (4.0 * (2**attempt)) + random.uniform(0.5, 2.0))  # noqa: S311
+                else:
+                    delay = min(30.0, (1.0 * (2**attempt)) + random.uniform(0.0, 0.5))  # noqa: S311
                 attempt += 1
                 await asyncio.sleep(delay)
 
@@ -114,6 +128,7 @@ class GeminiLLMClient:
             temperature=temp,
             system_instruction=system_instruction,
             max_output_tokens=max_output_tokens,
+            thinking_config=self._thinking_config(),
         )
         text, usage = await self._call_with_retry(prompt=prompt, config=config)
         await self._cache.set(key, text=text, usage=usage)
@@ -150,6 +165,7 @@ class GeminiLLMClient:
             max_output_tokens=max_output_tokens,
             response_mime_type="application/json",
             response_schema=schema,
+            thinking_config=self._thinking_config(),
         )
         text, usage = await self._call_with_retry(prompt=prompt, config=config)
         parsed = schema.model_validate_json(text)

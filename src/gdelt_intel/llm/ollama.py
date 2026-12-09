@@ -126,9 +126,10 @@ class OllamaLLMClient:
             messages.append({"role": "system", "content": system_instruction})
         messages.append({"role": "user", "content": prompt})
 
-        options: dict[str, Any] = {"temperature": temp}
-        if max_output_tokens is not None:
-            options["num_predict"] = max_output_tokens
+        options: dict[str, Any] = {
+            "temperature": temp,
+            "num_predict": max_output_tokens if max_output_tokens is not None else 768,
+        }
 
         payload: dict[str, Any] = {
             "model": self._model,
@@ -171,9 +172,10 @@ class OllamaLLMClient:
             messages.append({"role": "system", "content": system_instruction})
         messages.append({"role": "user", "content": prompt})
 
-        options: dict[str, Any] = {"temperature": temp}
-        if max_output_tokens is not None:
-            options["num_predict"] = max_output_tokens
+        options: dict[str, Any] = {
+            "temperature": temp,
+            "num_predict": max_output_tokens if max_output_tokens is not None else 768,
+        }
 
         payload: dict[str, Any] = {
             "model": self._model,

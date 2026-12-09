@@ -97,10 +97,12 @@ class NaiveRAGPipeline:
         embedder: EmbedderProtocol,
         llm: LLMClient,
         top_k: int = 5,
+        candidate_top_k: int | None = None,
     ) -> None:
         self._embedder = embedder
         self._llm = llm
         self._top_k = top_k
+        self._candidate_top_k = max(top_k, candidate_top_k or top_k)
 
     async def run(
         self,
@@ -121,11 +123,11 @@ class NaiveRAGPipeline:
             conn,
             query_embedding=query_vec,
             auth_ctx=auth_ctx,
-            top_k=self._top_k,
+            top_k=self._candidate_top_k,
         )
         dense_ms = round((time.perf_counter() - t_dense_0) * 1000.0, 2)
 
-        context_block = format_context_documents(chunks)
+        context_block = format_context_documents(chunks[: self._top_k])
         prompt = (
             f"Documents:\n{context_block}\n\nQuestion: {question}\n\n"
             "Answer (with [<uuid>] citations or CANNOT_ANSWER:):"
@@ -135,7 +137,7 @@ class NaiveRAGPipeline:
         answer_text, usage = await self._llm.generate_text(
             prompt=prompt,
             system_instruction=_SYSTEM_PROMPT,
-            max_output_tokens=400,
+            max_output_tokens=220,
         )
         llm_ms = round((time.perf_counter() - t_llm_0) * 1000.0, 2)
         total_ms = round((time.perf_counter() - t_total_0) * 1000.0, 2)

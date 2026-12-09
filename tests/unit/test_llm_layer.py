@@ -40,6 +40,16 @@ def test_pricing_catalog_loads_yaml_and_computes_cost() -> None:
     local_usage = LLMUsage(model="qwen2.5:1.5b", input_tokens=10_000, output_tokens=2_000)
     assert catalog.compute_cost_usd(local_usage) == 0.0
 
+    lite_usage = LLMUsage(
+        model="gemini-3.5-flash-lite", input_tokens=1_000_000, output_tokens=1_000_000
+    )
+    assert catalog.compute_cost_usd(lite_usage) == pytest.approx(0.25 + 1.50)
+
+    judge_usage = LLMUsage(
+        model="gemini-3.8-flash", input_tokens=1_000_000, output_tokens=1_000_000
+    )
+    assert catalog.compute_cost_usd(judge_usage) == pytest.approx(0.75 + 3.75)
+
     with pytest.raises(KeyError, match=r"missing from config/pricing\.yaml"):
         catalog.get_price("unknown-model-x")
 
@@ -204,3 +214,10 @@ async def test_ollama_client_mock_transport_and_factory(tmp_path: Path) -> None:
     )
     built_gem = build_llm_client(settings_gem)
     assert isinstance(built_gem, GeminiLLMClient)
+
+    flash38 = GeminiLLMClient(api_key="test-key", model="gemini-3.8-flash")
+    tc38 = flash38._thinking_config()
+    assert tc38 is not None and tc38.thinking_budget == 0
+
+    lite35 = GeminiLLMClient(api_key="test-key", model="gemini-3.5-flash-lite")
+    assert lite35._thinking_config() is None
