@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Run pytest with coverage and record a sanitized JSON summary for Phase 0."""
+"""Run pytest with coverage and record a sanitized JSON summary."""
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import re
@@ -11,7 +12,17 @@ import tempfile
 from pathlib import Path
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Record sanitized pytest coverage summary.")
+    parser.add_argument("--phase", default="P0", help="Phase identifier (e.g. P0, P1)")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("reports/env/phase0_test_summary.json"),
+        help="Output JSON path relative to repo root",
+    )
+    args = parser.parse_args(argv)
+
     repo_root = Path(__file__).resolve().parent.parent
     with tempfile.TemporaryDirectory() as tmpdir:
         cov_json = Path(tmpdir) / "coverage.json"
@@ -19,6 +30,7 @@ def main() -> int:
             [
                 "uv",
                 "run",
+                "--no-sync",
                 "pytest",
                 "--cov=gdelt_intel",
                 f"--cov-report=json:{cov_json}",
@@ -39,7 +51,7 @@ def main() -> int:
     payload = {
         "schema_version": "1.0",
         "kind": "env_snapshot",
-        "phase": "P0",
+        "phase": args.phase,
         "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tests_passed": tests_passed,
         "coverage_ratio": covered_ratio,
@@ -48,7 +60,7 @@ def main() -> int:
         "num_branches": int(totals["num_branches"]),
     }
 
-    out_path = repo_root / "reports" / "env" / "phase0_test_summary.json"
+    out_path = args.output if args.output.is_absolute() else (repo_root / args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(

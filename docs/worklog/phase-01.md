@@ -116,14 +116,14 @@
 - **Next:** Complete Step 1.11 note below and run RLS isolation + EXPLAIN plan verification in Step 1.9.
 
 ### Step 1.11 — Optional BigQuery archival loader stub · 2026-12-09 03:46 UTC · commit pending
-- **Why:** Provide an optional, off-by-default analytical BigQuery export hook (`BIGQUERY_ENABLED=false`) without adding heavy GCP runtime dependencies until explicitly enabled (§P1.11).
+- **Why:** Provide an optional, off-by-default analytical BigQuery export hook (`ENABLE_BIGQUERY=false`) without adding heavy GCP runtime dependencies until explicitly enabled (§P1.11).
 - **What I did:**
-  - Implemented `src/gdelt_intel/ingestion/bigquery_loader.py` (`BIGQUERY_EVENT_COLUMNS`, `event_to_bq_row`, `load_events_to_bigquery`) with dynamic optional import of `google.cloud.bigquery` only when `settings.bigquery_enabled=True`.
+  - Implemented `src/gdelt_intel/ingestion/bigquery_loader.py` (`BIGQUERY_EVENT_COLUMNS`, `event_to_bq_row`, `load_events_to_bigquery`) with dynamic optional import of `google.cloud.bigquery` only when `settings.enable_bigquery=True`.
   - Wired `load_events_to_bigquery` at the tail of `cli.py`'s backfill/poll pipeline and tested row formatting + disabled no-op path in `tests/unit/test_chunker_and_bq.py`.
-- **Inputs:** `ParsedEvent` records and `Settings.bigquery_enabled` (`false` by default).
+- **Inputs:** `ParsedEvent` records and `Settings.enable_bigquery` (`false` by default).
 - **Outputs:** `src/gdelt_intel/ingestion/bigquery_loader.py`, unit tests in `tests/unit/test_chunker_and_bq.py`.
 - **Results:** Disabled no-op path returns `0` cleanly without importing `google-cloud-bigquery`; `test_chunker_and_bq.py` (`2` tests) and `mypy --strict src` (`24` files) passed.
-- **How much / how fast:** `0` runtime overhead when `BIGQUERY_ENABLED=false`.
+- **How much / how fast:** `0` runtime overhead when `ENABLE_BIGQUERY=false`.
 - **Difficulties:** none.
 - **Decisions:** Deferred installing `google-cloud-bigquery` to optional extras so core container images remain slim while preserving exact schema parity for cloud archival.
 - **Next:** Execute `tests/integration/test_rls_isolation.py` and `scripts/explain_plans.py` in Step 1.9.
@@ -159,3 +159,17 @@
 - **Difficulties:** Hit three instructive edge cases on first runs and resolved each permanently: (1) `app_maint` needed `SELECT` on sequences (`0002_maint_sequence_grant.sql`); (2) `FORCE ROW LEVEL SECURITY` blocked `app_owner` fixture teardown in `test_rls_isolation.py`, leaving 7 `test://` rows until cleaned up and fixed to tear down as superuser; (3) `pg_restore` as `app_owner` failed on `COMMENT ON EXTENSION vector` owned by `postgres`, resolved cleanly via `--no-comments`.
 - **Decisions:** Execute containerized `pg_dump`/`pg_restore` via `docker exec` inside `gdelt-intel-postgres` (PG `18.7`) rather than relying on older host binaries (host PG `16.15`).
 - **Next:** Complete `SECURITY.md`, `ADR-002` citations, Engineering Log Entry #02, Learning Note, `metrics_ledger.md`, and run `make gate P=1` in Step 1.12.
+
+### Step 1.12 — ADR-002, SECURITY.md, documentation closeout & Gate P1 · 2026-12-09 04:02 UTC · commit pending
+- **Why:** Lock in architectural rationale, map Phase 1 security invariants (`S2`, `S3`, `S11`, `S12`) to verified test names, complete end-of-phase Engineering Log Entry #02 and Learning Note, and pass `make gate P=1` before GitHub Actions CI and merge to `main` (§P1.12, A1.9).
+- **What I did:**
+  - Accepted `ADR-002` (`docs/adr/ADR-002-storage-ingestion-and-rls.md`) with measured corpus, HNSW/GIN `EXPLAIN`, CPU embedding, and snapshot metrics.
+  - Updated `SECURITY.md` (`S2`, `S3`, `S11`, `S12`) with exact pytest node IDs in `test_rls_isolation.py`, `test_migrate_and_ingestion_cli.py`, and `test_tenant_docs.py`.
+  - Added `tests/unit/test_ingestion_pipeline_unit.py` and `tests/integration/test_migrate_and_ingestion_cli.py`, extended `scripts/record_test_summary.py` (`--phase P1`), updated `CHANGELOG.md`, `docs/progress.md`, `.github/workflows/ci.yml` (`MD_FILES`), `docs/engineering_log.md` (Entry #02), `docs/learning/phase-01-ingestion-storage-and-rls.md`, and rebuilt `docs/metrics_ledger.md`.
+- **Inputs:** All Phase 1 reports (`reports/ingest/phase1_*.json`, `reports/explain/phase1_explain_summary.json`, `data/snapshots/snap_20261209.manifest.json`, `reports/env/phase1_test_summary.json`).
+- **Outputs:** `docs/adr/ADR-002-storage-ingestion-and-rls.md`, `SECURITY.md`, `docs/engineering_log.md`, `docs/learning/phase-01-ingestion-storage-and-rls.md`, `CHANGELOG.md`, `docs/progress.md`, `docs/metrics_ledger.md`, `reports/env/phase1_test_summary.json`, `.github/workflows/ci.yml`.
+- **Results:** `make check` and `make gate P=1` passed (`privacy_check`, `ruff`, `mypy --strict`, `pytest >= 85%`, `EXPLAIN` assertions, `snap_20261209` parity against `gdelt_rag_eval`, `claims.py verify`, and `gitleaks`).
+- **How much / how fast:** Full Phase 1 test suite passed with zero skipped security tests and zero personal/secret leaks.
+- **Difficulties:** Initial `pytest --cov` coverage dropped to `66.56%` before covering `cli.py`, `embedder.py`, `tenant_docs.py`, `migrate.py`, and `slots.py`; adding mocked-HTTP/tokenizer tests raised total coverage above `85%`.
+- **Decisions:** Recorded both natural RLS-barrier FTS plans (`proleakproof=false` on `ts_match_vq`) and `app_maint` GIN baselines transparently rather than altering RLS or weakens assertions.
+- **Next:** Push final Phase 1 commit, verify GitHub Actions CI green, merge `phase-1-ingestion-rbac` into `main`, tag `phase-1-done`, and begin Phase 2 (Evaluation harness, golden set, error analysis, and baseline `v0.1`).

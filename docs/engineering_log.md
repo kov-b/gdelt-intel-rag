@@ -86,3 +86,82 @@ When bootstrapping a multi-tenant AI platform, the two mistakes hardest to retro
 ### 15. Next steps and open questions
 - **Human tasks:** Review and confirm `docs/scoping.md` (`HUMAN: confirm` sections), promote `ADR-000` and `ADR-001` from `proposed` to `accepted` if satisfied, verify `make gate P=0` independently, merge `phase-0-foundation` into `main`, and tag `phase-0-done`.
 - **Next phase:** Phase 1 — GDELT 2.0 ingestion, reference mappings, schema migrations, RLS policies, HNSW/GIN `EXPLAIN` verification, and frozen evaluation snapshot.
+
+---
+
+## Entry #02 — Phase 1: GDELT ingestion, corpus, storage & index-layer RBAC
+**Date:** 2026-12-09 · **Version:** v0.0.2 · **Branch/commit:** phase-1-ingestion-rbac@2205162 · **Corpus snapshot:** `snap_20261209` · **Trace level:** L1-generated (ingest/explain reports)
+
+### 1. Context and why this phase exists
+Phase 1 transforms raw 15-minute GDELT 2.0 event streams and frozen synthetic multi-tenant enterprise fixtures into an indexed, idempotent PostgreSQL + pgvector corpus enforced by index-layer authorization (`S2`) and transaction-local Row-Level Security (`RLS`, `S3`), frozen into `snap_20261209` so all Phase 2+ evaluations run reproducibly against `gdelt_rag_eval` without data drift.
+
+### 2. Baseline / problem observed (exact symptom, metric, failing example)
+Entering Phase 1, `gdelt_rag_live` and `gdelt_rag_eval` contained zero domain tables, zero vector/full-text search (`FTS`) indexes, and zero ingested documents. During bring-up and verification, five real operational and planner edge cases surfaced:
+1. GDELT `lastupdate.txt` occasionally announces slots slightly ahead of CDN replication (`404`), and batch CSV rows stamp `DATEADDED` at the end of the 15-minute interval (`03:45:00Z`), producing an apparent negative freshness delta (-4.47 [src:reports/ingest/phase1_backfill_72h.json#freshness_lag_minutes] min) immediately on finish at `03:40:31Z`.
+2. `app_maint` lacked `SELECT` on `audit_log_id_seq`, blocking `pg_dump` until `0002_maint_sequence_grant.sql` was added; additionally `pg_restore` as `app_owner` tripped on `COMMENT ON EXTENSION vector` (`postgres`-owned) without `--no-comments`.
+3. `FORCE ROW LEVEL SECURITY` blocked even `app_owner` fixture teardown in `test_rls_isolation.py` (`DELETE` silently matched 0 rows, leaving 7 fixture docs before cleanup).
+4. Under PostgreSQL `FORCE ROW LEVEL SECURITY`, `pg_catalog.ts_match_vq` (`@@`) has `proleakproof=false`, so the planner refuses to push `tsv @@ tsquery` ahead of RLS for `app_reader` while `app_maint` (`BYPASSRLS`) uses `Bitmap Index Scan on idx_chunks_tsv_gin`.
+5. Initial pytest coverage dropped to `66.56%` before adding direct unit/integration tests for `cli.py`, `embedder.py`, `tenant_docs.py`, `migrate.py`, and `slots.py`.
+
+### 3. Root-cause diagnosis (evidence: EXPLAIN ANALYZE, traces, error slices, profiles)
+- Queried `pg_proc` directly (`SELECT proname, proleakproof FROM pg_proc WHERE proname IN ('ts_match_vq', 'cosine_distance')`): both return `proleakproof = f`. PostgreSQL permits `<=>` inside `ORDER BY` via `idx_chunks_embedding_hnsw` (0.528 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.execution_time_ms]) followed by RLS filtering, whereas `WHERE tsv @@ tsquery` is blocked by the security barrier from driving a GIN bitmap scan under `app_reader` (falling back to `Seq Scan` in 1.343 ms [src:reports/explain/phase1_explain_summary.json#plans.fts_gin.execution_time_ms] at `3,273` rows) while running via `Bitmap Index Scan on idx_chunks_tsv_gin` in 0.867 ms [src:reports/explain/phase1_explain_summary.json#plans.fts_gin_bypassrls.execution_time_ms] under `app_maint`.
+- Measured HNSW cost crossover at `ef_search = 100`: at `3,273` rows, pgvector scales HNSW startup cost linearly with `ef_search`, flipping the planner from `idx_chunks_embedding_hnsw` (`ef=40`, 0.528 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.execution_time_ms]) to `Seq Scan` (`ef=100`, 13.521 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef100.execution_time_ms]), whereas forcing index scan recovers 0.424 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef100_forced.execution_time_ms].
+
+### 4. Inputs (data sources and volumes, configuration, versions)
+- **GDELT 2.0 & lookups:** `CAMEO.eventcodes.txt` (`310` event codes, `20` roots, `4` QuadClasses), `FIPS.country.txt` (`246` country mappings), and 288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_attempted] live 15-minute `.export.CSV.zip` slots (18,387,823 [src:reports/ingest/phase1_backfill_72h.json#funnel.bytes_downloaded] bytes).
+- **Synthetic tenant docs:** 315 [src:reports/ingest/phase1_tenant_seed.json#funnel.selected] deterministic fixtures (`seed=20261209`) across `acme_corp` (`150`), `beta_bank` (`150`), and `test_adversarial` (`15`), including `30` restricted docs with unique facts and `CNRY-<tenant>-<8 hex>` canary tokens.
+- **Libraries & model:** `fastembed 0.9.1`, `onnxruntime 1.32.0`, `pgvector 0.5.1` (Python) / `pgvector 0.8.x` (PostgreSQL `18.7`), CPU ONNX `BAAI/bge-small-en-v1.5` (`384`-d, zero PyTorch/CUDA).
+
+### 5. Engineering change implemented (files, parameters, security guards — and why each)
+- **Schema, indexes & RLS (`db/migrations/0001_init.sql`, `0002_maint_sequence_grant.sql`, `src/gdelt_intel/db/{migrate,rls}.py`):** Created `tenants`, `documents`, `chunks` (`embedding vector(384)`, generated `tsv tsvector`), `events`, `ingestion_slots`, `ingestion_runs`, `artifacts`, and append-only `audit_log`; built `idx_chunks_embedding_hnsw` (`m=16, ef_construction=64, vector_cosine_ops`), `idx_chunks_tsv_gin`, and `idx_chunks_acl_date`; enabled `ENABLE + FORCE ROW LEVEL SECURITY` using fail-safe `NULLIF(current_setting(..., true), '')` inside `tenant_tx`.
+- **Resilient GDELT pipeline (`src/gdelt_intel/ingestion/{reference,slots,gdelt_fetcher,parsers,cards}.py`):** MD5 + byte verification, HTTP `404`/`429`/`5xx` exponential backoff+jitter, 24 h slot-ledger gap recovery, bad-row quarantine, FIPS→ISO2 translation, significance filtering (`num_sources >= 3`), two-stage SHA-256 deduplication, round-robin country stratification, and `card_v1` rendering with `untrusted_text=true`.
+- **Chunking, CPU ONNX embeddings & loaders (`chunker.py`, `embedder.py`, `loaders.py`, `tenant_docs.py`, `bigquery_loader.py`, `cli.py`):** Token chunking (`512` max / `64` overlap) via model tokenizer, `filter_new_documents` pre-embed dedup, `asyncio.to_thread` batched embedding, `ON CONFLICT DO NOTHING` loaders, and off-by-default `ENABLE_BIGQUERY=false` archival stub.
+- **Snapshots, EXPLAIN & Gate P1 (`scripts/{snapshot,explain_plans,record_test_summary}.py`, `scripts/gates/phase_1.sh`):** Freeze/restore pipeline for `snap_20261209` and automated plan/security assertions.
+
+### 6. Outputs and artifacts (paths)
+- Corpus & reports: `data/reference/*.json`, `data/tenant_docs/**`, `data/snapshots/snap_20261209.manifest.json`, `reports/ingest/phase1_{backfill_72h,backfill_rerun,tenant_seed,tenant_rerun,storage_stats}.json`, `reports/explain/phase1_*.{txt,json}`, `reports/env/phase1_test_summary.json`
+- Tests: `tests/unit/test_{reference,gdelt_fetcher,parsers,cards,tenant_docs,chunker_and_bq,ingestion_pipeline_unit}.py`, `tests/integration/test_{rls_isolation,migrate_and_ingestion_cli}.py`
+- Docs: `docs/data_card.md`, `docs/adr/ADR-002-storage-ingestion-and-rls.md`, `SECURITY.md`, `docs/worklog/phase-01.md`, `docs/learning/phase-01-ingestion-storage-and-rls.md`
+
+### 7. Measured results: before → after
+| Metric | Value / After | n / Scope | Source |
+|---|---|---|---|
+| GDELT 72 h slots OK | 288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_ok] / 288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_attempted] | 0 MD5 failures | `phase1_backfill_72h.json#funnel.slots_ok` |
+| Raw GDELT rows → selected Event Cards | 291,812 [src:reports/ingest/phase1_backfill_72h.json#funnel.rows_parsed] → 2,958 [src:reports/ingest/phase1_backfill_72h.json#funnel.selected] | 0 bad rows | `phase1_backfill_72h.json#funnel.selected` |
+| Event Card CPU embed throughput | 46.75 [src:reports/ingest/phase1_backfill_72h.json#embed_throughput_docs_per_sec] docs/s (63.2741 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.embed]) | 2,958 [src:reports/ingest/phase1_backfill_72h.json#funnel.inserted] docs | `phase1_backfill_72h.json#embed_throughput_docs_per_sec` |
+| Tenant doc CPU embed throughput | 8.01 [src:reports/ingest/phase1_tenant_seed.json#embed_throughput_docs_per_sec] docs/s (39.3494 s [src:reports/ingest/phase1_tenant_seed.json#durations_sec.embed]) | 315 [src:reports/ingest/phase1_tenant_seed.json#funnel.inserted] docs | `phase1_tenant_seed.json#embed_throughput_docs_per_sec` |
+| Idempotent rerun inserts (backfill / tenant) | 0 [src:reports/ingest/phase1_backfill_rerun.json#funnel.inserted] / 0 [src:reports/ingest/phase1_tenant_rerun.json#funnel.inserted] | 2,958 [src:reports/ingest/phase1_backfill_rerun.json#funnel.skipped_existing] / 315 [src:reports/ingest/phase1_tenant_rerun.json#funnel.skipped_existing] skipped | `phase1_backfill_rerun.json#funnel.inserted` |
+| Corpus rows (`documents` / `chunks` / `events`) | 3,273 [src:reports/ingest/phase1_storage_stats.json#row_counts.documents] / 3,273 [src:reports/ingest/phase1_storage_stats.json#row_counts.chunks] / 2,958 [src:reports/ingest/phase1_storage_stats.json#row_counts.events] | `gdelt_rag_live` | `phase1_storage_stats.json#row_counts.documents` |
+| `chunks` / HNSW / GIN storage & HNSW reindex | 21.086 [src:reports/ingest/phase1_storage_stats.json#relations.chunks.total_mb] / 6.717 [src:reports/ingest/phase1_storage_stats.json#relations.idx_chunks_embedding_hnsw.total_mb] / 3.547 [src:reports/ingest/phase1_storage_stats.json#relations.idx_chunks_tsv_gin.total_mb] MB · 606.02 ms [src:reports/ingest/phase1_storage_stats.json#hnsw_reindex_ms] | PG 18.7 | `phase1_storage_stats.json#hnsw_reindex_ms` |
+| Freshness lag at `storage-stats` | 1.0 [src:reports/ingest/phase1_storage_stats.json#freshness_lag_minutes] min | vs latest `DATEADDED` | `phase1_storage_stats.json#freshness_lag_minutes` |
+| HNSW iterative scan (`ef=40`) | 0.528 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.execution_time_ms] · 20 [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.rows_returned] rows | ACL-filtered | `phase1_explain_summary.json#plans.vector_iterative_ef40.execution_time_ms` |
+| Frozen snapshot `snap_20261209` dump size | 7.361 [src:data/snapshots/snap_20261209.manifest.json#dump_size_mb] MB (3,273 [src:data/snapshots/snap_20261209.manifest.json#table_counts.documents] docs) | Restored to `gdelt_rag_eval` | `snap_20261209.manifest.json#dump_size_mb` |
+| Automated tests & coverage | 63 [src:reports/env/phase1_test_summary.json#tests_passed] passed · 88.31% [src:reports/env/phase1_test_summary.json#coverage_ratio] | 1471 stmts | `phase1_test_summary.json#coverage_ratio` |
+
+### 8. Difficulties and how I resolved them
+- **PG 18 host vs container mismatch & `app_maint` sequence grants:** Executed `pg_dump`/`pg_restore` via `docker exec` inside `gdelt-intel-postgres`, added `0002_maint_sequence_grant.sql`, and passed `--no-comments` to `pg_restore`.
+- **`FORCE RLS` test teardown:** Switched fixture cleanup in `test_rls_isolation.py` to superuser after observing `app_owner` deletes returning 0 rows.
+
+### 9. Decisions and alternatives rejected
+- **ADR-002:** Unified Postgres + pgvector (`HNSW` + `GIN` + `FORCE RLS`) over separate vector DBs; structured Event Cards (`card_v1`) over scraping articles; persistent `PostgresSlotLedger` over stateless polling; transaction-local `set_config` over session-level `SET`.
+
+### 10. Trade-offs, risks and limitations (honest)
+- `ENABLE_GKG` (`ingest_with_gkg`) defaults to `false` to keep 72 h backfill fast (`18.4 MB` vs multi-hundred-MB GKG downloads), yielding 0 [src:reports/ingest/phase1_backfill_72h.json#funnel.gkg_titles_found] GKG page titles on initial backfill; Phase 2/3 can enable it selectively if headline text improves recall.
+- At `3,273` chunks, `hnsw.ef_search = 100` and `app_reader` FTS (`proleakproof=false` on `@@`) cause PostgreSQL's planner to pick `Seq Scan`; both index paths are verified and ready as corpus size scales or explicit CTEs are tuned in Phase 3.
+
+### 11. 100× scale evolution
+- Partition `documents`/`chunks`/`events` monthly by `event_date`, raise `shared_buffers`/`maintenance_work_mem` for HNSW graph construction, and offload historical GDELT rows to BigQuery (`bigquery_loader.py`) while keeping active 90-day windows hot in pgvector.
+
+### 12. What I learned
+- Inspecting real `EXPLAIN (ANALYZE, BUFFERS)` plans early uncovered both the pgvector `ef_search` planner crossover and PostgreSQL's `proleakproof=false` RLS security barrier around `@@`.
+- Always tear down temporary test rows created against a live corpus using superuser if `FORCE ROW LEVEL SECURITY` blocks owner `DELETE`s, and verify snapshot manifests before freezing.
+
+### 13. 30-second interview soundbite
+In Phase 1, I built an idempotent GDELT 2.0 ingestion pipeline that condensed 291,812 raw CSV rows into 2,958 deduplicated, country-stratified Event Cards embedded on CPU at 46.75 docs/sec via `fastembed`, combined them with 315 synthetic multi-tenant documents with canary traps, locked every row behind PostgreSQL `FORCE ROW LEVEL SECURITY` with pooled transaction-local context, verified sub-millisecond `0.528 ms` iterative HNSW scans, and froze `snap_20261209` into `gdelt_rag_eval`.
+
+### 14. Resume-bullet candidates (XYZ form, every number src-tagged)
+- Engineered an idempotent GDELT 2.0 ingestion and CPU ONNX embedding pipeline (46.75 [src:reports/ingest/phase1_backfill_72h.json#embed_throughput_docs_per_sec] docs/s) distilling 291,812 [src:reports/ingest/phase1_backfill_72h.json#funnel.rows_parsed] raw rows (288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_ok] slots, `0` MD5 errors) into 2,958 [src:reports/ingest/phase1_backfill_72h.json#funnel.selected] stratified Event Cards with 0 [src:reports/ingest/phase1_backfill_rerun.json#funnel.inserted] duplicate inserts on re-run.
+- Enforced multi-tenant/role isolation across 3,273 [src:reports/ingest/phase1_storage_stats.json#row_counts.documents] PostgreSQL + pgvector chunks via `FORCE ROW LEVEL SECURITY` and index-layer SQL predicates (0.528 ms [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.execution_time_ms] filtered HNSW iterative scan returning 20 [src:reports/explain/phase1_explain_summary.json#plans.vector_iterative_ef40.rows_returned] rows), frozen into a 7.361 [src:data/snapshots/snap_20261209.manifest.json#dump_size_mb] MB evaluation snapshot.
+
+### 15. Next steps and open questions
+- **Next phase:** Phase 2 — Build LLM client layer (`google-genai`), naive dense baseline `v0.1`, span-validated Golden Set (`90 dev / 210 test`), judge validation, and error analysis against `snap_20261209`.

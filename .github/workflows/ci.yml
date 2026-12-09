@@ -78,6 +78,9 @@ jobs:
           fi
           bash db/init_db.sh
 
+      - name: Run database migrations
+        run: uv run python -m gdelt_intel.db.migrate --target both
+
       - name: Privacy guard
         run: uv run python scripts/privacy_check.py
 
@@ -95,7 +98,7 @@ jobs:
       - name: Verify Markdown claims
         run: |
           shopt -s nullglob
-          MD_FILES=(docs/worklog/*.md docs/scoping.md docs/metrics_ledger.md docs/engineering_log.md docs/adr/*.md docs/learning/*.md)
+          MD_FILES=(README.md SECURITY.md CHANGELOG.md docs/scoping.md docs/data_card.md docs/progress.md docs/metrics_ledger.md docs/engineering_log.md docs/worklog/*.md docs/adr/*.md docs/learning/*.md)
           uv run python scripts/claims.py verify "${MD_FILES[@]}"
 
       - name: Secret scan (gitleaks)
