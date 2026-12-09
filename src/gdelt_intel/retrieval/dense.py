@@ -149,7 +149,7 @@ async def dense_retrieve(
     async with tenant_tx(conn, auth_ctx):
         async with conn.cursor() as cur:
             await cur.execute(f"SET LOCAL hnsw.ef_search = {int(ef_search)}")
-            if iterative_scan in ("relaxed_order", "strict_order"):
+            if iterative_scan in ("off", "relaxed_order", "strict_order"):
                 await cur.execute(f"SET LOCAL hnsw.iterative_scan = {iterative_scan}")
             await cur.execute(sql, params)
             rows = await cur.fetchall()
