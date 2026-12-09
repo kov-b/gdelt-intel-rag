@@ -1,6 +1,6 @@
 # ADR-000: Record Architecture Decisions
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date / author:** 2026-12-09 · kov
 
 ## Context and constraints

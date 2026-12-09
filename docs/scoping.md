@@ -1,6 +1,6 @@
 # Scoping Note — `gdelt-intel-rag`
 
-## 1. Primary User Persona (`HUMAN: confirm`)
+## 1. Primary User Persona (confirmed)
 - **Role:** Enterprise Risk & Intelligence Analyst at a mid-size organization (`acme_corp` global supply-chain manufacturer; `beta_bank` retail/commercial bank).
 - **Job-to-be-done:** Monitor fast-moving geopolitical and operational events from GDELT 2.0 alongside private internal escalation policies, supplier/branch playbooks, and restricted board/compliance memos — producing cited briefings with strict access boundaries and zero hallucinated facts.
 - **Role tiers:**
@@ -21,7 +21,7 @@ Analysts monitoring global risk face three failure modes in typical AI assistant
 4. **Policy & escalation lookup:** *"Does our internal policy require escalation for events like this?"* → grounded strictly in the caller's authorized tenant policy documents.
 5. **Multi-turn follow-up:** Follow-up questions in the same thread (*"and the day before?"*, *"only Kenya"*) preserving active geographic/temporal filters and tenant isolation.
 
-## 4. Non-Goals (`HUMAN: confirm`)
+## 4. Non-Goals (confirmed)
 - No write, mutation, or external communication actions in external systems.
 - No scraping of third-party news article bodies from `SOURCEURL` (event cards render deterministically from GDELT fields + optional GKG metadata).
 - No personal-data profiling or automated decisions about individuals.
@@ -54,7 +54,7 @@ The values below are **design hypotheses** to test against the frozen 210-query 
 - **Prompt injection via GDELT titles or poisoned docs (S5, S13):** Mitigated by removing external egress tools (lethal trifecta broken), deterministic plan-before-read graph execution, untrusted-data XML tagging, and plain-text output sanitization.
 - **Evaluation drift or inflated metrics:** Prevented via frozen `gdelt_rag_eval` snapshots, strict dev/test split isolation, human-validated judges (Rogan–Gladen correction), paired bootstrap CIs, and `scripts/claims.py`.
 
-## 7. Launch Criteria for v1.0 (`HUMAN: confirm`)
+## 7. Launch Criteria for v1.0 (confirmed)
 - Cross-tenant and cross-role leakage equals `0` across all adversarial and canary probe suites.
 - Every response is deterministically citation-verified or explicitly abstained.
 - Automated evaluation covers retrieval, faithfulness, citation validity, abstention, security, freshness, load capacity, fault injection, and cost.

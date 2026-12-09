@@ -1,6 +1,6 @@
 # ADR-001: Technology Stack Baseline (Phase 0)
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date / author:** 2026-12-09 · kov
 
 ## Context and constraints
