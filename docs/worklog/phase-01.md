@@ -28,3 +28,30 @@
 - **Difficulties:** Importing `apply_migrations` inside `db/__init__.py` triggered a `runpy` `RuntimeWarning` when running `python -m gdelt_intel.db.migrate`; removed the eager re-export from `db/__init__.py`.
 - **Decisions:** Used `NULLIF(current_setting('app.tenant_id', true), '')` inside RLS policies so both unset (`NULL`) and empty (`''`) GUCs fail safe to `global_public` (`public`) rows only.
 - **Next:** Implement the async GDELT fetcher with slot-race walk-back/gap-filler (`slots.py`, `gdelt_fetcher.py`) and 61/16/27-column parsers (`parsers.py`) in Steps 1.3–1.4.
+
+### Step 1.3 — GDELT fetcher with slot-race handling · 2026-12-09 03:39 UTC · commit pending
+- **Why:** Handle GDELT 15-minute CDN propagation races, verify MD5/size integrity, and track missing slots for recovery (§P1.3).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/slots.py` (`SlotEntry`, `InMemorySlotLedger`, `PostgresSlotLedger`, UTC 15-min slot arithmetic, `.CSV.zip` vs `.csv.zip` URL builder).
+  - Implemented `src/gdelt_intel/ingestion/gdelt_fetcher.py` (`parse_lastupdate`, `GdeltFetcher` with concurrency semaphore, exponential backoff + jitter, size/MD5 verification, walk-back to `slot - 15m` on 404/5xx, and 24 h `fill_gaps` expiry to `missing_permanent`).
+  - Committed compact recorded GDELT fixtures under `tests/fixtures/gdelt/` (`25` real export rows, `25` real mention rows) and unit tests in `tests/unit/test_gdelt_fetcher.py`.
+- **Inputs:** Recorded `20261209033000.export.CSV.zip` (`2.7` KB) and `20261209033000.mentions.CSV.zip` (`1.1` KB) fixtures.
+- **Outputs:** `src/gdelt_intel/ingestion/{slots,gdelt_fetcher}.py`, `tests/fixtures/gdelt/*.zip`, `tests/unit/test_gdelt_fetcher.py`.
+- **Results:** `5` fetcher/slot unit tests (`404-then-200`, `404-forever -> walk-back + ledger`, `MD5 mismatch`, `24 h gap expiry`, `truncated zip`) passed; `ruff` and `mypy --strict src` clean.
+- **How much / how fast:** Unit suite executes in `0.08` s using `httpx.MockTransport` and `base_delay_sec=0.001`.
+- **Difficulties:** `psycopg.AsyncConnection[object]` triggered mypy `[index]` errors on `fetchone()` tuples; parameterized `PostgresSlotLedger` with `psycopg.AsyncConnection[Any]`.
+- **Decisions:** Separated `SlotLedgerProtocol` so unit tests run purely in memory without Postgres while production uses `PostgresSlotLedger`.
+- **Next:** Record Step 1.4 parser details and proceed to significance filter, dedup, and deterministic event-card rendering in Step 1.5.
+
+### Step 1.4 — GDELT parsers · 2026-12-09 03:39 UTC · commit pending
+- **Why:** Parse GDELT 2.0 Events (61 cols), Mentions (16 cols), and optional GKG 2.1 (27 cols) with typed coercion, bad-row quarantine, and UTF-8 error tolerance (§P1.4).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/parsers.py` (`EVENT_COLUMNS`, `MENTION_COLUMNS`, `GKG_COLUMNS`, `parse_events_zip`, `parse_mentions_zip`, `parse_gkg_titles_zip`, `extract_page_title`).
+  - Added `tests/unit/test_parsers.py` verifying column counts (`61`/`16`/`27`), parsing real GDELT fixtures, quarantining malformed rows, extracting `<PAGE_TITLE>` safely via regex, and counting invalid UTF-8 replacements.
+- **Inputs:** `tests/fixtures/gdelt/20261209033000.{export,mentions}.CSV.zip` and synthetic malformed/GKG zip fixtures.
+- **Outputs:** `src/gdelt_intel/ingestion/parsers.py`, `tests/unit/test_parsers.py`.
+- **Results:** `4` parser tests passed (`25/25` real export rows and `25/25` real mention rows parsed cleanly; malformed rows quarantined by reason; invalid UTF-8 counted).
+- **How much / how fast:** Combined fetcher + parser suite (`9` tests) ran in `0.08` s.
+- **Difficulties:** Replaced module-level `assert` statements with explicit `RuntimeError` checks to satisfy `ruff` rule `S101`.
+- **Decisions:** Extracted `<PAGE_TITLE>` with a bounded regex rather than an XML parser to avoid entity-expansion or malformed-XML crashes on messy GKG `V2ExtrasXML` payloads.
+- **Next:** Implement significance filtering, two-stage deduplication, country-stratified caps, and deterministic event-card rendering (`cards.py`) in Step 1.5.
