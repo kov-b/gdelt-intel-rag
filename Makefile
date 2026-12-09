@@ -22,7 +22,7 @@ check:
 	uv run python scripts/privacy_check.py
 	uv run ruff check .
 	uv run ruff format --check .
-	uv run mypy --strict src
+	uv run mypy --strict src evals
 	uv run pytest --cov=gdelt_intel --cov-fail-under=85 -q
 
 gate:
