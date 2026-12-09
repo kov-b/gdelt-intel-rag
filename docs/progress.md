@@ -14,7 +14,7 @@
 | P9 | GDELT specialization, freshness, real-use traces | not started | | v1.1 | |
 | P10 | Packaging, benchmarks, resume & interview kit | not started | | release | |
 
-**Frozen evaluation snapshot:** (set in Phase 1)
+**Frozen evaluation snapshot:** `snap_20261209` ([snap_20261209.manifest.json](data/snapshots/snap_20261209.manifest.json))
 **Golden dataset version:** (set in Phase 2)
 
 ## Deferred (noticed early, belongs to a later phase)

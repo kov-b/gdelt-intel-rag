@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import AsyncIterator
+from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
@@ -82,11 +83,17 @@ async def ensure_rls_fixture_rows() -> AsyncIterator[dict[str, str]]:
     try:
         yield canaries
     finally:
-        async with await psycopg.AsyncConnection.connect(
-            cfg.database_url_owner.get_secret_value()
-        ) as owner_conn:
-            async with owner_conn.transaction():
-                async with owner_conn.cursor() as cur:
+        parsed_owner = urlparse(cfg.database_url_owner.get_secret_value())
+        host = parsed_owner.hostname or "localhost"
+        port = f":{parsed_owner.port}" if parsed_owner.port else ""
+        superuser_dsn = urlunparse(
+            parsed_owner._replace(
+                netloc=f"postgres:{cfg.postgres_password.get_secret_value()}@{host}{port}"
+            )
+        )
+        async with await psycopg.AsyncConnection.connect(superuser_dsn) as admin_conn:
+            async with admin_conn.transaction():
+                async with admin_conn.cursor() as cur:
                     await cur.execute(
                         "DELETE FROM documents WHERE doc_id = ANY(%s)",
                         (created_doc_ids,),
