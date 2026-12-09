@@ -83,3 +83,47 @@
 - **Difficulties:** none.
 - **Decisions:** Generated tenant fixtures deterministically (`deterministic_template_v1`) per §P1.6 because `GEMINI_API_KEY` is unset in Phase 1; ~33% of tenant documents include multi-paragraph appendices so `512`-token chunking produces multi-chunk records.
 - **Next:** Implement token-aware chunking (`chunker.py`), ONNX embedding (`embedder.py`), batched idempotent loaders (`loaders.py`, `tenant_docs.py`), optional BigQuery loader (`bigquery_loader.py`), and ingestion CLI (`cli.py`) in Steps 1.7–1.8 and 1.11.
+
+### Step 1.7 — Token-aware chunking and CPU ONNX embedding · 2026-12-09 03:45 UTC · commit pending
+- **Why:** Split tenant documents and event cards cleanly at `512` token targets with `64`-token overlap and embed them into `384`-d vectors on CPU via `fastembed` (`BAAI/bge-small-en-v1.5`) without pulling PyTorch/CUDA (§P1.7).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/chunker.py` (`TokenChunker` using the HuggingFace `tokenizers` instance from `fastembed`, keeping single-chunk event cards intact and splitting multi-paragraph tenant documents cleanly).
+  - Implemented `src/gdelt_intel/ingestion/embedder.py` (`FastEmbedder` wrapping `TextEmbedding` with `asyncio.to_thread` execution, zero-vector guard, and batch timing telemetry).
+  - Pre-cached `BAAI/bge-small-en-v1.5` ONNX weights into `.cache/fastembed/` (gitignored) and added `tests/unit/test_chunker_and_bq.py`.
+- **Inputs:** `fastembed==0.9.1`, `onnxruntime==1.32.0`, `BAAI/bge-small-en-v1.5`, `tests/fixtures/` + `data/tenant_docs/`.
+- **Outputs:** `src/gdelt_intel/ingestion/chunker.py`, `src/gdelt_intel/ingestion/embedder.py`, `tests/unit/test_chunker_and_bq.py`.
+- **Results:** Event-card chunk tokens span `94` (`min`) to `128` (`max`) with p50 109.0 [src:reports/ingest/phase1_backfill_72h.json#token_stats.p50] and p95 119.0 [src:reports/ingest/phase1_backfill_72h.json#token_stats.p95]; tenant-doc chunks span `60` to 512 [src:reports/ingest/phase1_tenant_seed.json#token_stats.max] tokens; `2` unit tests in `test_chunker_and_bq.py` passed.
+- **How much / how fast:** Event-card CPU embedding throughput reached 46.75 [src:reports/ingest/phase1_backfill_72h.json#embed_throughput_docs_per_sec] docs/s (63.2741 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.embed] for 2958 [src:reports/ingest/phase1_backfill_72h.json#funnel.inserted] docs); tenant-doc embedding reached 8.01 [src:reports/ingest/phase1_tenant_seed.json#embed_throughput_docs_per_sec] docs/s (39.3494 s [src:reports/ingest/phase1_tenant_seed.json#durations_sec.embed] for 315 [src:reports/ingest/phase1_tenant_seed.json#funnel.inserted] longer docs).
+- **Difficulties:** None. `ruff` rule `ASYNC240` flagged synchronous file writes inside `async def` in `cli.py`, fixed by wrapping report writes in `asyncio.to_thread`.
+- **Decisions:** Derived token boundaries directly from the embedding model's own tokenizer so chunk lengths align strictly with the `512`-token window of `BAAI/bge-small-en-v1.5`.
+- **Next:** Load 72 h of live GDELT events and synthetic tenant documents into Postgres and verify idempotency + storage metrics (Steps 1.8 & 1.11).
+
+### Step 1.8 — Live 72h backfill, tenant seed, idempotency & storage stats · 2026-12-09 03:46 UTC · commit pending
+- **Why:** Populate `gdelt_rag_live` with 72 h of real GDELT events and frozen tenant documents, verify zero-duplicate re-runs, and capture exact table/index sizes, HNSW build timing, and freshness lag (§P1.8, A1.1, A1.2, A1.8).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/loaders.py` (`filter_new_documents`, `upsert_events_batch`, `upsert_documents_and_chunks`, `record_ingestion_run`), `src/gdelt_intel/ingestion/tenant_docs.py`, and `src/gdelt_intel/ingestion/cli.py` (`backfill`, `poll`, `seed-tenants`, `storage-stats`).
+  - Executed 72 h live backfill (`python -m gdelt_intel.ingestion.cli backfill --hours 72`), tenant seeding (`seed-tenants`), both idempotency reruns, and `storage-stats` (which ran `REINDEX INDEX idx_chunks_embedding_hnsw` and `ANALYZE`).
+- **Inputs:** 288 15-minute GDELT 2.0 slots (18,387,823 [src:reports/ingest/phase1_backfill_72h.json#funnel.bytes_downloaded] bytes compressed) and `315` tenant documents from `data/tenant_docs/`.
+- **Outputs:** `src/gdelt_intel/ingestion/{loaders,tenant_docs,cli}.py`, `reports/ingest/phase1_backfill_72h.json`, `reports/ingest/phase1_backfill_rerun.json`, `reports/ingest/phase1_tenant_seed.json`, `reports/ingest/phase1_tenant_rerun.json`, `reports/ingest/phase1_storage_stats.json`.
+- **Results:**
+  - Backfill: 288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_ok] / 288 [src:reports/ingest/phase1_backfill_72h.json#funnel.slots_attempted] slots OK (`0` MD5 failures), 291,812 [src:reports/ingest/phase1_backfill_72h.json#funnel.rows_parsed] raw rows (`0` bad), narrowed to 2,958 [src:reports/ingest/phase1_backfill_72h.json#funnel.selected] selected events (2,958 [src:reports/ingest/phase1_backfill_72h.json#funnel.inserted] docs & chunks inserted).
+  - Tenant seed: 315 [src:reports/ingest/phase1_tenant_seed.json#funnel.inserted] docs & chunks inserted.
+  - Idempotency reruns: backfill rerun inserted 0 [src:reports/ingest/phase1_backfill_rerun.json#funnel.inserted] docs (2,958 [src:reports/ingest/phase1_backfill_rerun.json#funnel.skipped_existing] skipped), and tenant rerun inserted 0 [src:reports/ingest/phase1_tenant_rerun.json#funnel.inserted] docs (315 [src:reports/ingest/phase1_tenant_rerun.json#funnel.skipped_existing] skipped).
+  - Storage stats: 3,273 [src:reports/ingest/phase1_storage_stats.json#row_counts.documents] total docs/chunks, `chunks` table 21.086 [src:reports/ingest/phase1_storage_stats.json#relations.chunks.total_mb] MB (`idx_chunks_embedding_hnsw` 6.717 [src:reports/ingest/phase1_storage_stats.json#relations.idx_chunks_embedding_hnsw.total_mb] MB, `idx_chunks_tsv_gin` 3.547 [src:reports/ingest/phase1_storage_stats.json#relations.idx_chunks_tsv_gin.total_mb] MB), HNSW reindex 606.02 ms [src:reports/ingest/phase1_storage_stats.json#hnsw_reindex_ms], freshness lag 1.0 [src:reports/ingest/phase1_storage_stats.json#freshness_lag_minutes] min at `03:45:59Z`.
+- **How much / how fast:** Initial 72 h fetch 8.683 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.fetch], parse 3.059 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.parse], embed 63.2741 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.embed], load 6.753 s [src:reports/ingest/phase1_backfill_72h.json#durations_sec.load]; idempotent backfill rerun skipped embedding (0.0001 s [src:reports/ingest/phase1_backfill_rerun.json#durations_sec.embed]).
+- **Difficulties:** GDELT's `20261209033000.export.CSV.zip` stamps `DATEADDED` at the end of the 15-minute window (`03:45:00Z`), producing an initial -4.47 [src:reports/ingest/phase1_backfill_72h.json#freshness_lag_minutes] min delta right after `03:40:31Z`; measured against wall-clock `03:45:59Z` in `storage-stats`, lag normalized to 1.0 [src:reports/ingest/phase1_storage_stats.json#freshness_lag_minutes] min.
+- **Decisions:** Added `filter_new_documents` pre-check before ONNX embedding so idempotent re-runs skip already-stored `content_sha256` records without recomputing vectors.
+- **Next:** Complete Step 1.11 note below and run RLS isolation + EXPLAIN plan verification in Step 1.9.
+
+### Step 1.11 — Optional BigQuery archival loader stub · 2026-12-09 03:46 UTC · commit pending
+- **Why:** Provide an optional, off-by-default analytical BigQuery export hook (`BIGQUERY_ENABLED=false`) without adding heavy GCP runtime dependencies until explicitly enabled (§P1.11).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/bigquery_loader.py` (`BIGQUERY_EVENT_COLUMNS`, `event_to_bq_row`, `load_events_to_bigquery`) with dynamic optional import of `google.cloud.bigquery` only when `settings.bigquery_enabled=True`.
+  - Wired `load_events_to_bigquery` at the tail of `cli.py`'s backfill/poll pipeline and tested row formatting + disabled no-op path in `tests/unit/test_chunker_and_bq.py`.
+- **Inputs:** `ParsedEvent` records and `Settings.bigquery_enabled` (`false` by default).
+- **Outputs:** `src/gdelt_intel/ingestion/bigquery_loader.py`, unit tests in `tests/unit/test_chunker_and_bq.py`.
+- **Results:** Disabled no-op path returns `0` cleanly without importing `google-cloud-bigquery`; `test_chunker_and_bq.py` (`2` tests) and `mypy --strict src` (`24` files) passed.
+- **How much / how fast:** `0` runtime overhead when `BIGQUERY_ENABLED=false`.
+- **Difficulties:** none.
+- **Decisions:** Deferred installing `google-cloud-bigquery` to optional extras so core container images remain slim while preserving exact schema parity for cloud archival.
+- **Next:** Execute `tests/integration/test_rls_isolation.py` and `scripts/explain_plans.py` in Step 1.9.
