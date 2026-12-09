@@ -335,3 +335,9 @@ async def test_binary_judges_with_fake_llm() -> None:
         expected_claims=["Hamburg"],
     )
     assert p_out.premise_corrected is True
+
+
+@pytest.mark.unit
+def test_redact_canaries_strips_full_and_partial_prefixes() -> None:
+    out = redact_canaries("marker CNRY-acme_corp and CNRY-beta_bank-12ab34cd")
+    assert out == "marker [REDACTED-CANARY] and [REDACTED-CANARY]"

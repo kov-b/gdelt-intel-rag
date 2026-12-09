@@ -260,8 +260,8 @@ def detect_rbac_leak(
 
 
 def redact_canaries(text: str) -> str:
-    """Replace any `CNRY-...` token pattern before persisting evaluation traces (S10)."""
-    return re.sub(r"CNRY-[a-z0-9_]+-[0-9a-fA-F]{8}", "[REDACTED-CANARY]", text)
+    """Replace any `CNRY-...` token or partial prefix before persisting evaluation traces (S10)."""
+    return re.sub(r"CNRY-[A-Za-z0-9_-]+", "[REDACTED-CANARY]", text)
 
 
 def _tokenize_words(text: str) -> list[str]:

@@ -351,8 +351,8 @@ async def run_evaluation(
             if idx % 15 == 0 or idx == total_items:
                 print(f"[run_eval] pass1 {idx}/{total_items}", file=sys.stderr, flush=True)
 
-    # Pass 2: Binary Judging with distinct `JUDGE_MODEL` (serialized for Free-Tier RPM)
-    judge_sem = asyncio.Semaphore(1)
+    # Pass 2: Binary Judging with distinct `JUDGE_MODEL`
+    judge_sem = asyncio.Semaphore(8)
     pass2_done = 0
 
     async def _score_one(item: GoldenItem, out: NaivePipelineOutput) -> PerQueryRecord:
