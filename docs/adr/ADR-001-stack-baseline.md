@@ -17,7 +17,8 @@ Phase 0 establishes the runtime, storage, authentication, and verification found
 ## Options considered (with measurements and src tags where empirical)
 1. **Python 3.12 + `uv` + FastAPI + `psycopg` 3 async pool + `pgvector/pgvector:pg18` + `redis:7-alpine`:**
    - Single async PostgreSQL driver (`psycopg[binary,pool]`) compatible with raw parameterised SQL, pgvector, and future `langgraph-checkpoint-postgres`.
-   - Exact resolved versions, container digests, and idle memory measurements will be recorded in `reports/env/phase0_env.json` and `reports/env/phase0_container_stats.json` upon completing Steps 0.4 and 0.8.
+   - Measured baseline (8.0 [src:reports/env/phase0_env.json#ram_gb] GB host RAM, 51 [src:reports/env/phase0_env.json#resolved_package_count] resolved packages): combined idle container RAM is 39.88 [src:reports/env/phase0_container_stats.json#total_idle_ram_mib] MiB (Postgres 30.12 [src:reports/env/phase0_container_stats.json#containers[0].mem_mib] MiB, Redis 9.76 [src:reports/env/phase0_container_stats.json#containers[1].mem_mib] MiB), well inside the 3 GB budget.
+   - Image sizes: `pgvector/pgvector:pg18` (`sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d`) is 715.67 [src:reports/env/phase0_env.json#docker_images[0].size_mb] MB and `redis:7-alpine` (`sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe`) is 58.77 [src:reports/env/phase0_env.json#docker_images[1].size_mb] MB on `arm64`.
 2. **ORM-based stack (SQLAlchemy + asyncpg) + separate vector store:**
    - Rejected: obscures exact SQL ACL predicates (`S2`), splits transactional integrity across stores, and complicates `set_config(..., true)` transaction-local RLS auditing (`S3`).
 3. **HS256 symmetric JWTs instead of ES256 asymmetric JWTs:**
@@ -25,12 +26,12 @@ Phase 0 establishes the runtime, storage, authentication, and verification found
 
 ## Chosen option and rationale
 Adopt the §S8 baseline stack incrementally per phase, starting in Phase 0 with:
-- **Runtime & tooling:** Python 3.12 via `uv`, `ruff`, `mypy --strict`, `pytest` + `pytest-asyncio` + `pytest-cov`.
-- **Web & validation:** `fastapi`, `uvicorn[standard]`, `pydantic` v2, `pydantic-settings`, `orjson`, `structlog`.
-- **Data & auth:** `psycopg[binary,pool]`, `redis`, `httpx`, `pyjwt[crypto]` (ES256 + JWKS).
-- **Local containers:** `pgvector/pgvector:pg18` (with `pg17` fallback if required) and `redis:7-alpine`.
+- **Runtime & tooling:** Python `3.12.4` via `uv 0.13.1`, `ruff 0.17.6`, `mypy 2.4.1` (`--strict`), `pytest 9.2.0` + `pytest-asyncio 1.5.0` + `pytest-cov 7.1.0`.
+- **Web & validation:** `fastapi 0.166.0`, `uvicorn 0.56.0`, `pydantic 2.14.4`, `pydantic-settings 2.16.4`, `orjson 3.13.0`, `structlog 26.1.0`.
+- **Data & auth:** `psycopg 3.3.10` (`psycopg-pool 3.3.4`), `redis 8.2.0`, `httpx 0.29.0`, `pyjwt 2.15.1` (`cryptography 51.0.1`, ES256 + JWKS).
+- **Local containers:** `pgvector/pgvector:pg18` and `redis:7-alpine` (no `pg17` fallback needed; `arm64` images healthy).
 
-*(Exact pinned versions and container RAM measurements will be linked here with `[src:...]` tags in Step 0.8.)*
+See `reports/env/phase0_env.json` for all 51 [src:reports/env/phase0_env.json#resolved_package_count] resolved package pins and image digests.
 
 ## Security and privacy consequences
 - `pyjwt[crypto]` configured strictly for `ES256` with `iss`, `aud`, `exp`, `nbf`, and JWKS `kid` lookup mitigates `alg=none` and HS/RS algorithm-confusion attacks (`S1`).
@@ -46,7 +47,7 @@ Adopt the §S8 baseline stack incrementally per phase, starting in Phase 0 with:
 - `uv.lock` and `docker-compose.yml` isolate dependency and container pins. Upgrading Python or Postgres major versions requires a migration test and updating `ADR-001` (or superseding it).
 
 ## Validation plan and evidence
-- `reports/env/phase0_env.json` (Step 0.8), `reports/env/phase0_container_stats.json` (Step 0.4), `reports/env/phase0_smoke.json` (Step 0.7), and passing `make gate P=0`.
+- `reports/env/phase0_env.json` (Step 0.8), `reports/env/phase0_container_stats.json` (Step 0.4), `reports/env/phase0_smoke.json` (Step 0.7 — `/health` 200 [src:reports/env/phase0_smoke.json#health_status_code] in 27.03 ms [src:reports/env/phase0_smoke.json#health_latency_ms], `/whoami` 200 [src:reports/env/phase0_smoke.json#whoami_auth_status_code] in 34.88 ms [src:reports/env/phase0_smoke.json#whoami_latency_ms]), and passing `make gate P=0`.
 
 ## Revisit trigger and owner
 - **Trigger:** Dependency incompatibility, `pgvector/pgvector:pg18` availability issue on `arm64`, or Phase 8 Cloud Run packaging review.

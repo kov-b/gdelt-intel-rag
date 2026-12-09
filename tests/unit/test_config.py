@@ -9,7 +9,8 @@ from gdelt_intel.config import Settings
 
 
 @pytest.mark.unit
-def test_settings_loads_defaults_and_parses_tools() -> None:
+def test_settings_loads_defaults_and_parses_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
     settings = Settings(_env_file=None)
     assert settings.app_env == "local"
     assert settings.db_pool_min <= settings.db_pool_max

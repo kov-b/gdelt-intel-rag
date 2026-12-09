@@ -102,3 +102,18 @@
 - **Difficulties:** none.
 - **Decisions:** Used `gitleaks/gitleaks-action` pinned by commit SHA and `uv run --with pip-audit pip-audit` in CI rather than adding security scanners as runtime dependencies.
 - **Next:** Capture the environment snapshot (`reports/env/phase0_env.json`), update `ADR-001`, and complete the Phase 0 gate & Engineering Log / Learning Note in Step 0.8.
+
+### Step 0.8 — Environment snapshot and ADR-001 citations · 2026-12-09 03:26 UTC · commit pending
+- **Why:** Record exact resolved package pins, container image digests, host environment metadata, and test/coverage summary JSONs, and cite them inside `ADR-001` (§P0.8).
+- **What I did:**
+  - Implemented `scripts/env_snapshot.py` and `scripts/record_test_summary.py`, generating `reports/env/phase0_env.json` and `reports/env/phase0_test_summary.json` with zero personal paths or usernames.
+  - Updated `docs/adr/ADR-001-stack-baseline.md` with verified `[src:...]` citations pointing to `phase0_env.json`, `phase0_container_stats.json`, and `phase0_smoke.json`.
+  - Fixed `tests/unit/test_config.py` to clear `APP_ENV` from the environment before checking defaults so CI (`APP_ENV=ci`) passes identically to local runs.
+  - Updated `scripts/gates/phase_0.sh` so re-runs do not overwrite the committed `reports/env/phase0_smoke.json` artifact.
+- **Inputs:** `uv.lock`, Docker images `pgvector/pgvector:pg18` and `redis:7-alpine`, `pytest` coverage report.
+- **Outputs:** `scripts/env_snapshot.py`, `scripts/record_test_summary.py`, `reports/env/phase0_env.json`, `reports/env/phase0_test_summary.json`, updated `docs/adr/ADR-001-stack-baseline.md`, updated `docs/metrics_ledger.md`.
+- **Results:** 51 [src:reports/env/phase0_env.json#resolved_package_count] packages resolved (8.0 [src:reports/env/phase0_env.json#ram_gb] GB host RAM); 39 [src:reports/env/phase0_test_summary.json#tests_passed] tests passed with 94.02% [src:reports/env/phase0_test_summary.json#coverage_ratio] coverage; `make gate P=0` passed.
+- **How much / how fast:** Full test suite passed in under `1` s; `pgvector/pgvector:pg18` image is 715.67 [src:reports/env/phase0_env.json#docker_images[0].size_mb] MB and `redis:7-alpine` is 58.77 [src:reports/env/phase0_env.json#docker_images[1].size_mb] MB.
+- **Difficulties:** First GitHub Actions CI run (`48218945605`) failed on `test_settings_loads_defaults_and_parses_tools` because the workflow sets `APP_ENV=ci`; fixed via `monkeypatch.delenv("APP_ENV", raising=False)` in the unit test.
+- **Decisions:** Kept `phase0_smoke.json` immutable on subsequent `make gate P=0` runs by writing live re-verification output to `/tmp/phase0_smoke_latest.json`.
+- **Next:** Complete `/log-phase 0` (Engineering Log Entry #01, Learning Note `phase-00`, `CHANGELOG.md`, `docs/progress.md`) and verify GitHub Actions CI is green.

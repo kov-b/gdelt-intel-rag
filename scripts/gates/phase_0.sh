@@ -78,6 +78,8 @@ payload = {
     "passed": True,
 }
 out = pathlib.Path("reports/env/phase0_smoke.json")
+if out.exists():
+    out = pathlib.Path("/tmp/phase0_smoke_latest.json")
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 print(f"Wrote {out} (health={h.status_code}, whoami_auth={w_auth.status_code}, whoami_unauth={w_unauth.status_code})")
