@@ -1,0 +1,183 @@
+"""Typed application settings loaded exclusively from environment variables / .env."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Application configuration with strict validation and SecretStr protection."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ---------- App ----------
+    app_env: Literal["local", "ci", "staging", "prod"] = "local"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    # ---------- PostgreSQL ----------
+    postgres_password: SecretStr = SecretStr("change_me_superuser")
+    app_owner_password: SecretStr = SecretStr("change_me_owner")
+    app_writer_password: SecretStr = SecretStr("change_me_writer")
+    app_reader_password: SecretStr = SecretStr("change_me_reader")
+    app_checkpoint_password: SecretStr = SecretStr("change_me_ckpt")
+    app_auditor_password: SecretStr = SecretStr("change_me_auditor")
+    app_maint_password: SecretStr = SecretStr("change_me_maint")
+
+    database_url: SecretStr = SecretStr(
+        "postgresql://app_reader:change_me_reader@localhost:5432/gdelt_rag_live"
+    )
+    database_url_writer: SecretStr = SecretStr(
+        "postgresql://app_writer:change_me_writer@localhost:5432/gdelt_rag_live"
+    )
+    database_url_owner: SecretStr = SecretStr(
+        "postgresql://app_owner:change_me_owner@localhost:5432/gdelt_rag_live"
+    )
+    eval_database_url: SecretStr = SecretStr(
+        "postgresql://app_reader:change_me_reader@localhost:5432/gdelt_rag_eval"
+    )
+    checkpoint_database_url: SecretStr = SecretStr(
+        "postgresql://app_checkpoint:change_me_ckpt@localhost:5432/gdelt_rag_live"
+    )
+    database_url_maint: SecretStr = SecretStr(
+        "postgresql://app_maint:change_me_maint@localhost:5432/gdelt_rag_live"
+    )
+
+    db_pool_min: int = Field(default=1, ge=1, le=50)
+    db_pool_max: int = Field(default=10, ge=1, le=100)
+    db_statement_timeout_ms: int = Field(default=3000, ge=100, le=60_000)
+    langgraph_strict_msgpack: bool = True
+
+    # ---------- Redis ----------
+    redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
+
+    # ---------- Identity ----------
+    auth_issuer: str = "https://auth.local.gdelt-intel.dev"
+    auth_audience_api: str = "api://gdelt-intel"
+    auth_audience_mcp: str = "mcp://gdelt-intel"
+    auth_private_key_path: Path = Path(".secrets/signing_key.pem")
+    auth_jwks_path: Path = Path(".secrets/jwks.json")
+    auth_token_ttl_sec: int = Field(default=900, ge=60, le=86_400)
+    mcp_token_ttl_sec: int = Field(default=300, ge=30, le=3600)
+
+    # ---------- LLM ----------
+    llm_provider: str = "gemini"
+    gemini_api_key: SecretStr | None = None
+    llm_model: str | None = None
+    judge_model: str | None = None
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    llm_timeout_sec: int = Field(default=30, ge=1, le=300)
+    llm_max_retries: int = Field(default=4, ge=0, le=10)
+    eval_llm_cache: bool = False
+
+    # ---------- Retrieval models ----------
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = Field(default=384, ge=64, le=4096)
+    reranker_model: str = "BAAI/bge-reranker-base"
+    fastembed_cache_dir: Path = Path(".cache/fastembed")
+    embedding_index_version: str = "v1"
+
+    # ---------- GDELT ingestion ----------
+    gdelt_lastupdate_url: AnyHttpUrl = Field(
+        default=AnyHttpUrl("http://data.gdeltproject.org/gdeltv2/lastupdate.txt")
+    )
+    gdelt_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://data.gdeltproject.org/gdeltv2/"))
+    gdelt_user_agent: str = "gdelt-intel-rag/0.1 (contact: you@example.com)"
+    ingest_max_events_total: int = Field(default=6000, ge=1)
+    ingest_max_events_per_slot: int = Field(default=30, ge=1)
+    ingest_min_num_sources: int = Field(default=2, ge=1)
+    ingest_with_gkg: bool = False
+    ingest_concurrency: int = Field(default=4, ge=1, le=32)
+    retention_days: int = Field(default=30, ge=1)
+
+    # ---------- MCP ----------
+    mcp_protocol_version: str = "2026-07-28"
+    mcp_server_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:8001/mcp"))
+    mcp_allowed_tools: str = "hybrid_search,query_event_metrics"
+    mcp_tool_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
+    mcp_max_top_k: int = Field(default=20, ge=1, le=100)
+    mcp_max_window_days: int = Field(default=31, ge=1, le=365)
+    mcp_rate_limit_per_min: int = Field(default=120, ge=1)
+
+    # ---------- Harness ----------
+    harness_max_tool_bytes: int = Field(default=4096, ge=256)
+    harness_max_context_tokens: int = Field(default=2500, ge=128)
+    harness_compact_thread_tokens: int = Field(default=1500, ge=128)
+    harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
+    harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)
+    abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    # ---------- Semantic cache ----------
+    semantic_cache_enabled: bool = False
+    semantic_cache_threshold: float = Field(default=0.94, ge=0.0, le=1.0)
+    semantic_cache_ttl_sec: int = Field(default=900, ge=1)
+    semantic_cache_max_per_partition: int = Field(default=256, ge=1)
+
+    # ---------- Telemetry ----------
+    otel_service_name: str = "gdelt-intel-api"
+    otel_exporter_otlp_endpoint: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:4318"))
+    otel_capture_content: bool = False
+    otel_instrumentation_genai_capture_message_content: bool = False
+
+    # ---------- Cloud ----------
+    enable_bigquery: bool = False
+    gcp_project_id: str | None = None
+    gcp_region: str = "us-central1"
+    bq_dataset: str = "gdelt_intel"
+    bq_max_bytes_billed: int = Field(default=1_000_000_000, ge=1)
+
+    @field_validator(
+        "gemini_api_key",
+        "llm_model",
+        "judge_model",
+        "abstain_rerank_threshold",
+        "gcp_project_id",
+        mode="before",
+    )
+    @classmethod
+    def _empty_str_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
+
+    @field_validator(
+        "database_url",
+        "database_url_writer",
+        "database_url_owner",
+        "eval_database_url",
+        "checkpoint_database_url",
+        "database_url_maint",
+    )
+    @classmethod
+    def _validate_postgres_url(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value()
+        if not raw.startswith(("postgresql://", "postgres://")):
+            raise ValueError("Database URL must start with postgresql:// or postgres://")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _validate_redis_url(cls, value: SecretStr) -> SecretStr:
+        raw = value.get_secret_value()
+        if not raw.startswith(("redis://", "rediss://")):
+            raise ValueError("Redis URL must start with redis:// or rediss://")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_pool_bounds(self) -> Settings:
+        if self.db_pool_min > self.db_pool_max:
+            raise ValueError("db_pool_min must be <= db_pool_max")
+        return self
+
+    @property
+    def allowed_mcp_tools(self) -> tuple[str, ...]:
+        """Return parsed MCP tool names from comma-separated configuration."""
+        return tuple(part.strip() for part in self.mcp_allowed_tools.split(",") if part.strip())

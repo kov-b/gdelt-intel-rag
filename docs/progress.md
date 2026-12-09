@@ -2,7 +2,7 @@
 
 | Phase | Name | Status | Gate date | Version | Evidence |
 |---|---|---|---|---|---|
-| P0 | Scoping, foundation & evidence system | not started | | | |
+| P0 | Scoping, foundation & evidence system | gate passed | 2026-12-09 | v0.0.1 | [phase0_test_summary.json](reports/env/phase0_test_summary.json), [phase0_smoke.json](reports/env/phase0_smoke.json), [phase0_container_stats.json](reports/env/phase0_container_stats.json), [phase0_env.json](reports/env/phase0_env.json) |
 | P1 | GDELT ingestion, corpus, storage & index-layer RBAC | not started | | | |
 | P2 | Evaluation harness, golden set, error analysis, baseline | not started | | v0.1 | |
 | P3 | Retrieval quality: hybrid, rerank, ablations | not started | | v0.2a–c | |
@@ -18,4 +18,7 @@
 **Golden dataset version:** (set in Phase 2)
 
 ## Deferred (noticed early, belongs to a later phase)
+- `README.md` currently holds a minimal Phase 0 stub; full Staff-review README with architecture PNG and benchmark tables is scheduled for Phase 10 (§P10.1).
+
 ## Human tasks outstanding
+- None for Phase 0 (autonomous execution mode enabled). Set `GEMINI_API_KEY` in `.env` before Phase 2 evaluation runs.
