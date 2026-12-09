@@ -1,6 +1,6 @@
 [project]
 name = "gdelt-intel-rag"
-version = "0.1.0"
+version = "0.2.0"
 description = "Real-Time GDELT Event Intelligence & Governed Agentic RAG Platform"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -29,6 +29,7 @@ dev = [
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "types-pyyaml>=6.0.12.20261206",
+    "matplotlib>=3.11.2",
 ]
 
 [build-system]
