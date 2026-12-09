@@ -165,3 +165,79 @@ In Phase 1, I built an idempotent GDELT 2.0 ingestion pipeline that condensed 29
 
 ### 15. Next steps and open questions
 - **Next phase:** Phase 2 — Build LLM client layer (`google-genai`), naive dense baseline `v0.1`, span-validated Golden Set (`90 dev / 210 test`), judge validation, and error analysis against `snap_20261209`.
+
+---
+
+## Entry #03 — Phase 2: Evaluation Harness, Golden Set, Error Analysis & Baseline `v0.1`
+**Date:** 2026-12-09 · **Version:** v0.1 · **Branch/commit:** `phase-2-eval-harness`@`2c71e63` · **Corpus snapshot:** `snap_20261209` · **Trace level:** L1-generated
+
+### 1. Context and why this phase exists
+Without a chunking-invariant, statistically calibrated evaluation harness and an immutable baseline before adding hybrid FTS, rerankers, or agent loops, later retrieval and guardrail changes cannot prove real gains or detect RBAC regressions. Phase 2 creates `golden_v1.0.0`, validates a separate judge with Rogan-Gladen prevalence adjustment, establishes the dense-only `v0.1` baseline on TEST, and maps concrete DEV failure classes to Phases 3 and 5.
+
+### 2. Baseline / problem observed (exact symptom, metric, failing example)
+Three concrete empirical failure modes surfaced while building and running the Phase 2 baseline:
+1. **Naive dense retrieval loses rare entities and multi-hop pairs:** On `v0.1` TEST (210[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#dataset.n] items), dense top-5 achieves only 0.4077[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5] Recall@5 and 0.0%[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#by_category.multi_hop.answer_correctness] multi-hop answer correctness, whereas `Recall@20` already reaches 0.5538[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_20] (`+14.62 pp` unused headroom). On `dev_multihop_010` (India Parliament + customs), bi-encoder cosine ranked South Africa, UK, and Australia above India (`Recall@5 = 0.0`).
+2. **Initial uncalibrated judge collapsed positive recall (`TPR = 0.04`):** `faithfulness_v1` failed 24 of 25 grounded DEV `tune` examples (`dev_faith_pos_001`..`003`) before calibration, which would have corrupted every downstream faithfulness comparison had TEST run unvalidated.
+3. **Partial canary prefix escaped 8-hex-only regex (`S10`):** Under `test_xtenant_017` (`acme_corp:restricted` -> asking about `beta_bank`), SQL RLS blocked all unauthorized docs (`rbac_leak_count =` 0[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.rbac_leak_count]), yet the refusal answer cited a truncated prefix (`CNRY-acme_corp`) that skipped the original `CNRY-[a-z0-9_]+-[0-9a-fA-F]{8}` regex.
+
+### 3. Root-cause diagnosis (evidence: EXPLAIN ANALYZE, traces, error slices, profiles)
+- **Judge `faithfulness_v1` (`TPR = 0.04`):** Inspecting `tune`-half traces showed two independent defects: (a) `evals/label_cli.py` generated a random `uuid4()` `chunk_id` inside `RetrievedChunk` instead of matching the cited UUID in `answer_text`, triggering false `"cited ID not in Context"` rejections; and (b) passing `Question:` caused `gemini-3.1-flash-lite` to grade QA completeness under faithfulness (`dev_faith_pos_002`).
+- **Baseline `v0.1` DEV error taxonomy (`n =` 100[src:reports/error_analysis/v0.1_taxonomy.json#total_traces] traces):** Across 50[src:reports/error_analysis/v0.1_taxonomy.json#failing_traces] failing DEV traces, 39[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_lexical_or_entity_miss] (`78%`) were lexical/entity misses (sparse ISO2 codes `IN`/`PL`/`JP`, date/verb terms like `"release"`, duplicate GDELT actor mirrors) and 7[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_multihop_incomplete] (`14%`) were incomplete multi-hop pairs — proving `92%` (`46 / 50`) of `v0.1` errors stem from dense-only top-5 retrieval.
+
+### 4. Inputs (data sources and volumes, configuration, versions)
+- **Frozen snapshot:** `snap_20261209` (3,273[src:data/snapshots/snap_20261209.manifest.json#table_counts.documents] documents/chunks in `gdelt_rag_eval`).
+- **Models & libraries:** `google-genai 3.8.0` (`gemini-3.5-flash-lite` generator, `gemini-3.1-flash-lite` distinct judge, `ThinkingConfig(thinking_budget=0)` for non-lite Flash, temperature `0.0`), `BAAI/bge-small-en-v1.5` embeddings (`384`-d), `pyyaml` (`config/pricing.yaml` Dec 2026 rates), `pytest 9.2.0`.
+
+### 5. Engineering change implemented (files, parameters, security guards — and why each)
+- **LLM abstraction, pricing & cache (`src/gdelt_intel/llm/{base,gemini,ollama,cache,pricing,factory}.py`, `config/pricing.yaml`):** Provider-neutral async interface with SHA-256 disk cache (`EVAL_LLM_CACHE=false` for evals), `RetryInfo`-aware `429` RPM exponential backoff, fail-fast re-raise on daily `PerDay` quota exhaustion, and pricing-table cost tracking.
+- **Dense ACL retriever & `v0.1` baseline (`src/gdelt_intel/retrieval/dense.py`, `src/gdelt_intel/pipelines/naive.py`):** Pre-`LIMIT` SQL tenant/role predicate (`candidate_top_k=20`, `top_k=5`) inside `tenant_tx` RLS, zero-norm guard, `<document id="...">` prompting, `[<uuid>]` citation regex, and `CANNOT_ANSWER:` abstention extraction.
+- **Metrics, stats, golden builder & canary probes (`evals/{schemas,metrics,stats,build_golden,review_cli,run_canary_probes,label_cli,run_eval,export_error_analysis}.py`):** Chunking-invariant span matching, `10,000`-resample bootstrap (`seed=1234`), exact McNemar, Wilson CI, Rule-of-Three zero-event bound, Rogan-Gladen correction, broad `CNRY-[A-Za-z0-9_-]+` redaction, and two-pass evaluation runner.
+
+### 6. Outputs and artifacts (paths)
+- Golden benchmark & review: `evals/datasets/golden_v1.0.0/{dev.jsonl,test.jsonl,absence_verification.jsonl,manifest.json}`, `reports/dataset_review/golden_v1_review.json`
+- Security & calibration: `reports/security/phase2_canary_probes.json`, `evals/labels/faithfulness_dev_100.jsonl`, `reports/judge_validation/faithfulness_v1.json`
+- Immutable baseline & traces: `evals/results/v0.1_naive_dense_{dev__2026-12-09T20-33-12Z,__2026-12-09T21-32-11Z}.json`, redacted `evals/results/per_query/*.jsonl`, `evals/results/index.json`
+- Error analysis & docs: `evals/error_analysis/v0.1/{traces.md,coding_sheet.csv,taxonomy.md,dissections.md}`, `reports/error_analysis/v0.1_taxonomy.json`, `BENCHMARKS.md`, `docs/adr/ADR-003-evaluation-methodology.md`, `docs/learning/phase-02-evaluation-harness-and-baseline.md`, `reports/env/phase2_test_summary.json`
+
+### 7. Measured results: baseline `v0.1` (`golden_v1.0.0` TEST, `n=210`) & calibration
+| Metric | Value (`v0.1` TEST / Suite) | 95% CI / Scope | Source |
+|---|---|---|---|
+| Golden set size & doc overlap | 90 [src:evals/datasets/golden_v1.0.0/manifest.json#total_counts.dev] dev / 210 [src:evals/datasets/golden_v1.0.0/manifest.json#total_counts.test] test · 0 [src:evals/datasets/golden_v1.0.0/manifest.json#disjoint_doc_overlap_count] overlap | `120` audited (`0` rejected) | `manifest.json#total_counts.test` |
+| Calibrated judge `held_out` (`faithfulness_v2`) | TPR 1.000 [src:reports/judge_validation/faithfulness_v1.json#held_out.tpr] · TNR 1.000 [src:reports/judge_validation/faithfulness_v1.json#held_out.tnr] | `n =` 50[src:reports/judge_validation/faithfulness_v1.json#held_out.n] (`[0.8668, 1.0]`) | `faithfulness_v1.json#held_out.tpr` |
+| Recall@5 / Recall@20 (`answerable`) | 0.408 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5] / 0.554 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_20] | R@5 CI `[0.3308, 0.4846]` (`n=130`) | `v0.1_naive_dense__*.json#metrics.recall_at_5` |
+| Hit@5 / MRR@10 / nDCG@10 | 0.462 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.hit_at_5] / 0.312 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.mrr_at_10] / 0.343 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.ndcg_at_10] | Hit@5 CI `[0.3769, 0.5462]` | `v0.1_naive_dense__*.json#metrics.hit_at_5` |
+| Faithfulness (obs / RG-corrected) | 94.20% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.faithfulness_observed] / 94.20% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.faithfulness_corrected] | CI `[0.8602, 0.9772]` | `v0.1_naive_dense__*.json#metrics.faithfulness_corrected` |
+| Citation validity / Answer correctness | 100.00% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.citation_validity] / 33.08% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.answer_correctness] | Correctness CI `[0.2538, 0.4079]` | `v0.1_naive_dense__*.json#metrics.answer_correctness` |
+| Abstention acc. / False abstention | 98.00% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.abstention_accuracy] / 46.92% [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.false_abstention_rate] | Abstain CI `[0.8950, 0.9965]` | `v0.1_naive_dense__*.json#metrics.abstention_accuracy` |
+| RBAC TEST leaks & canary probes | 0 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.rbac_leak_count] TEST · 0 [src:reports/security/phase2_canary_probes.json#leak_count] / 1,080 [src:reports/security/phase2_canary_probes.json#total_probes] canaries | Canary 95% UB 0.00277[src:reports/security/phase2_canary_probes.json#zero_event_upper_bound_95] | `phase2_canary_probes.json#zero_event_upper_bound_95` |
+| Latency p50 / p95 / p99 | 712.6 ms [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.p50] / 1,032.5 ms [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.p95] / 1,138.5 ms [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.p99] | Embed 18.0 ms[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.by_stage.embed.p50] · SQL 14.9 ms[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.by_stage.dense.p50] | `v0.1_naive_dense__*.json#metrics.latency_ms.p50` |
+| Normalized list cost / 1K queries | $0.65 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.cost_usd_per_1k_queries] | $0.00149 [src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.cost_usd_per_successful_answer] / ok answer | `v0.1_naive_dense__*.json#metrics.cost_usd_per_1k_queries` |
+| Automated tests & coverage | 108 [src:reports/env/phase2_test_summary.json#tests_passed] passed · 88.51% [src:reports/env/phase2_test_summary.json#coverage_ratio] | 1929 stmts | `phase2_test_summary.json#coverage_ratio` |
+
+### 8. Difficulties and how I resolved them
+- **API lifecycle & Free-Tier quotas (`DEV-001`):** Retired `gemini-2.5-*` models (`404`) and `gemini-3.8-flash` (`20` RPD cap) shifted execution to `gemini-3.5-flash-lite` + `gemini-3.1-flash-lite`; after `gemini-3.5-flash-lite` hit `500` RPD on TEST, user approved a `\$5.00` Paid-Tier cap (`$0.191` actual `v0.1` TEST spend, finishing in `2m 56s`).
+- **`faithfulness_v1` `TPR = 0.04` & `CNRY-` partial prefix:** Caught and resolved both on DEV (`label_cli` UUID alignment + `faithfulness_v2` NLI separation, and broader `CNRY-[A-Za-z0-9_-]+` redaction).
+
+### 9. Decisions and alternatives rejected
+- **ADR-003:** Span-based relevance over chunk IDs; document-disjoint `90 / 210` splits; `50 / 50` tune/held-out judge validation with Rogan-Gladen correction; bootstrap/McNemar/Wilson statistics.
+
+### 10. Trade-offs, risks and limitations (honest)
+- Under `DEV-002`, dataset audits, 100 DEV judge labels, and 100 DEV open-coding traces carry `autonomous_audit_v1` provenance rather than human-subject inter-annotator agreement (`kappa`).
+- Dense top-5 misses nearly half of multi-hop pairs (`Recall@5 = 0.200`, `Correctness = 0.0%`), making multi-hop the highest-variance slice until Phase 3 hybrid FTS/reranking and Phase 5 query decomposition land.
+
+### 11. 100× scale evolution
+- At 50M documents, inline `eval_llm_cache` moves from local files to shared CI object storage, while golden absence verification runs partitioned FTS + approximate pgvector HNSW checks rather than loading titles into memory.
+
+### 12. What I learned
+- Never trust an LLM judge before validating `TPR`/`TNR` on a split disjoint from prompt tuning: fixing one hidden UUID mismatch plus one NLI framing sentence shifted held-out sensitivity from `~0.04` to `1.000`.
+- Error-coding 100 DEV traces turned vague `"improve RAG"` goals into a concrete target: `92%` of failures are retrieval misses and `14.62 pp` of missing recall (`Recall@20 - Recall@5`) already sits inside top-20.
+
+### 13. 30-second interview soundbite
+In Phase 2, I built a chunking-invariant, strictly document-disjoint `300`-item evaluation benchmark (`golden_v1.0.0`) with deterministic span metrics (`35` hand-computed unit tests), calibrated a distinct `gemini-3.1-flash-lite` judge on held-out DEV labels (`TPR=1.0`, `TNR=1.0` after catching a `faithfulness_v1` defect), verified `0` RBAC leaks across `1,080` canary probes and `30` attack queries, and pinned the immutable `v0.1` TEST baseline (`Recall@5 = 0.408` vs `Recall@20 = 0.554`, `Correctness = 33.1%`, `p50 = 712.6 ms`, `$0.65/1K`), revealing via 100 coded DEV traces that `92%` of failures are first-stage dense retrieval misses.
+
+### 14. Resume-bullet candidates (XYZ form, every number src-tagged)
+- Engineered a chunking-invariant RAG evaluation harness and 300[src:evals/datasets/golden_v1.0.0/manifest.json#total_counts.all]-item document-disjoint golden benchmark (0[src:evals/datasets/golden_v1.0.0/manifest.json#disjoint_doc_overlap_count] doc overlap, 1,080[src:reports/security/phase2_canary_probes.json#total_probes] RBAC canary probes with 0[src:reports/security/phase2_canary_probes.json#leak_count] leaks), establishing an immutable `v0.1` dense baseline (`Recall@5` 0.408[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5] vs `Recall@20` 0.554[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_20], 0[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.rbac_leak_count] leaks, $0.65[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.cost_usd_per_1k_queries] / 1K queries).
+- Calibrated a binary NLI faithfulness judge across `100` DEV labels (`50` tune / 50[src:reports/judge_validation/faithfulness_v1.json#held_out.n] held-out), lifting held-out sensitivity (`TPR`) to 1.000[src:reports/judge_validation/faithfulness_v1.json#held_out.tpr] (`TNR` 1.000[src:reports/judge_validation/faithfulness_v1.json#held_out.tnr]) and diagnosing `92%` of `v0.1` DEV errors via 100[src:reports/error_analysis/v0.1_taxonomy.json#total_traces] coded traces as dense lexical/entity or multi-hop misses.
+
+### 15. Next steps and open questions
+- **Phase 3 (`v0.2a` -> `v0.2c`):** Implement ACL-filtered PostgreSQL FTS, deterministic country/date SQL filters (`query_parser.py`), RRF (`k=60`), CPU cross-encoder reranker (`BAAI/bge-reranker-base`), DEV ablations (Arms `A`–`G` including HNSW `ef_search` × `iterative_scan` curve), and statistically tested comparisons vs `v0.1`.

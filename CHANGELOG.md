@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-09 (Phase 2)
+### Added
+- Provider-neutral async `LLMClient` layer (`src/gdelt_intel/llm/{base,gemini,ollama,cache,pricing,factory}.py`) with `ThinkingConfig(thinking_budget=0)` for non-lite thinking Flash models, `RetryInfo`-aware `429` RPM backoff, fail-fast `PerDay` exhaustion handling, SHA-256 disk cache (`EVAL_LLM_CACHE=false` default), and Dec 2026 list rates in `config/pricing.yaml` (`DEV-001`).
+- ACL-predicated dense pgvector retriever (`src/gdelt_intel/retrieval/dense.py`) inside `tenant_tx` RLS and baseline `v0.1` `NaiveRAGPipeline` (`src/gdelt_intel/pipelines/naive.py`).
+- Strictly document-disjoint `golden_v1.0.0` dataset (`90` dev / `210` test) on frozen `snap_20261209` (`evals/build_golden.py`, `evals/review_cli.py`, `reports/dataset_review/golden_v1_review.json`) plus `1,080` unauthorized canary retrieval probes (`evals/run_canary_probes.py`, `0` leaks).
+- Pure chunking-invariant span metrics (`evals/metrics.py` with `CNRY-[A-Za-z0-9_-]+` S10 redaction), statistical significance tests (`evals/stats.py`, `36` unit tests in `tests/unit/test_eval_metrics_and_stats.py`), and calibrated `faithfulness_v2` / `correctness_v1` binary judges (`evals/label_cli.py`, held-out `TPR=1.0` / `TNR=1.0`).
+- Immutable `v0.1` baseline TEST evaluation (`evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json`, `0` RBAC leaks), `100`-trace DEV error analysis (`evals/error_analysis/v0.1/{traces.md,coding_sheet.csv,taxonomy.md,dissections.md}`), `BENCHMARKS.md`, `ADR-003`, Entry #03, Phase 2 Learning Note, and `scripts/gates/phase_2.sh`.
+
 ## [0.0.2] - 2026-12-09 (Phase 1)
 ### Added
 - Official GDELT 2.0 reference lookups (`data/reference/cameo_events.json` with `310` CAMEO codes, `data/reference/countries.json` with `246` FIPS→ISO2 mappings) via `scripts/build_reference_data.py` and `gdelt_intel.ingestion.reference`.

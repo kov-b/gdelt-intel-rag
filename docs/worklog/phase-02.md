@@ -111,7 +111,7 @@ Branch: `phase-2-eval-harness`
 - **Next:** Generate `10` DEV diagnostic traces, export `100`-trace DEV error analysis (`taxonomy.md` + `15` dissections), and complete Phase 2 reporting (Steps 2.8–2.9).
 
 
-### Step 2.8 — Error analysis on 100 DEV traces, axial taxonomy & 15 failure dissections · 2026-12-09 21:38 UTC · commit pending
+### Step 2.8 — Error analysis on 100 DEV traces, axial taxonomy & 15 failure dissections · 2026-12-09 21:38 UTC · commit `2c71e63`
 - **Why:** Diagnose the exact first-failure stages driving `v0.1` DEV misses so Phase 3 (`v0.2a`–`v0.2c`) and Phase 5 (`v0.3`) target measured bottlenecks (`§P2.8`, `A2.5`).
 - **What I did:**
   - Generated `10` DEV-only diagnostic paraphrases (`evals/results/per_query/v0.1_dev_diag10.jsonl`, cost `\$0.01021`, `0` RBAC leaks) targeting DEV-pool `gold_doc_ids` only.
@@ -124,3 +124,18 @@ Branch: `phase-2-eval-harness`
 - **Difficulties:** none.
 - **Decisions:** `92%` (`46 / 50`) of all failing DEV traces trace back to first-stage dense retrieval misses, locking FTS + SQL country/date filters + cross-encoder reranking as Phase 3's top lever.
 - **Next:** Capture Phase 2 coverage summary, author `BENCHMARKS.md`, Entry #03, Phase 2 Learning Note, update `CHANGELOG.md` and `docs/progress.md`, run `make gate P=2`, verify CI, merge `--no-ff`, and tag `phase-2-done` (Step 2.9).
+
+
+### Step 2.9 — Reporting, `BENCHMARKS.md`, Entry #03, Learning Note & Gate P2 · 2026-12-09 21:42 UTC · commit pending
+- **Why:** Consolidate Phase 2 metrics into verified public documentation (`BENCHMARKS.md`), record Entry #03 + Learning Note #02, lock `docs/progress.md` and `CHANGELOG.md`, and pass automated Gate P2 + CI before merging to `main` (`§P2.9`, `A2.6`).
+- **What I did:**
+  - Ran full pytest suite with coverage via `scripts/record_test_summary.py --phase P2 --output reports/env/phase2_test_summary.json`.
+  - Authored `BENCHMARKS.md`, appended Entry #03 in `docs/engineering_log.md`, created `docs/learning/phase-02-evaluation-harness-and-baseline.md`, and updated `CHANGELOG.md` (`0.1.0`) and `docs/progress.md` (`P2` `gate passed`).
+  - Executed `make gate P=2` (`scripts/gates/phase_2.sh`), `scripts/build_ledger.py`, `scripts/claims.py verify` + `lint BENCHMARKS.md`, `scripts/privacy_check.py`, and `gitleaks`.
+- **Inputs:** Verified Phase 2 JSON artifacts (`manifest.json`, `golden_v1_review.json`, `faithfulness_v1.json`, `phase2_canary_probes.json`, `v0.1_naive_dense__2026-12-09T21-32-11Z.json`, `v0.1_taxonomy.json`, `phase2_test_summary.json`).
+- **Outputs:** `BENCHMARKS.md`, `reports/env/phase2_test_summary.json`, `docs/engineering_log.md`, `docs/learning/phase-02-evaluation-harness-and-baseline.md`, `CHANGELOG.md`, `docs/progress.md`, `docs/metrics_ledger.md`.
+- **Results:** 108[src:reports/env/phase2_test_summary.json#tests_passed] automated tests passed with 88.51%[src:reports/env/phase2_test_summary.json#coverage_ratio] coverage (`>= 85%` threshold); all Markdown claims and `BENCHMARKS.md` lint passed; Gate P2 and `gitleaks` passed with `0` leaks.
+- **How much / how fast:** Full pytest + coverage suite executed in `22 s`; total Phase 2 API spend remained within `$0.21` (`$0.191` TEST + `$0.010` DEV diag10, while DEV + judge calibration ran at `$0.00` Free Tier).
+- **Difficulties:** none.
+- **Decisions:** Cleared all acceptance criteria `A2.1`–`A2.6` and promoted `phase-2-eval-harness` for merge into `main` (`phase-2-done`).
+- **Next:** Begin Phase 3 — Retrieval Quality: Hybrid FTS, RRF, Cross-Encoder Reranking & DEV Ablations (`v0.2a`–`v0.2c`).
