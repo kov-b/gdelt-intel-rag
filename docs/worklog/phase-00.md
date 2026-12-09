@@ -52,8 +52,8 @@
   - Brought up containers (`docker compose up -d --wait`) and recorded idle memory stats.
 - **Inputs:** `pgvector/pgvector:pg18` (`sha256:63e9cea029fb`), `redis:7-alpine` (`sha256:7f7d30b7fdd0`), `.env` (copied locally from `.env.example`, gitignored).
 - **Outputs:** `docker-compose.yml`, `db/roles.sql`, `db/init_db.sh`, `scripts/record_container_stats.py`, `reports/env/phase0_container_stats.json`.
-- **Results:** Both containers healthy; `6` `app_*` roles verified (`app_reader` has `rolsuper=f`, `rolbypassrls=f`); Postgres idle RAM `30.12` MiB [src:reports/env/phase0_container_stats.json#containers[0].mem_mib], Redis idle RAM `9.76` MiB [src:reports/env/phase0_container_stats.json#containers[1].mem_mib].
-- **How much / how fast:** Combined idle RAM `39.88` MiB [src:reports/env/phase0_container_stats.json#total_idle_ram_mib] (`6.2` s container startup wait).
+- **Results:** Both containers healthy; `6` `app_*` roles verified (`app_reader` has `rolsuper=f`, `rolbypassrls=f`); Postgres idle RAM 30.12 [src:reports/env/phase0_container_stats.json#containers[0].mem_mib] MiB, Redis idle RAM 9.76 [src:reports/env/phase0_container_stats.json#containers[1].mem_mib] MiB.
+- **How much / how fast:** Combined idle RAM 39.88 [src:reports/env/phase0_container_stats.json#total_idle_ram_mib] MiB (`6.2` s container startup wait).
 - **Difficulties:** Avoided two PostgreSQL 18 init pitfalls: (1) mounted volume at `/var/lib/postgresql` rather than `/var/lib/postgresql/data` per `pg18` image layout; (2) used `psql` `\gexec` outside `$$` blocks so `:'password'` variables interpolate safely.
 - **Decisions:** Used `pgvector/pgvector:pg18` directly (no `pg17` fallback needed on `arm64`); mounted `db/init_db.sh` as `/docker-entrypoint-initdb.d/01-roles.sh` with `db/roles.sql` at `/opt/db/roles.sql` so Docker entrypoint does not execute `roles.sql` twice.
 - **Next:** Implement `config.py`, `auth/context.py`, `auth/tokens.py`, `db/pool.py`, `api/main.py`, and Phase 0 unit/security/integration tests in Step 0.5.
@@ -73,3 +73,18 @@
 - **Difficulties:** (1) `structlog.get_logger(logger=...)` collided with `wrap_logger`'s positional `logger` parameter — fixed to `component=name`; (2) `pyjwt` rejected JWK-shaped bytes passed to `jwt.encode(..., algorithm="HS256")`, so the HS256 key-confusion test constructs the raw HMAC-SHA256 JWT header/payload/signature directly to verify `TokenVerifier` rejects it; (3) removed deprecated `ORJSONResponse` default class in FastAPI `0.166.0`.
 - **Decisions:** Used an unreachable localhost port (`redis://127.0.0.1:6399/0`) in `test_health_returns_503_when_redis_unreachable` inside a real `create_app()` lifespan so `/health` 503 degradation runs identically locally and in GitHub Actions service containers without stopping shared containers.
 - **Next:** Implement `scripts/claims.py`, `scripts/build_ledger.py`, and ≥ 20 tests in Step 0.6.
+
+### Step 0.6 — Evidence tooling · 2026-12-09 03:18 UTC · commit pending
+- **Why:** Enforce machine-verified zero-fabrication rules on all numeric claims and auto-generate `docs/metrics_ledger.md` from committed JSON artifacts (§P0.6, `docs/templates/claims_syntax.md`).
+- **What I did:**
+  - Implemented `scripts/claims.py` (`verify`, `lint`, `strip`) supporting JSON path traversal (`a.b[i]`), subtraction (`-`), ratios (`/`), relative changes (`rel()`), `ROUND_HALF_UP` rounding, sign matching, code/ignore masking, and confidence-phrase exemptions.
+  - Implemented `scripts/build_ledger.py` to scan `evals/results/*.json` and `reports/**/*.json` and emit `docs/metrics_ledger.md` with verified `[src:...]` tags.
+  - Added `tests/fixtures/sample_results.json` and `tests/unit/test_claims.py` (21 unit test cases covering all claim forms, errors, masking, lint, strip, and ledger generation).
+  - Removed inline backticks around `[src:...]` numbers in Step Note 0.4 so `claims.py verify` checks them directly.
+- **Inputs:** `docs/templates/claims_syntax.md`, `tests/fixtures/sample_results.json`, `reports/env/phase0_container_stats.json`.
+- **Outputs:** `scripts/claims.py`, `scripts/build_ledger.py`, `docs/metrics_ledger.md`, `tests/fixtures/sample_results.json`, `tests/unit/test_claims.py`.
+- **Results:** `claims.py verify` passed on `docs/worklog/phase-00.md`, `docs/scoping.md`, and `docs/metrics_ledger.md`; `make check` passed (`39` total tests, `21` claims/ledger unit tests, `94.02%` coverage on `src/gdelt_intel`, `mypy --strict` clean, `ruff` clean).
+- **How much / how fast:** `39` tests executed in `1.08` s.
+- **Difficulties:** Initial `[src:...]` regex `[^\]]+` terminated early on list-index brackets such as `containers[0].mem_mib`; updated `CLAIM_RE`, `SRC_TAG_RE`, and `strip_file` to `(?:[^\[\]]|\[\d+\])+` so indexed paths verify and strip cleanly.
+- **Decisions:** Exempted `"95% CI"`, `"95% upper bound"`, and `"95% confidence"` inside `claims.py lint` per `docs/templates/claims_syntax.md`.
+- **Next:** Configure SHA-pinned GitHub Actions CI (`.github/workflows/ci.yml`) and `scripts/gates/phase_0.sh` in Step 0.7.
