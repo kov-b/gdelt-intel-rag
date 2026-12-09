@@ -57,3 +57,19 @@
 - **Difficulties:** Avoided two PostgreSQL 18 init pitfalls: (1) mounted volume at `/var/lib/postgresql` rather than `/var/lib/postgresql/data` per `pg18` image layout; (2) used `psql` `\gexec` outside `$$` blocks so `:'password'` variables interpolate safely.
 - **Decisions:** Used `pgvector/pgvector:pg18` directly (no `pg17` fallback needed on `arm64`); mounted `db/init_db.sh` as `/docker-entrypoint-initdb.d/01-roles.sh` with `db/roles.sql` at `/opt/db/roles.sql` so Docker entrypoint does not execute `roles.sql` twice.
 - **Next:** Implement `config.py`, `auth/context.py`, `auth/tokens.py`, `db/pool.py`, `api/main.py`, and Phase 0 unit/security/integration tests in Step 0.5.
+
+### Step 0.5 — Configuration, identity and API skeleton · 2026-12-09 03:11 UTC · commit pending
+- **Why:** Implement typed configuration, out-of-band ES256 JWT authentication, least-privilege async DB pools, and the `/health` and `/whoami` endpoints (§P0.5, Invariants `S1`, `S3`, `S11`).
+- **What I did:**
+  - Implemented `src/gdelt_intel/config.py` (`Settings` with `SecretStr`, URL/threshold/pool bounds, and empty-string coercion for optional `.env.example` fields).
+  - Implemented `src/gdelt_intel/logging.py` (`structlog` JSON logging with `trace_id` injection and sensitive-field redaction).
+  - Implemented `src/gdelt_intel/auth/context.py` (`RequestAuthContext`, `allowed_roles`, `visibility_params`) and `src/gdelt_intel/auth/tokens.py` (`ensure_keypair`, `mint_token`, `TokenVerifier` rejecting `alg=none`, HS256 key confusion, wrong `iss`/`aud`, bad signatures, future `nbf`, expired tokens, and missing/invalid claims), plus `scripts/mint_token.py`.
+  - Implemented `src/gdelt_intel/db/pool.py` (`DatabasePools` with lifespan-managed reader/writer `AsyncConnectionPool`s and `statement_timeout`) and `src/gdelt_intel/api/main.py` (`GET /health` with 1 s dependency timeouts, `GET /whoami`).
+  - Added 18 unit, security, and integration tests (`test_config.py`, `test_auth_context.py`, `test_logging.py`, `test_auth_tokens.py`, `test_health_and_roles.py`) and updated `SECURITY.md`.
+- **Inputs:** `.env.example`, `.env`, local Postgres (`gdelt_rag_live`, `gdelt_rag_eval`) and Redis containers.
+- **Outputs:** `src/gdelt_intel/{config,logging}.py`, `src/gdelt_intel/auth/{__init__,context,tokens}.py`, `src/gdelt_intel/db/{__init__,pool}.py`, `src/gdelt_intel/api/{__init__,main}.py`, `scripts/mint_token.py`, 5 test modules, `SECURITY.md`.
+- **Results:** `make check` passed: `18` tests passed (`94.02%` line+branch coverage on `src/gdelt_intel`), `mypy --strict src` clean (`10` files), `ruff check` and `ruff format --check` clean, `scripts/privacy_check.py` passed (`65` files).
+- **How much / how fast:** Full `make check` suite completed in `1.04` s for `18` tests. (Unit/integration details will be cited from JSON reports after Steps 0.7–0.8.)
+- **Difficulties:** (1) `structlog.get_logger(logger=...)` collided with `wrap_logger`'s positional `logger` parameter — fixed to `component=name`; (2) `pyjwt` rejected JWK-shaped bytes passed to `jwt.encode(..., algorithm="HS256")`, so the HS256 key-confusion test constructs the raw HMAC-SHA256 JWT header/payload/signature directly to verify `TokenVerifier` rejects it; (3) removed deprecated `ORJSONResponse` default class in FastAPI `0.166.0`.
+- **Decisions:** Used an unreachable localhost port (`redis://127.0.0.1:6399/0`) in `test_health_returns_503_when_redis_unreachable` inside a real `create_app()` lifespan so `/health` 503 degradation runs identically locally and in GitHub Actions service containers without stopping shared containers.
+- **Next:** Implement `scripts/claims.py`, `scripts/build_ledger.py`, and ≥ 20 tests in Step 0.6.
