@@ -4,7 +4,7 @@
 |---|---|---|---|---|---|
 | P0 | Scoping, foundation & evidence system | gate passed | 2026-12-09 | v0.0.1 | [phase0_test_summary.json](reports/env/phase0_test_summary.json), [phase0_smoke.json](reports/env/phase0_smoke.json), [phase0_container_stats.json](reports/env/phase0_container_stats.json), [phase0_env.json](reports/env/phase0_env.json) |
 | P1 | GDELT ingestion, corpus, storage & index-layer RBAC | gate passed | 2026-12-09 | v0.0.2 | [phase1_backfill_72h.json](reports/ingest/phase1_backfill_72h.json), [phase1_storage_stats.json](reports/ingest/phase1_storage_stats.json), [phase1_explain_summary.json](reports/explain/phase1_explain_summary.json), [snap_20261209.manifest.json](data/snapshots/snap_20261209.manifest.json), [phase1_test_summary.json](reports/env/phase1_test_summary.json) |
-| P2 | Evaluation harness, golden set, error analysis, baseline | not started | | v0.1 | |
+| P2 | Evaluation harness, golden set, error analysis, baseline | gate passed | 2026-12-09 | v0.1 | [manifest.json](evals/datasets/golden_v1.0.0/manifest.json), [golden_v1_review.json](reports/dataset_review/golden_v1_review.json), [faithfulness_v1.json](reports/judge_validation/faithfulness_v1.json), [phase2_canary_probes.json](reports/security/phase2_canary_probes.json), [v0.1_naive_dense__2026-12-09T21-32-11Z.json](evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json), [v0.1_taxonomy.json](reports/error_analysis/v0.1_taxonomy.json), [phase2_test_summary.json](reports/env/phase2_test_summary.json) |
 | P3 | Retrieval quality: hybrid, rerank, ablations | not started | | v0.2a–c | |
 | P4 | Secure stateless MCP tool server | not started | | | |
 | P5 | Agentic harness, guardrails, AG-UI, demo UI | not started | | v0.3 | |
@@ -15,10 +15,10 @@
 | P10 | Packaging, benchmarks, resume & interview kit | not started | | release | |
 
 **Frozen evaluation snapshot:** `snap_20261209` ([snap_20261209.manifest.json](data/snapshots/snap_20261209.manifest.json))
-**Golden dataset version:** (set in Phase 2)
+**Golden dataset version:** `golden_v1.0.0` ([manifest.json](evals/datasets/golden_v1.0.0/manifest.json))
 
 ## Deferred (noticed early, belongs to a later phase)
 - `README.md` currently holds a minimal Phase 0 stub; full Staff-review README with architecture PNG and benchmark tables is scheduled for Phase 10 (§P10.1).
 
 ## Human tasks outstanding
-- None for Phase 0 (autonomous execution mode enabled). Set `GEMINI_API_KEY` in `.env` before Phase 2 evaluation runs.
+- None for Phases 0–2 (`DEV-002` autonomous execution mode enabled; `.env` configured cleanly on Paid Tier with `\$5.00` spend cap).
