@@ -30,7 +30,7 @@ Branch: `phase-2-eval-harness`
 - **Decisions:** Added native Ollama `/api/chat` JSON Schema `format` support with fence stripping and retry fallback so local `1.5B`/`2.6B` models work seamlessly alongside `GeminiLLMClient`.
 - **Next:** Build ACL-predicated `dense_retrieve` (`retrieval/dense.py`) and naive baseline pipeline `v0.1` (`pipelines/naive.py`) in Step 2.2.
 
-### Step 2.2 — ACL dense retriever & baseline v0.1 pipeline · 2026-12-09 03:43 UTC · commit pending
+### Step 2.2 — ACL dense retriever & baseline v0.1 pipeline · 2026-12-09 03:43 UTC · commit `ce2e6dc`
 - **Why:** Establish the naive single-shot dense RAG baseline (`v0.1`) with index-layer SQL ACL enforcement and PostgreSQL RLS backstop (`§P2.2`, `S2`, `S3`).
 - **What I did:**
   - Implemented `src/gdelt_intel/retrieval/dense.py` (`RetrievedChunk`, `dense_retrieve` with zero-norm vector guard, `hnsw.ef_search`/`iterative_scan`, explicit ACL SQL predicate inside `tenant_tx`, and post-top-k join to `documents` for `untrusted_text`/`is_adversarial`).
@@ -43,3 +43,19 @@ Branch: `phase-2-eval-harness`
 - **Difficulties:** none.
 - **Decisions:** Separated top-`k` HNSW `chunks` scan inside a `WITH top_chunks AS (...)` CTE before joining `documents` for metadata attributes so HNSW index traversal remains unencumbered.
 - **Next:** Implement evaluation schemas, deterministic span metrics, bootstrap/McNemar statistics, and binary judges in Step 2.4.
+
+### Step 2.4 — Evaluation schemas, §M1 metrics, §S6 statistics & binary judges · 2026-12-09 03:49 UTC · commit pending
+- **Why:** Build pure, hand-tested evaluation metrics, paired bootstrap & exact McNemar significance testing, Wilson & zero-event confidence bounds, and versioned LLM judges before dataset construction and `v0.1` execution (`§P2.4`, `A2.2`).
+- **What I did:**
+  - Created `evals/schemas.py` (`GoldenItem`, `GoldenManifest`, redacted `PerQueryRecord`, `EvalRunReport`).
+  - Implemented `evals/metrics.py` (`safe_cosine_similarity`, `span_char_coverage`, `is_chunk_span_relevant`, `recall_at_k`, `hit_at_k`, `mrr_at_k`, `ndcg_at_k`, `context_precision_at_k`, `citation_validity`, `rogan_gladen`, `detect_rbac_leak`, `redact_canaries`, `rouge_l_f1`, linear-interpolated `latency_percentiles`, `compute_cost_summary`).
+  - Implemented `evals/stats.py` (`bootstrap_mean_ci`, `paired_bootstrap_delta_ci` with `10,000` resamples seed `1234`, `exact_mcnemar_p`, `wilson_ci`, `zero_event_upper_bound`).
+  - Implemented `evals/judges/{faithfulness,correctness,__init__}.py` (`faithfulness_v1`, `correctness_v1`, false-premise correction).
+  - Added `35` hand-computed unit test cases in `tests/unit/test_eval_metrics_and_stats.py` (`>= 25` required by `A2.2`).
+- **Inputs:** §M1 exact formulas, §S6 schemas, §P2 self-check examples.
+- **Outputs:** `evals/{schemas,metrics,stats}.py`, `evals/judges/{__init__,faithfulness,correctness}.py`, `tests/unit/test_eval_metrics_and_stats.py`.
+- **Results:** `35` unit tests in `test_eval_metrics_and_stats.py` passed in `0.47` s; `mypy --strict src evals` (`43` files) and `ruff` passed.
+- **How much / how fast:** Full metric/stat test suite completed in `0.47` s.
+- **Difficulties:** Avoided `no-any-return` in strict mypy on float exponentiation by using `math.pow`, and bounded `ndcg_at_k` at `1.0` by crediting each unique newly covered gold span once.
+- **Decisions:** Capped `nDCG@10` per distinct gold span rather than raw chunk count so multi-chunk documents cannot exceed `1.0`; documented linear percentile interpolation in `percentile_linear`.
+- **Next:** Generate and audit `golden_v1.0.0` (`90 dev / 210 test` strictly document-disjoint) against `snap_20261209` in `gdelt_rag_eval` (Step 2.3).
