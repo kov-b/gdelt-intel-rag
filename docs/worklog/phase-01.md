@@ -55,3 +55,17 @@
 - **Difficulties:** Replaced module-level `assert` statements with explicit `RuntimeError` checks to satisfy `ruff` rule `S101`.
 - **Decisions:** Extracted `<PAGE_TITLE>` with a bounded regex rather than an XML parser to avoid entity-expansion or malformed-XML crashes on messy GKG `V2ExtrasXML` payloads.
 - **Next:** Implement significance filtering, two-stage deduplication, country-stratified caps, and deterministic event-card rendering (`cards.py`) in Step 1.5.
+
+### Step 1.5 — Selection, dedup and event cards · 2026-12-09 03:45 UTC · commit pending
+- **Why:** Filter noisy GDELT rows, remove exact and near-duplicate events, cap per-country dominance, and render deterministic, citation-ready event cards (§P1.5).
+- **What I did:**
+  - Implemented `src/gdelt_intel/ingestion/cards.py` (`filter_significant`, `deduplicate_events`, `stratify_by_country`, `select_events`, `render_event_card`, `RENDER_VERSION = "card_v1"`).
+  - Flagged cards containing actor names or GKG page titles as `untrusted_text=true`, omitted missing fields cleanly, and hashed rendered text with SHA-256 for idempotent upserts.
+  - Added `tests/unit/test_cards.py` covering golden card rendering, missing-field omission, two-stage dedup, and round-robin country stratification.
+- **Inputs:** `ParsedEvent` records and `ReferenceTables` (`data/reference/`).
+- **Outputs:** `src/gdelt_intel/ingestion/cards.py`, `tests/unit/test_cards.py`.
+- **Results:** `2` golden & selection unit tests, `ruff`, and `mypy --strict src` (`18` files) passed.
+- **How much / how fast:** Deterministic pure functions; tests ran in `0.01` s.
+- **Difficulties:** none.
+- **Decisions:** Included `RENDER_VERSION` in `content_sha256` so future card-template upgrades can trigger clean re-renders without colliding with `v1` hashes.
+- **Next:** Generate deterministic synthetic tenant documents, canary tokens, unique facts, and `manifest.json` in Step 1.6.
