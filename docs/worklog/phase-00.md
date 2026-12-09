@@ -42,3 +42,18 @@
 - **Difficulties:** `hatchling` build metadata required `README.md` to exist; added a minimal Phase 0 `README.md` stub (with zero untagged metrics) and re-ran `uv sync` cleanly.
 - **Decisions:** Added `/Applications/Docker.app/Contents/Resources/bin` to `PATH` inside `Makefile` so `docker compose` works reliably across macOS shells.
 - **Next:** Configure local PostgreSQL + pgvector and Redis containers, roles, and idle RAM measurement in Step 0.4.
+
+### Step 0.4 — Local infrastructure · 2026-12-09 03:02 UTC · commit pending
+- **Why:** Provision local PostgreSQL 18 + pgvector and Redis 7 containers with least-privilege roles and separate live/eval databases (§P0.4).
+- **What I did:**
+  - Inspected `pgvector/pgvector:pg18` (`PGDATA=/var/lib/postgresql/18/docker`, volume `/var/lib/postgresql`) and `redis:7-alpine`.
+  - Created `db/roles.sql` and `db/init_db.sh` defining `app_owner`, `app_writer`, `app_reader`, `app_checkpoint`, `app_auditor` (`NOBYPASSRLS`) and `app_maint` (`BYPASSRLS` for offline scripts only), creating `gdelt_rag_live` and `gdelt_rag_eval` with `vector` extension.
+  - Created `docker-compose.yml` (`shm_size: 256mb`, `mem_limit: 1g` for Postgres; `maxmemory 128mb` + `allkeys-lru` for Redis) and `scripts/record_container_stats.py`.
+  - Brought up containers (`docker compose up -d --wait`) and recorded idle memory stats.
+- **Inputs:** `pgvector/pgvector:pg18` (`sha256:63e9cea029fb`), `redis:7-alpine` (`sha256:7f7d30b7fdd0`), `.env` (copied locally from `.env.example`, gitignored).
+- **Outputs:** `docker-compose.yml`, `db/roles.sql`, `db/init_db.sh`, `scripts/record_container_stats.py`, `reports/env/phase0_container_stats.json`.
+- **Results:** Both containers healthy; `6` `app_*` roles verified (`app_reader` has `rolsuper=f`, `rolbypassrls=f`); Postgres idle RAM `30.12` MiB [src:reports/env/phase0_container_stats.json#containers[0].mem_mib], Redis idle RAM `9.76` MiB [src:reports/env/phase0_container_stats.json#containers[1].mem_mib].
+- **How much / how fast:** Combined idle RAM `39.88` MiB [src:reports/env/phase0_container_stats.json#total_idle_ram_mib] (`6.2` s container startup wait).
+- **Difficulties:** Avoided two PostgreSQL 18 init pitfalls: (1) mounted volume at `/var/lib/postgresql` rather than `/var/lib/postgresql/data` per `pg18` image layout; (2) used `psql` `\gexec` outside `$$` blocks so `:'password'` variables interpolate safely.
+- **Decisions:** Used `pgvector/pgvector:pg18` directly (no `pg17` fallback needed on `arm64`); mounted `db/init_db.sh` as `/docker-entrypoint-initdb.d/01-roles.sh` with `db/roles.sql` at `/opt/db/roles.sql` so Docker entrypoint does not execute `roles.sql` twice.
+- **Next:** Implement `config.py`, `auth/context.py`, `auth/tokens.py`, `db/pool.py`, `api/main.py`, and Phase 0 unit/security/integration tests in Step 0.5.
