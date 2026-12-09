@@ -70,6 +70,7 @@ class Settings(BaseSettings):
 
     # ---------- LLM ----------
     llm_provider: str = "gemini"
+    ollama_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://127.0.0.1:11434"))
     gemini_api_key: SecretStr | None = None
     llm_model: str | None = None
     judge_model: str | None = None
@@ -77,6 +78,7 @@ class Settings(BaseSettings):
     llm_timeout_sec: int = Field(default=30, ge=1, le=300)
     llm_max_retries: int = Field(default=4, ge=0, le=10)
     eval_llm_cache: bool = False
+    eval_llm_cache_dir: Path = Path(".cache/eval_llm")
 
     # ---------- Retrieval models ----------
     embedding_model: str = "BAAI/bge-small-en-v1.5"

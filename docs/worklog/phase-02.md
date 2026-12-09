@@ -2,7 +2,7 @@
 
 Branch: `phase-2-eval-harness`
 
-### Step 2.0 — Branch setup, dependencies, deviations log & Ollama daemon · 2026-12-09 03:33 UTC · commit pending
+### Step 2.0 — Branch setup, dependencies, deviations log & Ollama daemon · 2026-12-09 03:33 UTC · commit `c410216`
 - **Why:** Prepare `phase-2-eval-harness`, install Phase 2 dependencies (`google-genai`, `pyyaml`, `types-PyYAML`), extend strict typechecking and claims verification to `evals/` and `BENCHMARKS.md`, log accepted zero-cost deviations (`DEV-001`, `DEV-002`), and start local Ollama daemon (§P2.0).
 - **What I did:**
   - Branched `phase-2-eval-harness` from `main` (`f526533` / `phase-1-done`).
@@ -15,3 +15,17 @@ Branch: `phase-2-eval-harness`
 - **Difficulties:** none.
 - **Decisions:** Configured two-pass eval orchestration and distinct model families (`qwen2.5:1.5b` generator, `gemma2:2b` judge) under `DEV-001` so 8 GB RAM stays well within budget.
 - **Next:** Implement `src/gdelt_intel/llm/` (`GeminiLLMClient`, `OllamaLLMClient`, `FakeLLM`, `EvalDiskCache`, `PricingCatalog`) and `config/pricing.yaml` in Step 2.1.
+
+### Step 2.1 — LLM client abstraction, providers, pricing & disk cache · 2026-12-09 03:38 UTC · commit pending
+- **Why:** Provide an async, retry-safe, pricing-aware `LLMClient` boundary supporting both Gemini (`google-genai 3.8.0`) and zero-cost local Ollama (`DEV-001`), plus deterministic `FakeLLM` for offline tests (§P2.1).
+- **What I did:**
+  - Created `config/pricing.yaml` citing `https://ai.google.dev/gemini-api/docs/pricing` (`2026-12-09`) for Gemini 2.x/2.5 models (`$0` entries for local Ollama & `FakeLLM`).
+  - Implemented `src/gdelt_intel/llm/{base,pricing,cache,fake,gemini,ollama,factory,__init__}.py` and extended `Settings` with `ollama_base_url` and `eval_llm_cache_dir`.
+  - Added `tests/unit/test_llm_layer.py` testing pricing math, disk cache hit/miss, `FakeLLM`, mocked `google-genai` 429 retry + structured output, `httpx.MockTransport` Ollama retries, and `build_llm_client`.
+- **Inputs:** Installed `google-genai==3.8.0`, `pyyaml`, `httpx==0.28.1`, Pydantic v2.
+- **Outputs:** `config/pricing.yaml`, `src/gdelt_intel/llm/*`, updated `src/gdelt_intel/config.py`, `tests/unit/test_llm_layer.py`.
+- **Results:** `5` new unit tests in `test_llm_layer.py` + `4` tests in `test_config.py` (`9` passed in `0.93` s); `ruff` clean; `mypy --strict src evals` (`33` files) passed.
+- **How much / how fast:** Offline unit tests ran in `0.93` s with `$0` network spend.
+- **Difficulties:** Inspected `google.genai.types.HttpOptions` to verify `timeout` expects integer milliseconds rather than seconds.
+- **Decisions:** Added native Ollama `/api/chat` JSON Schema `format` support with fence stripping and retry fallback so local `1.5B`/`2.6B` models work seamlessly alongside `GeminiLLMClient`.
+- **Next:** Build ACL-predicated `dense_retrieve` (`retrieval/dense.py`) and naive baseline pipeline `v0.1` (`pipelines/naive.py`) in Step 2.2.
