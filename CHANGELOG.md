@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-10 (Phase 5)
+### Added
+- Bounded checkpointed LangGraph `1.3.1` agent harness (`src/gdelt_intel/agent/{state,injection,guardrails,sanitize,compaction,checkpoint,nodes,graph}.py`) with primitive-only `AgentState` (`snippet_hash` only, zero full text in checkpoints), `plan_tools_node` pre-read ordering, ID-based `verify_citations` (>30% drop abstention), deterministic `sanitize_output`, thread compaction, and `db/migrations/0005_langgraph_checkpoints.sql` under least-privilege `app_checkpoint` + `JsonPlusSerializer(allowed_msgpack_modules=None)`.
+- Verify-then-stream AG-UI SSE gateway (`src/gdelt_intel/api/agui_stream.py`, `src/gdelt_intel/api/main.py`) with `POST /query`, `POST /stream` (`X-Accel-Buffering: no`, `15 s` keep-alive, client-disconnect cancellation, `429 Retry-After` concurrency backpressure), and `APP_ENV=local`-gated Demo UI (`web/index.html`, zero `innerHTML`) + `/dev/token`.
+- 28 self-contained agent security tests (`tests/security/test_agent_security.py`, `reports/security/agent_suite_20261210T054940Z.json`), 6 core unit tests (`tests/unit/test_agent_core.py`), full 20-row OWASP `LLM01–LLM10` + `ASI01–ASI10` control map (`docs/security/owasp_control_map.md`), and STRIDE + Lethal Trifecta analysis in `SECURITY.md`.
+- DEV abstention threshold sweep (`evals/tune_abstain_threshold.py`, `chosen_tau=0.002`, `reports/figures/abstain_threshold_sweep.png`), 20 scripted multi-turn conversations (`evals/simulated/conversations.json`, `evals/run_simulated.py`, `20/20` pass), `/stream` TTFT benchmark (`phase5_ttft_v03.json`), full `v0.3` DEV/TEST evaluation (`evals/run_v03_eval.py`), `ADR-006`, Entry #06, Phase 5 Learning Note, and `scripts/gates/phase_5.sh`.
+
 ## [0.3.0] - 2026-12-10 (Phase 4)
 ### Added
 - Stateless FastAPI JSON-RPC `2.0` MCP `2026-07-28` tool server (`src/gdelt_intel/mcp_server/{app,protocol,tools,policy,artifact_store,audit}.py`) with zero session state, header-vs-body consistency (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), explicit ban on legacy `initialize`, W3C `traceparent` extraction, and RFC 9728 protected-resource metadata + CIMD stub.

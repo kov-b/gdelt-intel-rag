@@ -24,7 +24,7 @@ def test_settings_loads_env_example_cleanly() -> None:
     assert settings.gemini_api_key is None
     assert settings.llm_model is None
     assert settings.judge_model is None
-    assert settings.abstain_rerank_threshold is None
+    assert settings.abstain_rerank_threshold == 0.002
     assert settings.gcp_project_id is None
 
 
