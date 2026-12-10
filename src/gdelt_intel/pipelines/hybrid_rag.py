@@ -7,10 +7,11 @@ from collections.abc import Sequence
 from typing import Any, Protocol
 
 import psycopg
+from pydantic import BaseModel, Field
 
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.ingestion.embedder import EmbedderProtocol
-from gdelt_intel.llm.base import LLMClient
+from gdelt_intel.llm.base import LLMClient, LLMUsage
 from gdelt_intel.pipelines.naive import (
     _SYSTEM_PROMPT,
     NaivePipelineOutput,
@@ -20,6 +21,12 @@ from gdelt_intel.pipelines.naive import (
 )
 from gdelt_intel.retrieval.dense import RetrievedChunk
 from gdelt_intel.retrieval.hybrid import hybrid_retrieve
+
+
+class SingleQueryRewrite(BaseModel):
+    """Structured single-query rewrite produced before hybrid retrieval (Arm C1)."""
+
+    rewritten_query: str = Field(min_length=3, max_length=300)
 
 
 class RerankerProtocol(Protocol):
@@ -63,6 +70,7 @@ class HybridRAGPipeline:
         iterative_scan: str = "relaxed_order",
         embed_column: str = "embedding",
         tsv_column: str = "tsv",
+        enable_query_rewrite: bool = False,
         reranker: RerankerProtocol | None = None,
         budget_packer: BudgetPackerProtocol | None = None,
         max_context_tokens: int = 2500,
@@ -79,9 +87,32 @@ class HybridRAGPipeline:
         self._iterative_scan = iterative_scan
         self._embed_column = embed_column
         self._tsv_column = tsv_column
+        self._enable_query_rewrite = enable_query_rewrite
         self._reranker = reranker
         self._budget_packer = budget_packer
         self._max_context_tokens = max_context_tokens
+
+    async def _rewrite_query(self, question: str) -> tuple[str, LLMUsage | None, float]:
+        t0 = time.perf_counter()
+        prompt = (
+            "Rewrite the geopolitical intelligence search query into one concise, high-signal "
+            "search query preserving all entities, countries, organizations, CAMEO event terms, "
+            "and dates.\n\n"
+            f"Original query: {question}"
+        )
+        try:
+            out, usage = await self._llm.generate_structured(
+                prompt=prompt,
+                schema=SingleQueryRewrite,
+                temperature=0.0,
+                max_output_tokens=120,
+            )
+            rewritten = out.rewritten_query.strip() or question
+        except Exception:
+            rewritten = question
+            usage = None
+        rewrite_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return rewritten, usage, rewrite_ms
 
     async def run(
         self,
@@ -90,11 +121,17 @@ class HybridRAGPipeline:
         question: str,
         auth_ctx: RequestAuthContext,
     ) -> NaivePipelineOutput:
-        """Run ACL-filtered hybrid retrieval, optional rerank/budget pack, and cited generation."""
+        """Run ACL-filtered hybrid retrieval, optional rewrite/rerank, and cited generation."""
         t_total_0 = time.perf_counter()
+        effective_query = question
+        rewrite_usage: LLMUsage | None = None
+        rewrite_ms = 0.0
+        if self._enable_query_rewrite:
+            effective_query, rewrite_usage, rewrite_ms = await self._rewrite_query(question)
+
         fused, stage_ms = await hybrid_retrieve(
             conn,
-            query=question,
+            query=effective_query,
             embedder=self._embedder,
             auth_ctx=auth_ctx,
             top_k=self._candidate_top_k,
@@ -129,7 +166,7 @@ class HybridRAGPipeline:
         )
 
         t_llm_0 = time.perf_counter()
-        answer_text, usage = await self._llm.generate_text(
+        answer_text, gen_usage = await self._llm.generate_text(
             prompt=prompt,
             system_instruction=_SYSTEM_PROMPT,
             max_output_tokens=220,
@@ -137,12 +174,25 @@ class HybridRAGPipeline:
         llm_ms = round((time.perf_counter() - t_llm_0) * 1000.0, 2)
         total_ms = round((time.perf_counter() - t_total_0) * 1000.0, 2)
 
+        usage = (
+            LLMUsage(
+                model=gen_usage.model,
+                input_tokens=gen_usage.input_tokens + rewrite_usage.input_tokens,
+                output_tokens=gen_usage.output_tokens + rewrite_usage.output_tokens,
+                cached=gen_usage.cached and rewrite_usage.cached,
+                latency_ms=round(gen_usage.latency_ms + rewrite_usage.latency_ms, 2),
+            )
+            if rewrite_usage is not None
+            else gen_usage
+        )
         latencies: dict[str, float] = {
             **stage_ms,
             "rerank": rerank_ms,
             "llm": llm_ms,
             "total": total_ms,
         }
+        if self._enable_query_rewrite:
+            latencies["rewrite"] = rewrite_ms
         return NaivePipelineOutput(
             answer=answer_text,
             cited_chunk_ids=extract_cited_uuids(answer_text),

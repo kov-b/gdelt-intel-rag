@@ -169,6 +169,11 @@ def _compute_report(
         for r in records
         if float(r.stage_latency_ms.get("rerank", 0.0)) > 0.0
     ]
+    rewrite_lats = [
+        float(r.stage_latency_ms.get("rewrite", 0.0))
+        for r in records
+        if "rewrite" in r.stage_latency_ms
+    ]
     llm_lats = [float(r.stage_latency_ms.get("llm", 0.0)) for r in records]
 
     in_toks = [float(r.generation_usage.input_tokens) for r in records]
@@ -231,6 +236,8 @@ def _compute_report(
         by_stage["rrf"] = latency_percentiles(rrf_lats)
     if rerank_lats:
         by_stage["rerank"] = latency_percentiles(rerank_lats)
+    if rewrite_lats:
+        by_stage["rewrite"] = latency_percentiles(rewrite_lats)
 
     summary = EvalMetricsSummary(
         recall_at_5=round(sum(r5_vals) / max(1, len(r5_vals)), 6),
@@ -462,6 +469,33 @@ async def run_evaluation(
         )
         run_slug = "v0.2b_hybrid_rerank"
         retrieval_mode = "hybrid_rrf_rerank_bge_base"
+    elif pipeline_version == "v0.2c":
+        reranker = CrossEncoderReranker(
+            model_name=settings.reranker_model,
+            cache_dir=settings.fastembed_cache_dir,
+        )
+        packer = ContextBudgetPacker(
+            max_tokens=settings.harness_max_context_tokens,
+            tokenizer_cache_dir=settings.fastembed_cache_dir,
+        )
+        pipeline = HybridRAGPipeline(
+            embedder=active_embedder,
+            llm=active_gen_llm,
+            version="v0.2c",
+            top_k=5,
+            candidate_top_k=20,
+            rrf_k=60,
+            use_query_parser=True,
+            query_prefix="Represent this sentence for searching relevant passages: ",
+            ef_search=160,
+            iterative_scan="relaxed_order",
+            enable_query_rewrite=True,
+            reranker=reranker,
+            budget_packer=packer,
+            max_context_tokens=settings.harness_max_context_tokens,
+        )
+        run_slug = "v0.2c_tuned_rag"
+        retrieval_mode = "hybrid_rrf_rerank_prefix_rewrite_ef160"
     else:
         raise ValueError(f"Unsupported pipeline version: {pipeline_version!r}")
 
@@ -682,7 +716,7 @@ def corpus_doc_count_from_manifest() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run reproducible RAG evaluation suite.")
-    parser.add_argument("--pipeline", choices=["v0.1", "v0.2a", "v0.2b"], default="v0.1")
+    parser.add_argument("--pipeline", choices=["v0.1", "v0.2a", "v0.2b", "v0.2c"], default="v0.1")
     parser.add_argument("--split", choices=["dev", "test"], required=True)
     parser.add_argument("--snapshot", default="snap_20261209")
     parser.add_argument("--limit", type=int, default=None)

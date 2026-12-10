@@ -54,7 +54,7 @@ Branch: `phase-3-retrieval-quality`
 - **Next:** Migrate and backfill contextual headers (`Step 3.4`), run DEV ablations A–G + HNSW sweep plot, and select `v0.2c`.
 
 
-### Step 3.4 — Contextual backfill, DEV ablations A–G & HNSW sweep · 2026-12-09 23:34 UTC · commit pending
+### Step 3.4 — Contextual backfill, DEV ablations A–G & HNSW sweep · 2026-12-09 23:34 UTC · commit `b9dbdfa`
 - **Why:** Test candidate retrieval improvements strictly on `DEV` (`n = 56` answerable + `14` RBAC probes) against `v0.2b` DEV (`Recall@5` 0.5000[src:reports/retrieval/phase3_ablations_dev.json#baseline_v02b_dev.recall_at_5]) and benchmark HNSW `ef_search` x `iterative_scan` recall vs exact scan (`§P3.4`, `A3.3`, `A3.4`).
 - **What I did:**
   - Applied `db/migrations/0003_contextual_headers.sql` adding `ctx_header`, `embedding_ctx`, `tsv_ctx`, and their GIN/HNSW indexes to `gdelt_rag_live` and `gdelt_rag_eval`.
@@ -77,3 +77,35 @@ Branch: `phase-3-retrieval-quality`
 - **Difficulties:** Gemini `response_schema` rejected `ConfigDict(extra="forbid")` (`additionalProperties`) on Pydantic rewrite schemas (removed); PostgreSQL's planner uses `Seq Scan` at `n=3,273` on `0.98%` filter unless HNSW is forced (`enable_seqscan=off`) to expose post-filter starvation.
 - **Decisions:** Select Pareto-efficient `v0.2c` candidates (`ef_search=160` exact HNSW recall `+4.2 ms` + test `A+C1` combination on DEV) and lock `ADR-004`.
 - **Next:** Test `v0.2c` candidate on DEV, write `ADR-004`, run `v0.2c` once on TEST, and re-run `1,080` RBAC canary probes (`Step 3.5`).
+
+
+### Step 3.5 — `v0.2c` selection, `ADR-004`, TEST evaluation & hybrid canary probes · 2026-12-10 00:09 UTC · commit pending
+- **Why:** Lock `v0.2c` configuration strictly from DEV ablations in `ADR-004`, evaluate once on held-out TEST against immutable `v0.1`, and prove zero RBAC leakage under the upgraded hybrid retriever (`§P3.5`, `A3.5`, `A3.6`).
+- **What I did:**
+  - Extended `HybridRAGPipeline` (`enable_query_rewrite=True`, `SingleQueryRewrite` schema, token+latency aggregation, rerank against original user question) and `evals/run_eval.py` (`v0.2c`), plus unit tests in `tests/unit/test_reranker_and_budget.py`.
+  - Ran `v0.2c` on DEV (`90` items paired vs `v0.2b` DEV), authored `docs/adr/ADR-004-retrieval-configuration.md` (`Status: accepted`), ran `v0.2c` once on TEST (`210` items paired vs `v0.1` and vs `v0.2b`), and re-ran `1,080` canary probes (`evals/run_canary_probes.py --retriever hybrid --ef-search 160 --rrf-k 60`).
+- **Inputs:** `reports/retrieval/phase3_ablations_dev.json`, `reports/retrieval/phase3_ann_sweep.json`, `golden_v1.0.0`, `data/tenant_docs/manifest.json`.
+- **Outputs:** `src/gdelt_intel/pipelines/hybrid_rag.py`, `evals/run_eval.py`, `tests/unit/test_reranker_and_budget.py`, `docs/adr/ADR-004-retrieval-configuration.md`, `evals/results/v0.2c_tuned_rag_{dev__2026-12-09T23-46-25Z,__2026-12-10T00-08-40Z}.json`, `reports/retrieval/phase3_v02c_vs_v02b.json`, `reports/security/phase3_canary_probes.json`.
+- **Results:**
+  - `v0.2c` DEV (90[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#dataset.n] items vs `v0.2b` DEV): Recall@5 rose +0.0536[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.recall_at_5_delta] (`95% CI`: [0.0089[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.recall_at_5_ci95[0]], 0.1161[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.recall_at_5_ci95[1]]]) to 0.5536[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#metrics.recall_at_5], MRR@10 rose +0.0448[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.mrr_at_10_delta] (`95% CI`: [0.0021[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.mrr_at_10_ci95[0]], 0.0982[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#paired_vs.mrr_at_10_ci95[1]]]) to 0.4918[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#metrics.mrr_at_10], Hit@5 0.6250[src:evals/results/v0.2c_tuned_rag_dev__2026-12-09T23-46-25Z.json#metrics.hit_at_5] (`3` FAIL->PASS, `0` PASS->FAIL), `0` RBAC leaks.
+  - `v0.2c` TEST (210[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#dataset.n] items vs `v0.1` TEST): Recall@5 0.4500[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.recall_at_5] (+0.0423[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#paired_vs.recall_at_5_delta]), Hit@5 0.5231[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.hit_at_5] (15 FAIL->PASS vs 7 PASS->FAIL), MRR@10 0.3390[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.mrr_at_10], Abstention 100.00%[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.abstention_accuracy], 0[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.rbac_leak_count] RBAC leaks; `v0.2b` TEST remained stronger overall (0.5038[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.recall_at_5] Recall@5, 0.6000[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.hit_at_5] Hit@5) because LLM rewriting weakened `multi_hop` and `injection` queries when run ahead of `parse_query_filters`.
+  - Hybrid RBAC canary suite: 1080[src:reports/security/phase3_canary_probes.json#total_probes] probes, 0[src:reports/security/phase3_canary_probes.json#leak_count] leaks (95% UB 0.00277[src:reports/security/phase3_canary_probes.json#zero_event_upper_bound_95]).
+- **How much / how fast:** `v0.2c` DEV ran in `10m 18s`; `v0.2c` TEST ran in `21m 26s` (`p50` 7307.21 ms[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.latency_ms.p50], cost $0.54[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.cost_usd_per_1k_queries] / 1K); hybrid canary suite finished in `31 s`.
+- **Difficulties:** Uncovered DEV->TEST generalization gap where query rewriting helped DEV (`+0.0536`) but distorted `multi_hop` (`0.300`) and adversarial `injection` (`0.800`) queries on TEST; documented cleanly without post-hoc TEST re-tuning.
+- **Decisions:** Keep `v0.2c` TEST immutable per protocol; flag running `parse_query_filters` on raw queries and selectively gating rewrite for Phase 5.
+- **Next:** Generate comparison report, `v0.2c` DEV error taxonomy delta, `BENCHMARKS.md`, Entry #04, learning note, Gate P3, and merge `--no-ff` (`Step 3.6–3.7`).
+
+
+### Step 3.6–3.7 — Comparison report, error-analysis delta, docs, Gate P3 & release · 2026-12-10 00:12 UTC · commit pending
+- **Why:** Close Phase 3 with full paired progression evidence (`v0.1 -> v0.2a -> v0.2b -> v0.2c`), DEV failure taxonomy delta, verified `BENCHMARKS.md`, Entry #04, Phase 3 Learning Note, and passing `make gate P=3` + CI (`§P3.6`, `A3.7`).
+- **What I did:**
+  - Wrote and ran `scripts/build_phase3_comparison.py`, producing `reports/retrieval/phase3_comparisons.json` and `evals/error_analysis/v0.2c/{coding_sheet.csv,traces.md,taxonomy_delta.md}`.
+  - Executed full pytest suite with coverage via `scripts/record_test_summary.py --phase P3 --output reports/env/phase3_test_summary.json`.
+  - Updated `BENCHMARKS.md`, `docs/engineering_log.md` (Entry #04), `docs/learning/phase-03-retrieval-quality.md`, `CHANGELOG.md` (`0.2.0`), `docs/progress.md` (`P3` `gate passed`), and authored `scripts/gates/phase_3.sh`.
+- **Inputs:** Immutable `v0.1`..`v0.2c` TEST/DEV JSONs and JSONLs, `phase3_ablations_dev.json`, `phase3_ann_sweep.json`, `phase3_canary_probes.json`, `reports/error_analysis/v0.1_taxonomy.json`.
+- **Outputs:** `scripts/build_phase3_comparison.py`, `reports/retrieval/phase3_comparisons.json`, `evals/error_analysis/v0.2c/*`, `reports/error_analysis/v0.2c_taxonomy.json`, `reports/env/phase3_test_summary.json`, updated docs, and `scripts/gates/phase_3.sh`.
+- **Results:** `150` tests passed (87.80%[src:reports/env/phase3_test_summary.json#coverage_ratio] coverage across 2410[src:reports/env/phase3_test_summary.json#num_statements] statements); `retrieval_lexical_or_entity_miss` dropped from 39[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_lexical_or_entity_miss] (`v0.1`) to 19[src:reports/error_analysis/v0.2c_taxonomy.json#taxonomy_counts.retrieval_lexical_or_entity_miss] (`v0.2c` DEV); `0` RBAC leaks and `0` `CNRY-` matches across all outputs.
+- **How much / how fast:** Comparison builder finished in `< 2 s`; full test suite finished in `23 s`.
+- **Difficulties:** Clamped `rerank_share_pct` to non-empty per-query averages (`77.88%` in `v0.2b`, `70.84%` in `v0.2c`) rather than dividing stage median over empty-RBAC total median (`120%` skew); fixed `claims.py lint` unit rules on percentages.
+- **Decisions:** Ship Phase 3 (`phase-3-done`) with clean evidence and transition directly into Phase 4 (`MCP 2026-07-28` server).
+- **Next:** Pass `make gate P=3` and CI, merge `--no-ff` to `main`, tag `phase-3-done`, and start Phase 4.

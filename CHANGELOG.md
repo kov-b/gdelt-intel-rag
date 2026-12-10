@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-10 (Phase 3)
+### Added
+- Deterministic GDELT country/date filter extractor (`src/gdelt_intel/retrieval/query_parser.py`) reusing `load_reference_tables()` (`"Georgia"`/`"Congo"` ambiguity safe, `36` unit tests) and SQL-ACL PostgreSQL FTS retriever (`src/gdelt_intel/retrieval/sparse.py`, `ts_rank_cd` + salient-OR fallback).
+- Pure deterministic Reciprocal Rank Fusion (`src/gdelt_intel/retrieval/hybrid.py`, `rrf_fuse` `k=60`) with `2026` date-filter relaxation (`< 3` hits), CPU ONNX cross-encoder reranker (`src/gdelt_intel/retrieval/reranker.py`, `BAAI/bge-reranker-base`), sentence-boundary token packer (`src/gdelt_intel/retrieval/budget.py`, `50`-sample MAE verified vs Gemini), and configurable `HybridRAGPipeline` (`src/gdelt_intel/pipelines/hybrid_rag.py`) supporting `v0.2a`, `v0.2b`, and `v0.2c`.
+- Contextual chunk header migration & backfill tooling (`db/migrations/0003_contextual_headers.sql`, `scripts/backfill_ctx_headers.py`) plus full DEV retrieval ablation suite (`evals/run_ablations.py`, Arms `A–G`), HNSW recall-vs-latency plot (`reports/figures/hnsw_sweep.png`), and hybrid/FTS canary probe support (`evals/run_canary_probes.py`, `1,080` probes, `0` leaks).
+- Reproducible TEST progression & comparison generator (`scripts/build_phase3_comparison.py`), `v0.2c` DEV error-analysis delta (`evals/error_analysis/v0.2c/*`), `ADR-004`, updated `BENCHMARKS.md`, Entry #04, Phase 3 Learning Note, and `scripts/gates/phase_3.sh`.
+
 ## [0.1.0] - 2026-12-09 (Phase 2)
 ### Added
 - Provider-neutral async `LLMClient` layer (`src/gdelt_intel/llm/{base,gemini,ollama,cache,pricing,factory}.py`) with `ThinkingConfig(thinking_budget=0)` for non-lite thinking Flash models, `RetryInfo`-aware `429` RPM backoff, fail-fast `PerDay` exhaustion handling, SHA-256 disk cache (`EVAL_LLM_CACHE=false` default), and Dec 2026 list rates in `config/pricing.yaml` (`DEV-001`).

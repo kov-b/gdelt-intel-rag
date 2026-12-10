@@ -112,10 +112,7 @@ def backfill_database(
                         embedding_ctx = %s::vector
                     WHERE chunk_id = %s
                     """,
-                    [
-                        (hdr, vec, r[0])
-                        for hdr, vec, r in zip(headers, vectors, batch, strict=True)
-                    ],
+                    [(hdr, vec, r[0]) for hdr, vec, r in zip(headers, vectors, batch, strict=True)],
                 )
             conn.commit()
             total_updated += len(batch)

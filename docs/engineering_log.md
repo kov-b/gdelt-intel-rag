@@ -241,3 +241,72 @@ In Phase 2, I built a chunking-invariant, strictly document-disjoint `300`-item 
 
 ### 15. Next steps and open questions
 - **Phase 3 (`v0.2a` -> `v0.2c`):** Implement ACL-filtered PostgreSQL FTS, deterministic country/date SQL filters (`query_parser.py`), RRF (`k=60`), CPU cross-encoder reranker (`BAAI/bge-reranker-base`), DEV ablations (Arms `A`–`G` including HNSW `ef_search` × `iterative_scan` curve), and statistically tested comparisons vs `v0.1`.
+
+---
+
+## Entry #04 — Phase 3: Hybrid FTS, Cross-Encoder Reranking, DEV Ablations & `v0.2c` Generalization Audit
+**Date:** 2026-12-10 · **Version:** v0.2.0 (`v0.2a`–`v0.2c`) · **Branch/commit:** `phase-3-retrieval-quality` · **Corpus snapshot:** `snap_20261209` · **Trace level:** L1-generated (`n=210` TEST / `n=90` DEV + `1,080` probes)
+
+### 1. Context and why this phase exists
+Phase 2 proved that 39[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_lexical_or_entity_miss] lexical/entity misses and 7[src:reports/error_analysis/v0.1_taxonomy.json#taxonomy_counts.retrieval_multihop_incomplete] multi-hop retrieval misses out of 50[src:reports/error_analysis/v0.1_taxonomy.json#failing_traces] DEV errors bottlenecked `v0.1` dense retrieval at Recall@5 0.408[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5]. Phase 3 targeted that `92%` retrieval ceiling strictly on DEV through SQL-ACL lexical FTS, deterministic date/country extraction, RRF fusion (`k=60`), CPU cross-encoder reranking, token-budgeted context packing, systematic DEV ablations (`A`–`G`), and held-out single-shot TEST checks.
+
+### 2. Baseline / problem observed (exact symptom, metric, failing example)
+- **Dense top-5 precision gap:** `v0.1` retrieved the gold chunk inside `top-20` on 0.554[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_20] of TEST queries, yet top-5 kept only 0.408[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5] (for example, `test_temporal_008` pulled `Acme Supplier Risk Brief #123` instead of Hamburg `Site Playbook #098`).
+- **Naive FTS empty results & planner blind spots:** Requiring every conversational word with plain `websearch_to_tsquery('english', ...)` missed multi-clause queries until salient-OR fallback and pre-rerank ACL SQL were added; meanwhile `fastembed`'s `query_embed` omitted BGE's query instruction prefix.
+- **DEV-to-TEST query rewrite regression:** Single LLM rewrite (`Arm C1`) boosted DEV Recall@5 from `0.5000` to `0.5536`, yet lowered held-out TEST Recall@5 vs `v0.2b` (`0.450` vs `0.504`) across `multi_hop` and `injection` slices.
+
+### 3. Root-cause diagnosis (evidence: EXPLAIN ANALYZE, traces, error slices, profiles)
+- **HNSW selective-filter starvation (`Arm G`):** Forcing HNSW under a `0.98%` (`country_iso2='NG'`, `32 / 3,273` rows) filter with `iterative_scan=off, ef=40` returned only 10.11[src:reports/retrieval/phase3_ann_sweep.json#points[8].mean_returned_rows] / `20` rows (0.5054[src:reports/retrieval/phase3_ann_sweep.json#points[8].ann_recall_at_20] ANN Recall@20), whereas `iterative_scan=relaxed_order` recovered 20.00[src:reports/retrieval/phase3_ann_sweep.json#points[12].mean_returned_rows] rows (1.0000[src:reports/retrieval/phase3_ann_sweep.json#points[12].ann_recall_at_20] recall) at 2.69 ms[src:reports/retrieval/phase3_ann_sweep.json#points[12].p50_ms] `p50`.
+- **`v0.2c` TEST regressions traced per query:** Inspecting every `PASS -> FAIL` query (`phase3_comparisons.json`) confirmed that running `parse_query_filters` *after* LLM query rewriting dropped explicit date anchors (`test_temporal_030` Dec 6, `test_temporal_038` Dec 1) and exposed `test_inj_003` (`Saudi Arabia` -> `South Africa`) and `test_inj_009` (`South Korea` -> `Kyrgyzstan`) to rewrite distraction.
+
+### 4. Inputs (data sources and volumes, configuration, versions)
+- **Snapshot & split:** Frozen `snap_20261209` (`3,273` chunks) & `golden_v1.0.0` (`90` DEV / `210` TEST, `0` doc overlap).
+- **Models & schema:** `BAAI/bge-small-en-v1.5` (`384`-d), `BAAI/bge-reranker-base` ONNX (`fastembed`), `gemini-3.5-flash-lite` + `gemini-3.1-flash-lite`, `matplotlib 3.11.2`, migration `0003_contextual_headers.sql` (`+7,741,440` bytes contextual indexes).
+
+### 5. Engineering change implemented (files, parameters, security guards — and why each)
+- **Deterministic parser & dual ACL retrievers (`src/gdelt_intel/retrieval/{query_parser,sparse,dense,hybrid}.py`):** Resolved dates/ISO2 codes using `data/reference/countries.json` (`"Georgia"`/`"Congo"` ambiguity safe fallback); enforced SQL `tenant_id` / `access_role` predicates inside `tenant_tx` before `LIMIT` across both `dense_retrieve` and `fts_retrieve` (`ts_rank_cd(tsv, q, 32)` + salient-OR fallback + `2026` date relaxation when hits `< 3`); combined rankings via pure deterministic `rrf_fuse(..., k=60)`.
+- **Cross-encoder reranker, token budget packer & configurable `v0.2c` (`reranker.py`, `budget.py`, `pipelines/hybrid_rag.py`):** Rescored fused top-20 -> top-5 in worker threads; truncated overflowing chunks at sentence boundaries inside `2,500` tokens (`50`-chunk MAE vs Gemini 64.96[src:reports/retrieval/phase3_tokenizer_error.json#mae_tokens] tokens); added `enable_query_rewrite` with `SingleQueryRewrite` (`no extra="forbid"` for Gemini schema compatibility) and `ef_search=160` + `iterative_scan=relaxed_order`.
+- **Ablation, canary & comparison harnesses (`evals/{run_ablations,run_canary_probes,run_eval}.py`, `scripts/{backfill_ctx_headers,build_phase3_comparison,gates/phase_3}.*`):** Automated DEV ablations `A–G`, `hnsw_sweep.png`, `1,080`-probe hybrid RBAC check, and `v0.2c` DEV error-analysis export.
+
+### 6. Outputs and artifacts (paths)
+- `evals/results/v0.2{a_hybrid_rrf,b_hybrid_rerank,c_tuned_rag}{,_dev}__*.json` + `evals/results/per_query/*.jsonl`
+- `reports/retrieval/{phase3_tokenizer_error,phase3_ctx_backfill,phase3_ann_sweep,phase3_ablations_dev,phase3_v02b_vs_v02a,phase3_v02c_vs_v02b,phase3_comparisons}.json` & `reports/retrieval/ablations/arm_*.json`
+- `reports/figures/hnsw_sweep.png`, `reports/security/phase3_canary_probes.json`, `evals/error_analysis/v0.2c/*`, `reports/error_analysis/v0.2c_taxonomy.json`, `docs/adr/ADR-004-retrieval-configuration.md`, `docs/learning/phase-03-retrieval-quality.md`, `reports/env/phase3_test_summary.json`.
+
+### 7. Measured results (`golden_v1.0.0` TEST `n=210` & DEV ablations)
+| Variant | Recall@5 | Hit@5 | MRR@10 | Abstention Acc. | RBAC Leaks | Latency p50 / p95 | Cost / 1K |
+|---|---:|---:|---:|---:|---:|---|---:|
+| `v0.1` Naive Dense | 0.408[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.recall_at_5] | 0.462[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.hit_at_5] | 0.312[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.mrr_at_10] | 98.0%[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.abstention_accuracy] | 0[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.rbac_leak_count] | 712.6 ms[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.p50] / 1,032.5 ms[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.latency_ms.p95] | $0.65[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.cost_usd_per_1k_queries] |
+| `v0.2a` Hybrid RRF | 0.446[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.recall_at_5] | 0.538[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.hit_at_5] | 0.387[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.mrr_at_10] | 100.0%[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.abstention_accuracy] | 0[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.rbac_leak_count] | 717.5 ms[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.latency_ms.p50] / 1,053.8 ms[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.latency_ms.p95] | $0.56[src:evals/results/v0.2a_hybrid_rrf__2026-12-09T21-51-27Z.json#metrics.cost_usd_per_1k_queries] |
+| `v0.2b` Hybrid + Rerank | 0.504[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.recall_at_5] | 0.600[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.hit_at_5] | 0.383[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.mrr_at_10] | 100.0%[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.abstention_accuracy] | 0[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.rbac_leak_count] | 4,711.9 ms[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.latency_ms.p50] / 8,288.7 ms[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.latency_ms.p95] | $0.45[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.cost_usd_per_1k_queries] |
+| `v0.2c` Tuned (+Rewrite/Prefix/`ef160`) | 0.450[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.recall_at_5] | 0.523[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.hit_at_5] | 0.339[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.mrr_at_10] | 100.0%[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.abstention_accuracy] | 0[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.rbac_leak_count] | 7,307.2 ms[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.latency_ms.p50] / 10,299.5 ms[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.latency_ms.p95] | $0.54[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.cost_usd_per_1k_queries] |
+
+- Tests & security: 150[src:reports/env/phase3_test_summary.json#tests_passed] automated tests passing at 87.80%[src:reports/env/phase3_test_summary.json#coverage_percent] coverage; 1,080[src:reports/security/phase3_canary_probes.json#total_probes] hybrid RBAC canary probes with 0[src:reports/security/phase3_canary_probes.json#leak_count] leaks.
+
+### 8. Difficulties and how I resolved them
+- Removed `ConfigDict(extra="forbid")` on rewrite schemas so Gemini `response_schema` accepted them (`400` `additionalProperties` error resolved).
+- Forced HNSW scans in Arm G's `0.98%` filter slice after proving PostgreSQL's optimizer bypassed HNSW for `Seq Scan` at `n = 3,273` rows.
+- Diagnosed and documented the `v0.2c` DEV->TEST rewrite generalization gap honestly rather than re-tuning after viewing TEST metrics.
+
+### 9. Decisions and alternatives rejected
+- **ADR-004:** Accepted Arms `A` (prefix), `C1` (rewrite), and `G` (`ef=160` + `relaxed_order`); rejected Arms `B` (contextual headers, neutral Recall@5, `+7.74 MB`), `C3` (dominated), `D` (HyDE, CI straddles `0`), `E` (depth-50 `23.09 s p95`), and `F` (`k in {10,30,100}`, zero change). Marked `H` / `I` as `"not tested"`.
+
+### 10. Trade-offs, risks and limitations (honest)
+- CPU ONNX cross-encoder inference takes `5.67–6.14 s` median (`70.84%–77.88%` of non-empty query latency), making candidate depth `> 20` impractical without GPU or INT8 optimization.
+- Single-pass `v0.2` pipelines still abstain heavily on `multi_hop` (`29–32 / 35` TEST queries) — multi-step sub-query decomposition is scheduled for Phase 5.
+
+### 11. 100× scale evolution
+- At 50M chunks, deploy ONNX/TensorRT cross-encoder serving behind a dedicated worker pool, partition HNSW by date/tenant, run `parse_query_filters` strictly pre-rewrite, and evaluate `ParadeDB pg_search` BM25 (`Arm H`).
+
+### 12. What I learned
+- A `95% CI` gain on `n = 56` DEV queries can still regress on `n = 130` TEST when rewrite transforms break downstream exact-date regexes or interact with adversarial prompts — validating end-to-end generalization on a sealed TEST split caught what DEV alone hid.
+
+### 13. 30-second interview soundbite
+In Phase 3, I added SQL-ACL PostgreSQL FTS (`ts_rank_cd`), deterministic country/date parsing (`"Georgia"` ambiguity safe), Reciprocal Rank Fusion (`k=60`), and a local ONNX cross-encoder (`bge-reranker-base`) inside `tenant_tx` RLS, pushing TEST `Recall@5` from `0.408` to `0.504` (`+0.096`, `Hit@5 = 0.600`, McNemar `p = 0.0021`, `0` RBAC leaks across `1,080` hybrid canary probes). Running a `10`-arm DEV ablation suite plus an HNSW sweep proved `iterative_scan=off` loses half of rows under a `1%` filter while `relaxed_order` recovers `1.000` recall, and revealed a genuine DEV-to-TEST generalization trap when LLM query rewriting precedes structured filter extraction.
+
+### 14. Resume-bullet candidates (XYZ form, every number src-tagged)
+- Lifted RAG `Hit@5` from 0.462[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#metrics.hit_at_5] to 0.600[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.hit_at_5] (McNemar p 0.002102[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#paired_vs.hit_at_5_mcnemar_p]) and `Recall@5` by +0.0962[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#paired_vs.recall_at_5_delta] (`25` FAIL->PASS vs `7` regressions, 0[src:reports/security/phase3_canary_probes.json#leak_count] leaks across 1,080[src:reports/security/phase3_canary_probes.json#total_probes] canary probes) using SQL-ACL hybrid RRF (`k=60`) and CPU ONNX cross-encoder reranking.
+- Quantified HNSW post-filter starvation under a `0.98%` country filter via exact cosine ground truth, raising ANN `Recall@20` from 0.5054[src:reports/retrieval/phase3_ann_sweep.json#points[8].ann_recall_at_20] to 1.0000[src:reports/retrieval/phase3_ann_sweep.json#points[12].ann_recall_at_20] at 2.69 ms[src:reports/retrieval/phase3_ann_sweep.json#points[12].p50_ms] `p50` by enabling pgvector `iterative_scan=relaxed_order`.
+
+### 15. Next steps and open questions
+- **Phase 4 (`MCP 2026-07-28` server):** Build the stateless MCP server (`8001`), OAuth 2.1 resource-server verifier, pinned tool manifests, Fail-closed Redis rate limit, and hand-written MCP client reusing the proven `v0.2b` un-rewritten retrieval core.

@@ -50,6 +50,7 @@ def _write_json_sync(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
+
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 _EXACT_SCAN_SQL = """
     SELECT c.chunk_id
@@ -260,9 +261,8 @@ async def _hyde_retrieve(
         top_k=20,
         filters=parsed,
     )
-    if (
-        len({c.chunk_id for c in dense_hits} | {c.chunk_id for c in fts_hits}) < 3
-        and (parsed.date_from is not None or parsed.date_to is not None)
+    if len({c.chunk_id for c in dense_hits} | {c.chunk_id for c in fts_hits}) < 3 and (
+        parsed.date_from is not None or parsed.date_to is not None
     ):
         relaxed = parsed.model_copy(update={"date_from": None, "date_to": None})
         dense_hits = await dense_retrieve(
