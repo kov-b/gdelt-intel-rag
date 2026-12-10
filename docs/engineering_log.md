@@ -310,3 +310,28 @@ In Phase 3, I added SQL-ACL PostgreSQL FTS (`ts_rank_cd`), deterministic country
 
 ### 15. Next steps and open questions
 - **Phase 4 (`MCP 2026-07-28` server):** Build the stateless MCP server (`8001`), OAuth 2.1 resource-server verifier, pinned tool manifests, Fail-closed Redis rate limit, and hand-written MCP client reusing the proven `v0.2b` un-rewritten retrieval core.
+
+---
+
+## Entry #05 — Phase 4: Secure Stateless MCP `2026-07-28` Tool Server (`v0.3.0`)
+- **Date:** `2026-12-10` · **Branch:** `phase-4-mcp-server` -> `main` (`tag phase-4-done`) · **ADR:** [ADR-005](docs/adr/ADR-005-mcp-server-architecture.md)
+
+### 1. Goal & Scope
+Expose ACL-safe `hybrid_search` and structured `query_event_metrics` behind a strictly stateless FastAPI JSON-RPC `2.0` (`MCP 2026-07-28`) tool server, down-scoped OAuth 2.1 token exchange, Redis-backed rate limiting, >4 KB `artifacts` offloading, append-only `audit_log` recording, and a manifest-verifying `MCPClient` (`§P4.0–§P4.11`).
+
+### 2. Design Choice (`ADR-005`)
+Built a hand-rolled stateless FastAPI JSON-RPC `2.0` server + `httpx.AsyncClient`-based `MCPClient` instead of wrapping the heavy session-oriented `mcp` Python SDK (`not installed` in lockfile), giving explicit header-vs-body parity (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), zero `initialize` handshake, strict per-instance statelessness, and direct ASGI round-robin testing.
+
+### 3. Security Controls & Hardening Implemented
+- **Out-of-band Auth & Exchange (`src/gdelt_intel/auth/{tokens,exchange}.py`):** Added `VerifiedTokenClaims` + `max_ttl_sec` check (`<= 300 s`) and RFC 8693-style `exchange_api_to_mcp_token` converting `aud="api://..."` tokens into down-scoped `aud="mcp://..."` tokens with explicit `MCP_SUPPORTED_SCOPES`.
+- **Two Read-Only Strict-Typed Tools (`src/gdelt_intel/mcp_server/tools.py`):** `hybrid_search` (ADR-004 `rrf_k=60`, `ef_search=160`, `iterative_scan=relaxed_order`) and `query_event_metrics` (`_METRICS_SQL_BY_GROUP` static SQL over GDELT `events`), both with `ConfigDict(extra="forbid")` and zero identity parameters; manifest pinned in `config/tools.lock.json` (`197915e6349634717f067e49c26568944f34d300340d3be0ed0645725312bce6`).
+- **Rate Limits, Timeouts, Offload & Audit (`policy.py`, `artifact_store.py`, `audit.py`, `0004_audit_mcp_columns.sql`):** Fixed-window Redis rate limiter (`limit // 4` stricter in-memory fallback on Redis outage), `asyncio.timeout(mcp_tool_timeout_sec)`, `> 4096` B payload offloading into `artifacts` with valid-JSON `<= 1024` B previews and zero-oracle `resources/read`, and hashed allow/deny rows in append-only `audit_log`.
+
+### 4. Verification Results
+- **Security suite (`reports/security/mcp_suite_20261210T042854Z.json`):** 32[src:reports/security/mcp_suite_20261210T042854Z.json#summary.passed] of 32[src:reports/security/mcp_suite_20261210T042854Z.json#summary.total] adversarial tests passing (100% pass rate across auth, protocol headers, SQLi control parity, bounds, timeouts, rate limits/Redis fallback, artifact zero-oracle/offload, manifest tamper, audit immutability, two-instance statelessness, and canary probes).
+- **200-call warm latency benchmark (`gdelt_rag_eval`, `reports/mcp/latency_20261210T042951Z.json`):** `hybrid_search` (`100` calls): `p50` 21.58 ms[src:reports/mcp/latency_20261210T042951Z.json#tools.hybrid_search.p50_ms], `p95` 24.718 ms[src:reports/mcp/latency_20261210T042951Z.json#tools.hybrid_search.p95_ms], offload rate 0.66[src:reports/mcp/latency_20261210T042951Z.json#tools.hybrid_search.offload_rate] (`max` 10826[src:reports/mcp/latency_20261210T042951Z.json#tools.hybrid_search.payload_bytes_max] B); `query_event_metrics` (`100` calls): `p50` 2.288 ms[src:reports/mcp/latency_20261210T042951Z.json#tools.query_event_metrics.p50_ms], `p95` 2.864 ms[src:reports/mcp/latency_20261210T042951Z.json#tools.query_event_metrics.p95_ms], 0[src:reports/mcp/latency_20261210T042951Z.json#total_errors] errors.
+- **Full suite & coverage:** 188[src:reports/env/phase4_test_summary.json#tests_passed] passed at 87.75%[src:reports/env/phase4_test_summary.json#coverage_percent] coverage.
+
+### 5. Honest Trade-Offs & Next
+- Synchronous `hybrid_search` skips CPU `bge-reranker-base` ONNX inference by default on `:8001` because CPU cross-encoding (`~5.7 s` `p50` in Phase 3) exceeds `mcp_tool_timeout_sec = 5.0 s`; `create_mcp_app(reranker=CrossEncoderReranker())` enables full reranking whenever GPU/INT8 inference or higher budgets are configured.
+- **Next (Phase 5):** Build the bounded LangGraph agent harness (`plan_tools` before untrusted reads, strict msgpack state, deterministic sanitizer/guardrails, AG-UI SSE streaming, and demo web UI).
