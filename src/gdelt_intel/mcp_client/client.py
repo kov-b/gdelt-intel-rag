@@ -1,0 +1,262 @@
+"""Hand-written async httpx client for MCP 2026-07-28 (§P4.8)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+import orjson
+
+from gdelt_intel.mcp_server.protocol import (
+    JSONRPC_FORBIDDEN,
+    JSONRPC_INVALID_PARAMS,
+    JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_NOT_FOUND,
+    JSONRPC_RATE_LIMITED,
+    JSONRPC_TIMEOUT,
+    JSONRPC_UNAUTHORIZED,
+)
+from gdelt_intel.mcp_server.tools import MCP_PROTOCOL_VERSION
+
+
+class MCPError(Exception):
+    """Base typed exception mapped from JSON-RPC 2.0 / HTTP errors."""
+
+    def __init__(self, message: str, *, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class MCPAuthError(MCPError):
+    """Raised on 401 / -32001 authentication or bearer claim failure."""
+
+
+class MCPPolicyError(MCPError):
+    """Raised on 403 / -32003 scope or allowlist denial."""
+
+
+class MCPValidationError(MCPError):
+    """Raised on -32600 / -32602 header, schema, or bounds validation error."""
+
+
+class MCPMethodNotFoundError(MCPError):
+    """Raised on -32601 unknown method or unknown tool."""
+
+
+class MCPNotFoundError(MCPError):
+    """Raised on -32004 missing, expired, or unauthorized artifact resource."""
+
+
+class MCPRateLimitError(MCPError):
+    """Raised on 429 / -32005 rate-limit denial."""
+
+
+class MCPTimeoutError(MCPError):
+    """Raised on 504 / -32008 tool execution timeout."""
+
+
+class ManifestMismatchError(MCPError):
+    """Raised when server tool manifest hash differs from pinned config/tools.lock.json."""
+
+
+class MCPClient:
+    """Stateless hand-written `httpx` client enforcing MCP 2026-07-28 headers & lockfile pins."""
+
+    def __init__(
+        self,
+        *,
+        bearer_token: str,
+        base_url: str = "http://localhost:8001",
+        tools_lock_path: Path = Path("config/tools.lock.json"),
+        clients: Sequence[httpx.AsyncClient] | None = None,
+        client_name: str = "gdelt-intel-mcp-client",
+        client_version: str = "0.3.0",
+        timeout_sec: float = 10.0,
+        max_retries: int = 1,
+    ) -> None:
+        self._token = bearer_token
+        self._base_url = base_url.rstrip("/")
+        self._lock_path = tools_lock_path
+        self._client_name = client_name
+        self._client_version = client_version
+        self._timeout_sec = timeout_sec
+        self._max_retries = max(0, max_retries)
+        self._round_robin_idx = 0
+
+        if clients is not None:
+            if not clients:
+                raise ValueError("clients sequence must not be empty")
+            self._clients = list(clients)
+            self._owns_clients = False
+        else:
+            self._clients = [httpx.AsyncClient(base_url=self._base_url, timeout=timeout_sec)]
+            self._owns_clients = True
+
+    async def __aenter__(self) -> MCPClient:
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._owns_clients:
+            for c in self._clients:
+                await c.aclose()
+
+    def _next_client(self) -> httpx.AsyncClient:
+        client = self._clients[self._round_robin_idx % len(self._clients)]
+        self._round_robin_idx += 1
+        return client
+
+    def _build_meta(self, traceparent: str | None = None) -> dict[str, Any]:
+        tp = traceparent or f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
+        return {
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "clientInfo": {"name": self._client_name, "version": self._client_version},
+            "traceparent": tp,
+        }
+
+    def _map_error(self, *, code: int | None, message: str, status_code: int) -> MCPError:
+        if status_code == 401 or code == JSONRPC_UNAUTHORIZED:
+            return MCPAuthError(message, code=code)
+        if status_code == 403 or code == JSONRPC_FORBIDDEN:
+            return MCPPolicyError(message, code=code)
+        if status_code == 429 or code == JSONRPC_RATE_LIMITED:
+            return MCPRateLimitError(message, code=code)
+        if status_code == 504 or code == JSONRPC_TIMEOUT:
+            return MCPTimeoutError(message, code=code)
+        if code == JSONRPC_NOT_FOUND:
+            return MCPNotFoundError(message, code=code)
+        if code == JSONRPC_METHOD_NOT_FOUND:
+            return MCPMethodNotFoundError(message, code=code)
+        if code in (-32600, JSONRPC_INVALID_PARAMS, -32700) or status_code == 400:
+            return MCPValidationError(message, code=code)
+        return MCPError(message, code=code)
+
+    async def _rpc(
+        self,
+        *,
+        method: str,
+        params: dict[str, Any] | None = None,
+        tool_name: str | None = None,
+        traceparent: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        merged_params = dict(params or {})
+        merged_params["_meta"] = self._build_meta(traceparent)
+
+        headers: dict[str, str] = {
+            "Authorization": f"Bearer {self._token}",
+            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+            "Mcp-Method": method,
+            "Content-Type": "application/json",
+        }
+        if tool_name is not None:
+            headers["Mcp-Name"] = tool_name
+        if extra_headers:
+            headers.update(extra_headers)
+
+        body = {
+            "jsonrpc": "2.0",
+            "id": str(uuid.uuid4()),
+            "method": method,
+            "params": merged_params,
+        }
+
+        last_exc: Exception | None = None
+        for attempt in range(self._max_retries + 1):
+            client = self._next_client()
+            try:
+                resp = await client.post("/mcp", content=orjson.dumps(body), headers=headers)
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt < self._max_retries:
+                    continue
+                raise MCPError(f"MCP transport error: {exc}") from exc
+
+            # Retry idempotent 502/503 only (never retry 504 timeout or 4xx denials).
+            if resp.status_code in (502, 503) and attempt < self._max_retries:
+                continue
+
+            data = resp.json()
+            if "error" in data:
+                err = data["error"]
+                raise self._map_error(
+                    code=int(err.get("code", -32603)),
+                    message=str(err.get("message", "Unknown MCP error")),
+                    status_code=resp.status_code,
+                )
+            return dict(data["result"])
+
+        raise MCPError(f"MCP call failed after retries: {last_exc}")
+
+    async def discover(self) -> dict[str, Any]:
+        """Call stateless `server/discover`."""
+        return await self._rpc(method="server/discover")
+
+    def _verify_manifest_against_lock(self, server_manifest: dict[str, Any]) -> None:
+        if not self._lock_path.is_file():
+            raise ManifestMismatchError(f"Missing pinned tools lockfile: {self._lock_path}")
+        pinned = json.loads(self._lock_path.read_text(encoding="utf-8"))
+        pinned_hash = str(pinned.get("manifest_sha256", ""))
+        server_hash = str(server_manifest.get("manifest_sha256", ""))
+
+        # Independently recompute manifest_sha256 from returned tools list so server cannot
+        # spoof an arbitrary hash field while serving poisoned tool definitions.
+        recomputed_canonical = orjson.dumps(
+            {
+                "protocol_version": server_manifest.get("protocol_version"),
+                "tools": server_manifest.get("tools", []),
+            },
+            option=orjson.OPT_SORT_KEYS,
+        )
+        recomputed_hash = hashlib.sha256(recomputed_canonical).hexdigest()
+
+        if not pinned_hash or server_hash != pinned_hash or recomputed_hash != pinned_hash:
+            raise ManifestMismatchError(
+                "MCP tool manifest hash mismatch (pinned="
+                f"{pinned_hash[:12]} server={server_hash[:12]} "
+                f"recomputed={recomputed_hash[:12]})"
+            )
+
+    async def list_tools(self, *, verify_lock: bool = True) -> dict[str, Any]:
+        """Fetch `tools/list` and verify canonical hash against `config/tools.lock.json`."""
+        manifest = await self._rpc(method="tools/list")
+        if verify_lock:
+            self._verify_manifest_against_lock(manifest)
+        return manifest
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """Fetch an offloaded artifact payload via `resources/read`."""
+        return await self._rpc(method="resources/read", params={"uri": uri})
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        verify_lock: bool = True,
+        resolve_offload: bool = False,
+        traceparent: str | None = None,
+    ) -> dict[str, Any]:
+        """Verify tool manifest hash cleanly, call tool, and optionally resolve `artifact://`."""
+        if verify_lock:
+            await self.list_tools(verify_lock=True)
+
+        result = await self._rpc(
+            method="tools/call",
+            params={"name": name, "arguments": arguments},
+            tool_name=name,
+            traceparent=traceparent,
+        )
+        if resolve_offload and result.get("truncated") and isinstance(result.get("handle"), str):
+            resource = await self.read_resource(result["handle"])
+            payload = resource.get("payload")
+            if isinstance(payload, dict):
+                return payload
+        return result

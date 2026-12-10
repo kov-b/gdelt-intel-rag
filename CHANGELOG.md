@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10 (Phase 4)
+### Added
+- Stateless FastAPI JSON-RPC `2.0` MCP `2026-07-28` tool server (`src/gdelt_intel/mcp_server/{app,protocol,tools,policy,artifact_store,audit}.py`) with zero session state, header-vs-body consistency (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), explicit ban on legacy `initialize`, W3C `traceparent` extraction, and RFC 9728 protected-resource metadata + CIMD stub.
+- Down-scoped RFC 8693-style API-to-MCP token exchange (`src/gdelt_intel/auth/exchange.py`, `TokenVerifier.verify_with_claims(..., max_ttl_sec=...)`) enforcing `aud="mcp://"` and short TTLs (`<= 300 s`).
+- Strict schema-validated (`extra="forbid"`, zero identity fields) read-only `hybrid_search` and `query_event_metrics` (`_METRICS_SQL_BY_GROUP` static SQL) tools, fail-closed Redis per-tenant rate limiting with stricter in-memory fallback (`limit // 4`), `> 4 KB` `artifacts` offloading with `<= 1,024`-byte valid-JSON previews and zero-oracle `resources/read`, and hashed append-only `audit_log` recording (`db/migrations/0004_audit_mcp_columns.sql`).
+- Pinned manifest generator (`scripts/generate_tools_lock.py`, `config/tools.lock.json`) and hand-written `MCPClient` (`src/gdelt_intel/mcp_client/client.py`) with round-robin multi-instance support, SHA-256 manifest verification, and artifact resolution.
+- 32 adversarial MCP security tests (`tests/security/test_mcp_security.py`), security report generator (`scripts/run_mcp_security_report.py`), 200-call warm latency benchmark (`scripts/benchmark_mcp_latency.py`), `ADR-005`, `docs/security/owasp_control_map.md`, updated `SECURITY.md` (`S4`, `S6`, `S8`, `S12`), Entry #05, Phase 4 Learning Note, and `scripts/gates/phase_4.sh`.
+
 ## [0.2.0] - 2026-12-10 (Phase 3)
 ### Added
 - Deterministic GDELT country/date filter extractor (`src/gdelt_intel/retrieval/query_parser.py`) reusing `load_reference_tables()` (`"Georgia"`/`"Congo"` ambiguity safe, `36` unit tests) and SQL-ACL PostgreSQL FTS retriever (`src/gdelt_intel/retrieval/sparse.py`, `ts_rank_cd` + salient-OR fallback).

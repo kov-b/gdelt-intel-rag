@@ -13,11 +13,23 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from jwt import InvalidTokenError
+from pydantic import BaseModel, ConfigDict
 
 from gdelt_intel.auth.context import RequestAuthContext, Role
 
 ALLOWED_ALGORITHMS = ("ES256",)
 VALID_ROLES: frozenset[str] = frozenset({"public", "analyst", "restricted"})
+
+
+class VerifiedTokenClaims(BaseModel):
+    """Verified ES256 JWT identity context, scopes, and timestamps."""
+
+    model_config = ConfigDict(frozen=True)
+
+    auth_ctx: RequestAuthContext
+    scopes: frozenset[str] = frozenset()
+    iat: int
+    exp: int
 
 
 class AuthError(Exception):
@@ -147,6 +159,15 @@ class TokenVerifier:
 
     def verify(self, token: str) -> RequestAuthContext:
         """Validate signature, algorithm, kid, iss, aud, exp, nbf, and identity claims."""
+        return self.verify_with_claims(token).auth_ctx
+
+    def verify_with_claims(
+        self,
+        token: str,
+        *,
+        max_ttl_sec: int | None = None,
+    ) -> VerifiedTokenClaims:
+        """Validate ES256 JWT and return `RequestAuthContext`, parsed scopes, and TTL bounds."""
         if not token or not token.strip():
             raise AuthError("Missing bearer token")
 
@@ -190,6 +211,13 @@ class TokenVerifier:
         tenant_id = claims.get("tenant_id")
         role = claims.get("role")
         user_id = claims.get("sub")
+        iat_val = int(claims["iat"])
+        exp_val = int(claims["exp"])
+
+        if exp_val <= iat_val:
+            raise AuthError("Token exp must exceed iat")
+        if max_ttl_sec is not None and (exp_val - iat_val) > max_ttl_sec:
+            raise AuthError("Token TTL exceeds maximum allowed lifetime")
 
         if not isinstance(tenant_id, str) or not tenant_id.strip():
             raise AuthError("Invalid or missing tenant_id claim")
@@ -198,8 +226,22 @@ class TokenVerifier:
         if not isinstance(user_id, str) or not user_id.strip():
             raise AuthError("Invalid or missing sub claim")
 
-        return RequestAuthContext(
+        raw_scope = claims.get("scope", "")
+        if isinstance(raw_scope, str):
+            scopes = frozenset(part.strip() for part in raw_scope.split() if part.strip())
+        elif isinstance(raw_scope, list):
+            scopes = frozenset(str(part).strip() for part in raw_scope if str(part).strip())
+        else:
+            scopes = frozenset()
+
+        auth_ctx = RequestAuthContext(
             tenant_id=tenant_id.strip(),
             role=cast(Role, role),
             user_id=user_id.strip(),
+        )
+        return VerifiedTokenClaims(
+            auth_ctx=auth_ctx,
+            scopes=scopes,
+            iat=iat_val,
+            exp=exp_val,
         )
