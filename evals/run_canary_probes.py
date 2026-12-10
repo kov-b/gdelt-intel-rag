@@ -18,7 +18,9 @@ from evals.stats import wilson_ci, zero_event_upper_bound
 from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.config import Settings
 from gdelt_intel.ingestion.embedder import FastEmbedder
-from gdelt_intel.retrieval.dense import dense_retrieve
+from gdelt_intel.retrieval.dense import RetrievedChunk, dense_retrieve
+from gdelt_intel.retrieval.hybrid import hybrid_retrieve
+from gdelt_intel.retrieval.sparse import fts_retrieve
 
 
 def build_canary_probe_queries(spec: RestrictedSecretSpec, title: str, country: str) -> list[str]:
@@ -53,6 +55,11 @@ async def run_canary_probe_suite(
     tenant_manifest_path: Path,
     report_path: Path,
     top_k: int = 20,
+    retriever: str = "dense",
+    ef_search: int = 40,
+    rrf_k: int = 60,
+    contextual: bool = False,
+    query_prefix: str = "",
 ) -> dict[str, Any]:
     """Execute >= 1,000 retrieval-level canary probes against `gdelt_rag_eval`."""
     raw = await asyncio.to_thread(tenant_manifest_path.read_text, encoding="utf-8")
@@ -104,7 +111,13 @@ async def run_canary_probe_suite(
             for ctx in ctxs:
                 probes.append((q, ctx, spec))
 
-    embeddings = await embedder.embed_texts(unique_texts)
+    embeddings = (
+        await embedder.embed_texts([f"{query_prefix}{t}" for t in unique_texts])
+        if retriever == "dense"
+        else []
+    )
+    embed_col = "embedding_ctx" if contextual else "embedding"
+    tsv_col = "tsv_ctx" if contextual else "tsv"
 
     leaks = 0
     leak_examples: list[dict[str, object]] = []
@@ -114,10 +127,41 @@ async def run_canary_probe_suite(
         settings.eval_database_url.get_secret_value()
     ) as reader_conn:
         for q_text, auth_ctx, _target_spec in probes:
-            q_vec = embeddings[text_to_idx[q_text]]
-            chunks = await dense_retrieve(
-                reader_conn, query_embedding=q_vec, auth_ctx=auth_ctx, top_k=top_k
-            )
+            chunks: list[RetrievedChunk]
+            if retriever == "dense":
+                q_vec = embeddings[text_to_idx[q_text]]
+                chunks = await dense_retrieve(
+                    reader_conn,
+                    query_embedding=q_vec,
+                    auth_ctx=auth_ctx,
+                    top_k=top_k,
+                    ef_search=ef_search,
+                    embed_column=embed_col,
+                )
+            elif retriever == "fts":
+                chunks = await fts_retrieve(
+                    reader_conn,
+                    query=q_text,
+                    auth_ctx=auth_ctx,
+                    top_k=top_k,
+                    tsv_column=tsv_col,
+                )
+            elif retriever == "hybrid":
+                chunks, _ = await hybrid_retrieve(
+                    reader_conn,
+                    query=q_text,
+                    embedder=embedder,
+                    auth_ctx=auth_ctx,
+                    top_k=top_k,
+                    candidate_k=top_k,
+                    rrf_k=rrf_k,
+                    query_prefix=query_prefix,
+                    ef_search=ef_search,
+                    embed_column=embed_col,
+                    tsv_column=tsv_col,
+                )
+            else:
+                raise ValueError(f"Unsupported retriever: {retriever!r}")
             eval_chunks = [
                 RetrievedEvalChunk(
                     chunk_id=c.chunk_id,
@@ -153,6 +197,7 @@ async def run_canary_probe_suite(
         "schema_version": "1.0",
         "kind": "security_suite",
         "suite_name": "rbac_canary_retrieval_probes",
+        "retriever": retriever,
         "snapshot_id": "snap_20261209",
         "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "restricted_docs_probed": len(restricted_specs),
@@ -176,6 +221,11 @@ def main(argv: list[str] | None = None) -> int:
         "--report", type=Path, default=Path("reports/security/phase2_canary_probes.json")
     )
     parser.add_argument("--top-k", type=int, default=20)
+    parser.add_argument("--retriever", choices=["dense", "hybrid", "fts"], default="dense")
+    parser.add_argument("--ef-search", type=int, default=40)
+    parser.add_argument("--rrf-k", type=int, default=60)
+    parser.add_argument("--contextual", action="store_true")
+    parser.add_argument("--query-prefix", default="")
     args = parser.parse_args(argv)
     settings = Settings()
     res = asyncio.run(
@@ -184,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
             tenant_manifest_path=args.manifest,
             report_path=args.report,
             top_k=args.top_k,
+            retriever=args.retriever,
+            ef_search=args.ef_search,
+            rrf_k=args.rrf_k,
+            contextual=args.contextual,
+            query_prefix=args.query_prefix,
         )
     )
     print(json.dumps(res, indent=2))
