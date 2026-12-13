@@ -52,6 +52,7 @@ from gdelt_intel.observability.telemetry import (
     instrument_fastapi_app,
 )
 from gdelt_intel.retrieval.budget import ContextBudgetPacker
+from gdelt_intel.retrieval.reranker import CrossEncoderReranker
 
 _DEMO_IDENTITIES: dict[str, tuple[str, Role, str]] = {
     "global_public:public": ("global_public", "public", "demo-public"),
@@ -279,7 +280,16 @@ def create_app(
         application.state.redis = redis_client
         application.state.llm_client = llm_client
         application.state.mcp_client_factory = mcp_client_factory
-        application.state.reranker = reranker
+        if reranker is not None:
+            active_reranker: Any = reranker
+        elif cfg.reranker_enabled:
+            active_reranker = CrossEncoderReranker(
+                model_name=cfg.reranker_model,
+                cache_dir=cfg.fastembed_cache_dir,
+            )
+        else:
+            active_reranker = None
+        application.state.reranker = active_reranker
         application.state.checkpointer = checkpointer
         ContextBudgetPacker.preload_tokenizer(cfg.fastembed_cache_dir)
         ckpt_stack = contextlib.AsyncExitStack()

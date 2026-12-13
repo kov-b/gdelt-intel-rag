@@ -207,7 +207,6 @@ def test_aud_a8_terraform_jobs_configure_vpc_access_for_cloudsql() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A9 open")
 def test_aud_a9_production_apps_load_reranker_by_default() -> None:
     mcp_src = inspect.getsource(mcp_app_mod.create_mcp_app)
     api_src = inspect.getsource(api_main.create_app)
@@ -236,7 +235,6 @@ def test_aud_n8_cache_lookup_precedes_llm_parse_intent() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N11 open")
 async def test_aud_n11_single_rerank_locus_no_double_rerank(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

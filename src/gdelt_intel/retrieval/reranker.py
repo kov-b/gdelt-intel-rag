@@ -25,7 +25,7 @@ class CrossEncoderReranker:
     def __init__(
         self,
         *,
-        model_name: str = "BAAI/bge-reranker-base",
+        model_name: str = "Xenova/ms-marco-MiniLM-L-12-v2",
         cache_dir: Path | None = None,
         batch_size: int = 16,
         model: _CrossEncoderModelProtocol | None = None,

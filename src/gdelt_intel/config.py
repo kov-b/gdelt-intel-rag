@@ -106,7 +106,7 @@ class Settings(BaseSettings):
     embedding_dim_v2: int = Field(default=768, ge=64, le=4096)
     embedding_dual_write: bool = False
     reranker_enabled: bool = True
-    reranker_model: str = "BAAI/bge-reranker-base"
+    reranker_model: str = "Xenova/ms-marco-MiniLM-L-12-v2"
     fastembed_cache_dir: Path = Path(".cache/fastembed")
     embedding_index_version: str = "v1"
 

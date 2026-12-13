@@ -241,7 +241,10 @@ async def execute_hybrid_search(
     with tracer.start_as_current_span("retrieval pgvector_chunks") as span:
         span.set_attribute("gen_ai.operation.name", "retrieval")
         span.set_attribute("gen_ai.data_source.id", "pgvector_chunks")
-        candidate_k = max(params.top_k, 12 if reranker is not None else params.top_k)
+        # Z2.3 / AUD-N11: Single rerank locus lives in the agent (`rerank_and_compact_node`).
+        # MCP returns RRF-fused candidates sorted by relevance without cross-encoder reranking.
+        del reranker
+        candidate_k = max(params.top_k, 20)
         fused, _ = await hybrid_retrieve(
             conn,
             query=params.query,
@@ -260,14 +263,6 @@ async def execute_hybrid_search(
         )
 
         ordered = fused
-        if reranker is not None and fused:
-            # Trim candidate passages for cross-encoder so CPU ONNX stays well under timeout.
-            trimmed = [c.model_copy(update={"text": c.text[:480]}) for c in fused[:12]]
-            ordered, _ = await reranker.rerank(
-                query=params.query,
-                chunks=trimmed,
-                top_k=min(params.top_k, len(trimmed)),
-            )
         span.set_attribute("gdelt.returned_count", min(len(ordered), params.top_k))
 
     items: list[HybridSearchItem] = []
