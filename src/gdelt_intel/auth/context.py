@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Literal
 
@@ -36,6 +37,11 @@ def allowed_roles(role: Role) -> tuple[Role, ...]:
     if role not in _ROLE_HIERARCHY:
         raise ValueError(f"Unsupported role: {role!r}")
     return _ROLE_HIERARCHY[role]
+
+
+def compute_owner_user_hash(ctx: RequestAuthContext) -> str:
+    """Return deterministic 64-hex owner hash bound to `(tenant_id, user_id)` (S14, N17)."""
+    return hashlib.sha256(f"{ctx.tenant_id}:{ctx.user_id}".encode()).hexdigest()
 
 
 def visibility_params(ctx: RequestAuthContext) -> dict[str, object]:
