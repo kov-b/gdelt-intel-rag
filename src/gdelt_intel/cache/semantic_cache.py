@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import time
 import uuid
 from collections.abc import Sequence
@@ -12,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-import orjson
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
@@ -45,7 +45,11 @@ def compute_filters_hash(
         "source_types": sorted({s.strip().lower() for s in source_types if s.strip()}),
         "task": (task or "lookup").strip().lower(),
     }
-    return hashlib.sha256(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)).hexdigest()[:16]
+    return hashlib.sha256(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False).encode(
+            "utf-8"
+        )
+    ).hexdigest()[:16]
 
 
 def build_partition_key(
@@ -280,7 +284,7 @@ class SemanticCache:
                 blob = (
                     raw_val.decode("utf-8") if isinstance(raw_val, (bytes, bytearray)) else raw_val
                 )
-                data = orjson.loads(blob)
+                data = json.loads(blob)
                 c_arr = _decode_f16(str(data["embedding_f16_b64"]))
                 if c_arr.shape != q_arr.shape:
                     continue
@@ -439,7 +443,7 @@ class SemanticCache:
                                 if isinstance(raw_v, (bytes, bytearray))
                                 else raw_v
                             )
-                            ts = float(orjson.loads(v_blob).get("created_at", 0.0))
+                            ts = float(json.loads(v_blob).get("created_at", 0.0))
                         except Exception:
                             ts = 0.0
                         sortable.append((ts, k_str))
@@ -451,7 +455,9 @@ class SemanticCache:
                         await self._redis.hdel(partition_key, *to_evict)
 
                 await self._redis.hset(
-                    partition_key, entry_id, orjson.dumps(payload).decode("utf-8")
+                    partition_key,
+                    entry_id,
+                    json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
                 )
                 await self._redis.expire(partition_key, self._ttl_sec)
             self._breaker.record_success()

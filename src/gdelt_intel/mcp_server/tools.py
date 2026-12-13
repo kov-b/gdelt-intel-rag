@@ -8,7 +8,6 @@ import json
 from collections.abc import Sequence
 from typing import Any, Literal
 
-import orjson
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -369,13 +368,17 @@ def build_tool_manifest(allowed_tools: Sequence[str] | None = None) -> dict[str,
     tools = _tool_definitions(allowed_tools)
     tool_hashes: dict[str, str] = {}
     for spec in tools:
-        canonical = orjson.dumps(spec, option=orjson.OPT_SORT_KEYS)
+        canonical = json.dumps(
+            spec, separators=(",", ":"), sort_keys=True, ensure_ascii=False
+        ).encode("utf-8")
         tool_hashes[str(spec["name"])] = hashlib.sha256(canonical).hexdigest()
 
-    overall_canonical = orjson.dumps(
+    overall_canonical = json.dumps(
         {"protocol_version": MCP_PROTOCOL_VERSION, "tools": tools},
-        option=orjson.OPT_SORT_KEYS,
-    )
+        separators=(",", ":"),
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
     manifest_sha256 = hashlib.sha256(overall_canonical).hexdigest()
     return {
         "schema_version": "1.0",

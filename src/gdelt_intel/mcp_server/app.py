@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-import orjson
 import psycopg
 import redis.asyncio as aioredis
 from fastapi import FastAPI, Header, Request, Response
@@ -246,7 +246,9 @@ def create_mcp_app(
             headers: dict[str, str] | None = None,
         ) -> Response:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            res_bytes = len(orjson.dumps(payload))
+            res_bytes = len(
+                json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            )
             record_mcp_server_duration(
                 method=body_method or (mcp_method or ""),
                 tool_name=tool_name or "",
@@ -281,9 +283,9 @@ def create_mcp_app(
         with contextlib.ExitStack() as span_stack:
             # 1. Parse JSON-RPC body safely
             try:
-                parsed_raw = orjson.loads(raw_body)
+                parsed_raw = json.loads(raw_body)
                 rpc = JsonRpcRequest.model_validate(parsed_raw)
-            except (orjson.JSONDecodeError, ValidationError):
+            except (json.JSONDecodeError, UnicodeDecodeError, ValidationError):
                 return await _audit_and_reply(
                     status_code=400,
                     payload=jsonrpc_error(

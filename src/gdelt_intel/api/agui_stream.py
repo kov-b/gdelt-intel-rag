@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any, Literal
 
-import orjson
 from fastapi import Request
 from pydantic import BaseModel, Field
 
@@ -93,7 +93,7 @@ class RunErrorEvent(BaseModel):
 def format_sse(event: BaseModel | dict[str, Any]) -> str:
     """Serialize an AG-UI event model into an SSE `data: ...` frame."""
     payload = event.model_dump(mode="json") if isinstance(event, BaseModel) else event
-    return f"data: {orjson.dumps(payload).decode('utf-8')}\n\n"
+    return f"data: {json.dumps(payload, separators=(',', ':'), ensure_ascii=False)}\n\n"
 
 
 def _validate_agui_event(raw: dict[str, Any]) -> BaseModel:

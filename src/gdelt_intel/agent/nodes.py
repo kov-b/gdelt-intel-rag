@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import json
 import math
 import time
 import uuid
 from typing import Any, Literal
 
 import httpx
-import orjson
 from langchain_core.runnables import RunnableConfig
 from opentelemetry import trace
 from pydantic import BaseModel
@@ -146,7 +146,12 @@ def _update_budget_tokens(
 
 
 def _call_signature(name: str, arguments: dict[str, Any]) -> str:
-    canonical = orjson.dumps({"name": name, "arguments": arguments}, option=orjson.OPT_SORT_KEYS)
+    canonical = json.dumps(
+        {"name": name, "arguments": arguments},
+        separators=(",", ":"),
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
@@ -320,7 +325,8 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
         context_hint = ""
         if history_summary:
             context_hint = (
-                f"\nPrior context summary: {orjson.dumps(history_summary).decode('utf-8')}"
+                f"\nPrior context summary: "
+                f"{json.dumps(history_summary, separators=(',', ':'), ensure_ascii=False)}"
             )
         elif len(recent_turns) > 1:
             prior_snip = " | ".join(
@@ -547,7 +553,7 @@ async def _execute_single_tool(
         deps,
         "TOOL_CALL_ARGS",
         toolCallId=tc_id,
-        delta=orjson.dumps(args).decode("utf-8"),
+        delta=json.dumps(args, separators=(",", ":"), ensure_ascii=False),
     )
 
     tracer = get_tracer("gdelt_intel.agent.tools")
@@ -568,14 +574,16 @@ async def _execute_single_tool(
                 payload = resolved
         span.set_attribute("gdelt.offloaded", offloaded)
 
-    summary_content = orjson.dumps(
+    summary_content = json.dumps(
         {
             "tool": name,
             "offloaded": offloaded,
             "handles": handles,
             "returned_count": payload.get("returned_count", payload.get("total_events", 0)),
-        }
-    ).decode("utf-8")
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
     await _emit(deps, "TOOL_CALL_END", toolCallId=tc_id)
     await _emit(deps, "TOOL_CALL_RESULT", toolCallId=tc_id, content=summary_content)
     return name, payload, handles, offloaded
@@ -663,7 +671,7 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
         elif name == "query_event_metrics":
             metrics_results.append(payload)
             metric_cid = f"metrics:{len(metrics_results)}"
-            metric_text = orjson.dumps(payload).decode("utf-8")
+            metric_text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
             deps.text_cache[metric_cid] = metric_text
             retrieved_by_id[metric_cid] = {
                 "chunk_id": metric_cid,

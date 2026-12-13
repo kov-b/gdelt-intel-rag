@@ -16,7 +16,6 @@ from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 import httpx
-import orjson
 import psycopg
 import redis.asyncio as aioredis
 from pydantic import SecretStr
@@ -209,7 +208,13 @@ async def _run_benchmark(
                         offloads["hybrid_search"] += 1
                         payload_sizes["hybrid_search"].append(int(res["size_bytes"]))
                     else:
-                        payload_sizes["hybrid_search"].append(len(orjson.dumps(res)))
+                        payload_sizes["hybrid_search"].append(
+                            len(
+                                json.dumps(res, separators=(",", ":"), ensure_ascii=False).encode(
+                                    "utf-8"
+                                )
+                            )
+                        )
                 except Exception:
                     errors["hybrid_search"] += 1
 
@@ -242,7 +247,13 @@ async def _run_benchmark(
                         offloads["query_event_metrics"] += 1
                         payload_sizes["query_event_metrics"].append(int(res["size_bytes"]))
                     else:
-                        payload_sizes["query_event_metrics"].append(len(orjson.dumps(res)))
+                        payload_sizes["query_event_metrics"].append(
+                            len(
+                                json.dumps(res, separators=(",", ":"), ensure_ascii=False).encode(
+                                    "utf-8"
+                                )
+                            )
+                        )
                 except Exception:
                     errors["query_event_metrics"] += 1
 

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import orjson
 from opentelemetry import trace
 
 from gdelt_intel.mcp_server.protocol import (
@@ -196,7 +195,11 @@ class MCPClient:
                     client = self._next_client()
                     try:
                         resp = await client.post(
-                            "/mcp", content=orjson.dumps(body), headers=headers
+                            "/mcp",
+                            content=json.dumps(
+                                body, separators=(",", ":"), ensure_ascii=False
+                            ).encode("utf-8"),
+                            headers=headers,
                         )
                     except httpx.TransportError as exc:
                         last_exc = exc
@@ -243,13 +246,15 @@ class MCPClient:
 
         # Independently recompute manifest_sha256 from returned tools list so server cannot
         # spoof an arbitrary hash field while serving poisoned tool definitions.
-        recomputed_canonical = orjson.dumps(
+        recomputed_canonical = json.dumps(
             {
                 "protocol_version": server_manifest.get("protocol_version"),
                 "tools": server_manifest.get("tools", []),
             },
-            option=orjson.OPT_SORT_KEYS,
-        )
+            separators=(",", ":"),
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
         recomputed_hash = hashlib.sha256(recomputed_canonical).hexdigest()
 
         if not pinned_hash or server_hash != pinned_hash or recomputed_hash != pinned_hash:
