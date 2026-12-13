@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 from gdelt_intel.agent.nodes import (
+    cache_lookup_node,
     call_mcp_tools_node,
     finalize_node,
     generate_cited_answer_node,
@@ -19,6 +20,7 @@ from gdelt_intel.agent.nodes import (
     reformulate_node,
     refuse_node,
     rerank_and_compact_node,
+    route_after_cache,
     route_after_grade,
     route_after_intent,
     sanitize_output_node,
@@ -36,6 +38,7 @@ def build_agent_graph(
 
     builder.add_node("input_guard", input_guard_node)
     builder.add_node("parse_intent", parse_intent_node)
+    builder.add_node("cache_lookup", cache_lookup_node)
     builder.add_node("refuse", refuse_node)
     builder.add_node("plan_tools", plan_tools_node)
     builder.add_node("call_mcp_tools", call_mcp_tools_node)
@@ -53,7 +56,12 @@ def build_agent_graph(
     builder.add_conditional_edges(
         "parse_intent",
         route_after_intent,
-        {"refuse": "refuse", "plan_tools": "plan_tools"},
+        {"refuse": "refuse", "plan_tools": "cache_lookup"},
+    )
+    builder.add_conditional_edges(
+        "cache_lookup",
+        route_after_cache,
+        {"cache_hit": "finalize", "cache_miss": "plan_tools"},
     )
     builder.add_edge("refuse", "finalize")
     builder.add_edge("plan_tools", "call_mcp_tools")

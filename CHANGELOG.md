@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13 (Phase 6)
+### Added
+- Partition-isolated Redis semantic cache (`src/gdelt_intel/cache/semantic_cache.py`) keyed by `sc:v1:{tenant_id}:{role}:{date_from}..{date_to}:{filters_hash}:{tenant_epoch}` with relative date resolution before lookup, `float16` cosine scoring (`SEMANTIC_CACHE_THRESHOLD=0.98` via `evals/tune_cache_threshold.py` zero-FP ROC sweep), mandatory `tenant_tx` RLS evidence visibility re-check + auto-eviction, `900 s` TTL, oldest-first partition cap, and fail-open `_RedisCircuitBreaker` (`tests/integration/test_semantic_cache.py`).
+- End-to-end OpenTelemetry GenAI & MCP instrumentation (`src/gdelt_intel/observability/{telemetry,metrics}.py`) propagating W3C `traceparent` across `invoke_agent -> chat {model} -> execute_tool -> MCP client/server tools/call -> retrieval` via `params._meta`, enforcing `OTEL_CAPTURE_CONTENT=false` and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false` (`S10`), low-cardinality Prometheus `/metrics`, `otel-lgtm` compose profile, and `observability/grafana_dashboard.json`.
+- Explicit SLO targets (`docs/slo.md`), `ConcurrencyGate` + Redis Lua `TenantTokenBucket` with stricter `limit // 4` in-memory fallback (`src/gdelt_intel/api/rate_limit.py`), `ResilientLLMClient` retry + cooldown circuit breaker (`src/gdelt_intel/llm/resilience.py`), `grade_evidence_node` upstream-abstention pass-through guard, and `tests/unit/test_backpressure.py`.
+- Locust load suite (`evals/load/{locustfile,serve_targets,run_load}.py`) across Mode A (`fake_llm`, 1–50 users) & Mode B (`real_llm`, 1–10 users), 6-scenario automated fault-injection matrix (`scripts/faults/run_fault_matrix.py`, `docs/failure_mode_matrix.md`), locked `v0.4` `nocache` vs `cache_warm` TEST evaluation (`evals/run_v04_eval.py`), `ADR-007`, Entry #07, Phase 6 Learning Note, and `scripts/gates/phase_6.sh`.
+
 ## [0.3.1] - 2026-12-10 (Phase 5)
 ### Added
 - Bounded checkpointed LangGraph `1.3.1` agent harness (`src/gdelt_intel/agent/{state,injection,guardrails,sanitize,compaction,checkpoint,nodes,graph}.py`) with primitive-only `AgentState` (`snippet_hash` only, zero full text in checkpoints), `plan_tools_node` pre-read ordering, ID-based `verify_citations` (>30% drop abstention), deterministic `sanitize_output`, thread compaction, and `db/migrations/0005_langgraph_checkpoints.sql` under least-privilege `app_checkpoint` + `JsonPlusSerializer(allowed_msgpack_modules=None)`.

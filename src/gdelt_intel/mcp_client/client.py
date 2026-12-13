@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 
 import httpx
 import orjson
+from opentelemetry import trace
 
 from gdelt_intel.mcp_server.protocol import (
     JSONRPC_FORBIDDEN,
@@ -22,6 +24,8 @@ from gdelt_intel.mcp_server.protocol import (
     JSONRPC_UNAUTHORIZED,
 )
 from gdelt_intel.mcp_server.tools import MCP_PROTOCOL_VERSION
+from gdelt_intel.observability.metrics import record_mcp_client_duration
+from gdelt_intel.observability.telemetry import get_tracer, inject_w3c_traceparent
 
 
 class MCPError(Exception):
@@ -114,12 +118,17 @@ class MCPClient:
         return client
 
     def _build_meta(self, traceparent: str | None = None) -> dict[str, Any]:
-        tp = traceparent or f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
-        return {
+        meta: dict[str, Any] = {
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "clientInfo": {"name": self._client_name, "version": self._client_version},
-            "traceparent": tp,
         }
+        if traceparent is not None:
+            meta["traceparent"] = traceparent
+        else:
+            inject_w3c_traceparent(meta)
+            if "traceparent" not in meta:
+                meta["traceparent"] = f"00-{uuid.uuid4().hex}-{uuid.uuid4().hex[:16]}-01"
+        return meta
 
     def _map_error(self, *, code: int | None, message: str, status_code: int) -> MCPError:
         if status_code == 401 or code == JSONRPC_UNAUTHORIZED:
@@ -147,53 +156,79 @@ class MCPClient:
         traceparent: str | None = None,
         extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        merged_params = dict(params or {})
-        merged_params["_meta"] = self._build_meta(traceparent)
+        req_id = str(uuid.uuid4())
+        span_name = f"{method} {tool_name}" if tool_name else method
+        tracer = get_tracer("gdelt_intel.mcp_client")
+        t0 = time.perf_counter()
+        outcome = "ok"
 
-        headers: dict[str, str] = {
-            "Authorization": f"Bearer {self._token}",
-            "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
-            "Mcp-Method": method,
-            "Content-Type": "application/json",
-        }
-        if tool_name is not None:
-            headers["Mcp-Name"] = tool_name
-        if extra_headers:
-            headers.update(extra_headers)
+        with tracer.start_as_current_span(span_name, kind=trace.SpanKind.CLIENT) as span:
+            span.set_attribute("mcp.method.name", method)
+            span.set_attribute("mcp.protocol.version", MCP_PROTOCOL_VERSION)
+            span.set_attribute("jsonrpc.request.id", req_id)
+            if tool_name is not None:
+                span.set_attribute("gen_ai.tool.name", tool_name)
 
-        body = {
-            "jsonrpc": "2.0",
-            "id": str(uuid.uuid4()),
-            "method": method,
-            "params": merged_params,
-        }
+            merged_params = dict(params or {})
+            merged_params["_meta"] = self._build_meta(traceparent)
 
-        last_exc: Exception | None = None
-        for attempt in range(self._max_retries + 1):
-            client = self._next_client()
+            headers: dict[str, str] = {
+                "Authorization": f"Bearer {self._token}",
+                "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+                "Mcp-Method": method,
+                "Content-Type": "application/json",
+            }
+            if tool_name is not None:
+                headers["Mcp-Name"] = tool_name
+            if extra_headers:
+                headers.update(extra_headers)
+
+            body = {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": method,
+                "params": merged_params,
+            }
+
             try:
-                resp = await client.post("/mcp", content=orjson.dumps(body), headers=headers)
-            except httpx.TransportError as exc:
-                last_exc = exc
-                if attempt < self._max_retries:
-                    continue
-                raise MCPError(f"MCP transport error: {exc}") from exc
+                last_exc: Exception | None = None
+                for attempt in range(self._max_retries + 1):
+                    client = self._next_client()
+                    try:
+                        resp = await client.post(
+                            "/mcp", content=orjson.dumps(body), headers=headers
+                        )
+                    except httpx.TransportError as exc:
+                        last_exc = exc
+                        if attempt < self._max_retries:
+                            continue
+                        outcome = "transport_error"
+                        raise MCPError(f"MCP transport error: {exc}") from exc
 
-            # Retry idempotent 502/503 only (never retry 504 timeout or 4xx denials).
-            if resp.status_code in (502, 503) and attempt < self._max_retries:
-                continue
+                    # Retry idempotent 502/503 only (never retry 504 timeout or 4xx denials).
+                    if resp.status_code in (502, 503) and attempt < self._max_retries:
+                        continue
 
-            data = resp.json()
-            if "error" in data:
-                err = data["error"]
-                raise self._map_error(
-                    code=int(err.get("code", -32603)),
-                    message=str(err.get("message", "Unknown MCP error")),
-                    status_code=resp.status_code,
+                    data = resp.json()
+                    if "error" in data:
+                        err = data["error"]
+                        outcome = "rpc_error"
+                        raise self._map_error(
+                            code=int(err.get("code", -32603)),
+                            message=str(err.get("message", "Unknown MCP error")),
+                            status_code=resp.status_code,
+                        )
+                    return dict(data["result"])
+
+                outcome = "error"
+                raise MCPError(f"MCP call failed after retries: {last_exc}")
+            finally:
+                record_mcp_client_duration(
+                    method=method,
+                    tool_name=tool_name or "",
+                    outcome=outcome,
+                    duration_sec=time.perf_counter() - t0,
                 )
-            return dict(data["result"])
-
-        raise MCPError(f"MCP call failed after retries: {last_exc}")
 
     async def discover(self) -> dict[str, Any]:
         """Call stateless `server/discover`."""

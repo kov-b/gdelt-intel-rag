@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -23,12 +24,14 @@ class FakeLLM:
         structured_responses: list[BaseModel] | None = None,
         text_handler: Callable[[str, str | None], str] | None = None,
         structured_handler: Callable[[str, type[BaseModel]], BaseModel] | None = None,
+        latency_sampler: Callable[[], float] | None = None,
     ) -> None:
         self._model = model
         self._text_queue = list(text_responses or [])
         self._structured_queue = list(structured_responses or [])
         self._text_handler = text_handler
         self._structured_handler = structured_handler
+        self._latency_sampler = latency_sampler
         self.calls: list[dict[str, object]] = []
 
     @property
@@ -60,12 +63,19 @@ class FakeLLM:
         else:
             reply = "CANNOT_ANSWER: FakeLLM has no remaining queued response."
 
+        slept_ms = 0.5
+        if self._latency_sampler is not None:
+            delay_sec = max(0.0, float(self._latency_sampler()))
+            if delay_sec > 0.0:
+                await asyncio.sleep(delay_sec)
+            slept_ms = round(delay_sec * 1000.0, 2)
+
         usage = LLMUsage(
             model=self._model,
             input_tokens=max(1, len(prompt.split())),
             output_tokens=max(1, len(reply.split())),
             cached=False,
-            latency_ms=0.5,
+            latency_ms=slept_ms,
         )
         return reply, usage
 
@@ -97,11 +107,18 @@ class FakeLLM:
         else:
             raise RuntimeError(f"FakeLLM queue exhausted for structured schema {schema.__name__}")
 
+        slept_ms = 0.5
+        if self._latency_sampler is not None:
+            delay_sec = max(0.0, float(self._latency_sampler()))
+            if delay_sec > 0.0:
+                await asyncio.sleep(delay_sec)
+            slept_ms = round(delay_sec * 1000.0, 2)
+
         usage = LLMUsage(
             model=self._model,
             input_tokens=max(1, len(prompt.split())),
             output_tokens=max(1, len(parsed.model_dump_json().split())),
             cached=False,
-            latency_ms=0.5,
+            latency_ms=slept_ms,
         )
         return parsed, usage

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -14,6 +15,7 @@ import psycopg
 import redis.asyncio as aioredis
 from fastapi import FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
+from opentelemetry import trace
 from pydantic import ValidationError
 
 from gdelt_intel.auth.exchange import MCP_SUPPORTED_SCOPES
@@ -55,6 +57,18 @@ from gdelt_intel.mcp_server.tools import (
     build_tool_manifest,
     execute_hybrid_search,
     execute_query_event_metrics,
+)
+from gdelt_intel.observability.metrics import (
+    record_mcp_server_duration,
+    record_offload,
+    record_rate_limit_rejection,
+    record_rbac_denial,
+)
+from gdelt_intel.observability.telemetry import (
+    configure_telemetry,
+    extract_w3c_context,
+    get_tracer,
+    instrument_fastapi_app,
 )
 from gdelt_intel.pipelines.hybrid_rag import RerankerProtocol
 
@@ -150,7 +164,9 @@ def create_mcp_app(
     audit_salt = _audit_salt(cfg)
 
     @asynccontextmanager
-    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
+        configure_telemetry(cfg, service_name="gdelt-intel-mcp")
+        instrument_fastapi_app(application)
         if owned_pools:
             await active_pools.open()
         try:
@@ -163,7 +179,7 @@ def create_mcp_app(
 
     app = FastAPI(
         title="GDELT Intel Stateless MCP 2026-07-28 Server",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=_lifespan,
     )
 
@@ -231,6 +247,19 @@ def create_mcp_app(
         ) -> Response:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             res_bytes = len(orjson.dumps(payload))
+            record_mcp_server_duration(
+                method=body_method or (mcp_method or ""),
+                tool_name=tool_name or "",
+                decision=decision,
+                duration_sec=elapsed_ms / 1000.0,
+            )
+            if offloaded and tool_name:
+                record_offload(tool_name)
+            if decision == "deny":
+                if reason in {"forbidden", "scope_denied", "tool_not_allowed", "unauthorized"}:
+                    record_rbac_denial("mcp")
+                elif reason.startswith("rate_limit"):
+                    record_rate_limit_rejection("mcp_tenant")
             await _record_audit(
                 active_pools.writer,
                 trace_id=trace_id,
@@ -249,298 +278,314 @@ def create_mcp_app(
             )
             return JSONResponse(status_code=status_code, content=payload, headers=headers)
 
-        # 1. Parse JSON-RPC body safely
-        try:
-            parsed_raw = orjson.loads(raw_body)
-            rpc = JsonRpcRequest.model_validate(parsed_raw)
-        except (orjson.JSONDecodeError, ValidationError):
-            return await _audit_and_reply(
-                status_code=400,
-                payload=jsonrpc_error(
-                    None, code=JSONRPC_PARSE_ERROR, message="Invalid JSON-RPC payload"
-                ),
-                decision="deny",
-                reason="invalid_jsonrpc",
-            )
-
-        req_id = rpc.id
-        body_method = rpc.method
-        trace_id = extract_trace_id(rpc.params)
-        args_hash = hash_canonical_args(rpc.params.get("arguments", rpc.params))
-
-        # 2. Authenticate OAuth 2.1 bearer token (aud = mcp://, ttl <= MCP_TOKEN_TTL_SEC)
-        token_str = _bearer_token(authorization)
-        try:
-            claims = verifier.verify_with_claims(token_str, max_ttl_sec=cfg.mcp_token_ttl_sec)
-        except AuthError as exc:
-            return await _audit_and_reply(
-                status_code=401,
-                payload=jsonrpc_error(req_id, code=JSONRPC_UNAUTHORIZED, message=str(exc)),
-                decision="deny",
-                reason="unauthorized",
-            )
-
-        tenant_id = claims.auth_ctx.tenant_id
-        role = claims.auth_ctx.role
-        user_hash = hash_user_id(claims.auth_ctx.user_id, salt=audit_salt)
-
-        # 3. Validate 2026-07-28 headers vs JSON-RPC body
-        if mcp_protocol_version != MCP_PROTOCOL_VERSION:
-            return await _audit_and_reply(
-                status_code=400,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_INVALID_REQUEST,
-                    message=f"MCP-Protocol-Version header must equal {MCP_PROTOCOL_VERSION}",
-                ),
-                decision="deny",
-                reason="protocol_version_mismatch",
-            )
-        if not mcp_method or mcp_method != rpc.method:
-            return await _audit_and_reply(
-                status_code=400,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_INVALID_REQUEST,
-                    message="Mcp-Method header does not match JSON-RPC method",
-                ),
-                decision="deny",
-                reason="header_body_mismatch",
-            )
-
-        if rpc.method not in SUPPORTED_METHODS:
-            return await _audit_and_reply(
-                status_code=200,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_METHOD_NOT_FOUND,
-                    message=f"Method not supported: {rpc.method}",
-                ),
-                decision="deny",
-                reason="method_not_found",
-            )
-
-        # 4. Per-tenant distributed rate limit (fail-closed stricter fallback if Redis down)
-        allowed, used_fallback = await rate_limiter.check_and_consume(tenant_id)
-        if not allowed:
-            reason = "rate_limit_fallback_exceeded" if used_fallback else "rate_limit_exceeded"
-            return await _audit_and_reply(
-                status_code=429,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_RATE_LIMITED,
-                    message="Rate limit exceeded for tenant",
-                ),
-                decision="deny",
-                reason=reason,
-            )
-
-        # 5. Dispatch stateless methods
-        if rpc.method == "server/discover":
-            discover_res = {
-                "serverInfo": {"name": "gdelt-intel-mcp", "version": "0.3.0"},
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "stateless": True,
-                "capabilities": {
-                    "tools": {"listChanged": False},
-                    "resources": {"subscribe": False},
-                },
-                "auth": {
-                    "protectedResourceMetadata": "/.well-known/oauth-protected-resource",
-                    "issuer": cfg.auth_issuer,
-                    "audience": cfg.auth_audience_mcp,
-                },
-            }
-            return await _audit_and_reply(
-                status_code=200,
-                payload=jsonrpc_result(req_id, discover_res),
-                decision="allow",
-                reason="ok",
-                action="server_discover",
-            )
-
-        if rpc.method == "tools/list":
-            return await _audit_and_reply(
-                status_code=200,
-                payload=jsonrpc_result(req_id, manifest),
-                decision="allow",
-                reason="ok",
-                action="tools_list",
-                headers={"Cache-Control": "public, max-age=300"},
-            )
-
-        if rpc.method == "resources/read":
+        with contextlib.ExitStack() as span_stack:
+            # 1. Parse JSON-RPC body safely
             try:
-                enforce_resource_policy(claims=claims)
+                parsed_raw = orjson.loads(raw_body)
+                rpc = JsonRpcRequest.model_validate(parsed_raw)
+            except (orjson.JSONDecodeError, ValidationError):
+                return await _audit_and_reply(
+                    status_code=400,
+                    payload=jsonrpc_error(
+                        None, code=JSONRPC_PARSE_ERROR, message="Invalid JSON-RPC payload"
+                    ),
+                    decision="deny",
+                    reason="invalid_jsonrpc",
+                )
+
+            req_id = rpc.id
+            body_method = rpc.method
+            trace_id = extract_trace_id(rpc.params)
+            args_hash = hash_canonical_args(rpc.params.get("arguments", rpc.params))
+
+            parent_ctx = extract_w3c_context(rpc.params.get("_meta"))
+            tracer = get_tracer("gdelt_intel.mcp_server")
+            rpc_span = span_stack.enter_context(
+                tracer.start_as_current_span(
+                    rpc.method, context=parent_ctx, kind=trace.SpanKind.SERVER
+                )
+            )
+            rpc_span.set_attribute("mcp.method.name", rpc.method)
+            rpc_span.set_attribute("mcp.protocol.version", MCP_PROTOCOL_VERSION)
+            rpc_span.set_attribute("jsonrpc.request.id", str(req_id))
+
+            # 2. Authenticate OAuth 2.1 bearer token (aud = mcp://, ttl <= MCP_TOKEN_TTL_SEC)
+            token_str = _bearer_token(authorization)
+            try:
+                claims = verifier.verify_with_claims(token_str, max_ttl_sec=cfg.mcp_token_ttl_sec)
+            except AuthError as exc:
+                return await _audit_and_reply(
+                    status_code=401,
+                    payload=jsonrpc_error(req_id, code=JSONRPC_UNAUTHORIZED, message=str(exc)),
+                    decision="deny",
+                    reason="unauthorized",
+                )
+
+            tenant_id = claims.auth_ctx.tenant_id
+            role = claims.auth_ctx.role
+            user_hash = hash_user_id(claims.auth_ctx.user_id, salt=audit_salt)
+
+            # 3. Validate 2026-07-28 headers vs JSON-RPC body
+            if mcp_protocol_version != MCP_PROTOCOL_VERSION:
+                return await _audit_and_reply(
+                    status_code=400,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_INVALID_REQUEST,
+                        message=f"MCP-Protocol-Version header must equal {MCP_PROTOCOL_VERSION}",
+                    ),
+                    decision="deny",
+                    reason="protocol_version_mismatch",
+                )
+            if not mcp_method or mcp_method != rpc.method:
+                return await _audit_and_reply(
+                    status_code=400,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_INVALID_REQUEST,
+                        message="Mcp-Method header does not match JSON-RPC method",
+                    ),
+                    decision="deny",
+                    reason="header_body_mismatch",
+                )
+
+            if rpc.method not in SUPPORTED_METHODS:
+                return await _audit_and_reply(
+                    status_code=200,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_METHOD_NOT_FOUND,
+                        message=f"Method not supported: {rpc.method}",
+                    ),
+                    decision="deny",
+                    reason="method_not_found",
+                )
+
+            # 4. Per-tenant distributed rate limit (fail-closed stricter fallback if Redis down)
+            allowed, used_fallback = await rate_limiter.check_and_consume(tenant_id)
+            if not allowed:
+                reason = "rate_limit_fallback_exceeded" if used_fallback else "rate_limit_exceeded"
+                return await _audit_and_reply(
+                    status_code=429,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_RATE_LIMITED,
+                        message="Rate limit exceeded for tenant",
+                    ),
+                    decision="deny",
+                    reason=reason,
+                )
+
+            # 5. Dispatch stateless methods
+            if rpc.method == "server/discover":
+                discover_res = {
+                    "serverInfo": {"name": "gdelt-intel-mcp", "version": "0.4.0"},
+                    "protocolVersion": MCP_PROTOCOL_VERSION,
+                    "stateless": True,
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "resources": {"subscribe": False},
+                    },
+                    "auth": {
+                        "protectedResourceMetadata": "/.well-known/oauth-protected-resource",
+                        "issuer": cfg.auth_issuer,
+                        "audience": cfg.auth_audience_mcp,
+                    },
+                }
+                return await _audit_and_reply(
+                    status_code=200,
+                    payload=jsonrpc_result(req_id, discover_res),
+                    decision="allow",
+                    reason="ok",
+                    action="server_discover",
+                )
+
+            if rpc.method == "tools/list":
+                return await _audit_and_reply(
+                    status_code=200,
+                    payload=jsonrpc_result(req_id, manifest),
+                    decision="allow",
+                    reason="ok",
+                    action="tools_list",
+                    headers={"Cache-Control": "public, max-age=300"},
+                )
+
+            if rpc.method == "resources/read":
+                try:
+                    enforce_resource_policy(claims=claims)
+                except PolicyViolation as exc:
+                    return await _audit_and_reply(
+                        status_code=exc.http_status,
+                        payload=jsonrpc_error(req_id, code=exc.code, message=exc.message),
+                        decision="deny",
+                        reason=exc.reason,
+                        action="resources_read",
+                    )
+
+                uri = rpc.params.get("uri")
+                artifact_id = parse_artifact_uri(uri)
+                if artifact_id is None:
+                    return await _audit_and_reply(
+                        status_code=200,
+                        payload=jsonrpc_error(
+                            req_id, code=JSONRPC_NOT_FOUND, message=ARTIFACT_UNAVAILABLE_MESSAGE
+                        ),
+                        decision="deny",
+                        reason="artifact_unavailable",
+                        action="resources_read",
+                    )
+
+                async with active_pools.reader.connection() as rconn:
+                    artifact = await read_artifact(
+                        rconn, artifact_id=artifact_id, auth_ctx=claims.auth_ctx
+                    )
+                if artifact is None:
+                    return await _audit_and_reply(
+                        status_code=200,
+                        payload=jsonrpc_error(
+                            req_id, code=JSONRPC_NOT_FOUND, message=ARTIFACT_UNAVAILABLE_MESSAGE
+                        ),
+                        decision="deny",
+                        reason="artifact_unavailable",
+                        action="resources_read",
+                    )
+
+                return await _audit_and_reply(
+                    status_code=200,
+                    payload=jsonrpc_result(req_id, artifact),
+                    decision="allow",
+                    reason="ok",
+                    action="resources_read",
+                )
+
+            # 6. tools/call
+            raw_name = rpc.params.get("name")
+            if not isinstance(raw_name, str) or not mcp_name or mcp_name != raw_name:
+                return await _audit_and_reply(
+                    status_code=400,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_INVALID_REQUEST,
+                        message="Mcp-Name header does not match params.name",
+                    ),
+                    decision="deny",
+                    reason="header_body_mismatch",
+                    action="tools_call",
+                )
+            tool_name = raw_name
+            rpc_span.update_name(f"tools/call {tool_name}")
+            rpc_span.set_attribute("gen_ai.tool.name", tool_name)
+
+            try:
+                enforce_tool_policy(tool_name=tool_name, claims=claims, settings=cfg)
             except PolicyViolation as exc:
                 return await _audit_and_reply(
                     status_code=exc.http_status,
                     payload=jsonrpc_error(req_id, code=exc.code, message=exc.message),
                     decision="deny",
                     reason=exc.reason,
-                    action="resources_read",
+                    action="tools_call",
                 )
 
-            uri = rpc.params.get("uri")
-            artifact_id = parse_artifact_uri(uri)
-            if artifact_id is None:
+            raw_arguments = rpc.params.get("arguments", {})
+            if not isinstance(raw_arguments, dict):
                 return await _audit_and_reply(
                     status_code=200,
                     payload=jsonrpc_error(
-                        req_id, code=JSONRPC_NOT_FOUND, message=ARTIFACT_UNAVAILABLE_MESSAGE
+                        req_id, code=JSONRPC_INVALID_PARAMS, message="arguments must be an object"
                     ),
                     decision="deny",
-                    reason="artifact_unavailable",
-                    action="resources_read",
+                    reason="invalid_params",
+                    action="tools_call",
                 )
 
-            async with active_pools.reader.connection() as rconn:
-                artifact = await read_artifact(
-                    rconn, artifact_id=artifact_id, auth_ctx=claims.auth_ctx
+            try:
+                parsed_input: Any = (
+                    HybridSearchInput.model_validate(raw_arguments)
+                    if tool_name == "hybrid_search"
+                    else QueryEventMetricsInput.model_validate(raw_arguments)
                 )
-            if artifact is None:
+                enforce_argument_bounds(tool_name=tool_name, parsed_args=parsed_input, settings=cfg)
+            except ValidationError as exc:
                 return await _audit_and_reply(
                     status_code=200,
                     payload=jsonrpc_error(
-                        req_id, code=JSONRPC_NOT_FOUND, message=ARTIFACT_UNAVAILABLE_MESSAGE
+                        req_id,
+                        code=JSONRPC_INVALID_PARAMS,
+                        message=(
+                            exc.errors()[0]["msg"] if exc.errors() else "Invalid tool arguments"
+                        ),
                     ),
                     decision="deny",
-                    reason="artifact_unavailable",
-                    action="resources_read",
+                    reason="schema_validation_failed",
+                    action="tools_call",
+                )
+            except PolicyViolation as exc:
+                return await _audit_and_reply(
+                    status_code=exc.http_status,
+                    payload=jsonrpc_error(req_id, code=exc.code, message=exc.message),
+                    decision="deny",
+                    reason=exc.reason,
+                    action="tools_call",
+                )
+
+            try:
+                async with asyncio.timeout(cfg.mcp_tool_timeout_sec):
+                    async with active_pools.reader.connection() as rconn:
+                        if tool_executor_override is not None:
+                            raw_result = await tool_executor_override(
+                                rconn, tool_name, parsed_input, claims
+                            )
+                        elif tool_name == "hybrid_search":
+                            raw_result = await execute_hybrid_search(
+                                rconn,
+                                params=parsed_input,
+                                auth_ctx=claims.auth_ctx,
+                                embedder=active_embedder,
+                                reranker=reranker,
+                            )
+                        else:
+                            raw_result = await execute_query_event_metrics(
+                                rconn,
+                                params=parsed_input,
+                                auth_ctx=claims.auth_ctx,
+                            )
+            except TimeoutError:
+                return await _audit_and_reply(
+                    status_code=504,
+                    payload=jsonrpc_error(
+                        req_id, code=JSONRPC_TIMEOUT, message="MCP tool execution timed out"
+                    ),
+                    decision="deny",
+                    reason="timeout",
+                    action="tools_call",
+                )
+            except Exception as exc:
+                return await _audit_and_reply(
+                    status_code=500,
+                    payload=jsonrpc_error(req_id, code=JSONRPC_INTERNAL_ERROR, message=str(exc)),
+                    decision="deny",
+                    reason="execution_error",
+                    action="tools_call",
+                )
+
+            async with active_pools.writer.connection() as wconn:
+                final_payload, _size_bytes, offloaded = await maybe_offload_payload(
+                    wconn,
+                    payload=raw_result,
+                    auth_ctx=claims.auth_ctx,
+                    user_hash=user_hash,
+                    max_bytes=cfg.harness_max_tool_bytes,
                 )
 
             return await _audit_and_reply(
                 status_code=200,
-                payload=jsonrpc_result(req_id, artifact),
+                payload=jsonrpc_result(req_id, final_payload),
                 decision="allow",
                 reason="ok",
-                action="resources_read",
-            )
-
-        # 6. tools/call
-        raw_name = rpc.params.get("name")
-        if not isinstance(raw_name, str) or not mcp_name or mcp_name != raw_name:
-            return await _audit_and_reply(
-                status_code=400,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_INVALID_REQUEST,
-                    message="Mcp-Name header does not match params.name",
-                ),
-                decision="deny",
-                reason="header_body_mismatch",
                 action="tools_call",
+                offloaded=offloaded,
             )
-        tool_name = raw_name
-
-        try:
-            enforce_tool_policy(tool_name=tool_name, claims=claims, settings=cfg)
-        except PolicyViolation as exc:
-            return await _audit_and_reply(
-                status_code=exc.http_status,
-                payload=jsonrpc_error(req_id, code=exc.code, message=exc.message),
-                decision="deny",
-                reason=exc.reason,
-                action="tools_call",
-            )
-
-        raw_arguments = rpc.params.get("arguments", {})
-        if not isinstance(raw_arguments, dict):
-            return await _audit_and_reply(
-                status_code=200,
-                payload=jsonrpc_error(
-                    req_id, code=JSONRPC_INVALID_PARAMS, message="arguments must be an object"
-                ),
-                decision="deny",
-                reason="invalid_params",
-                action="tools_call",
-            )
-
-        try:
-            parsed_input: Any = (
-                HybridSearchInput.model_validate(raw_arguments)
-                if tool_name == "hybrid_search"
-                else QueryEventMetricsInput.model_validate(raw_arguments)
-            )
-            enforce_argument_bounds(tool_name=tool_name, parsed_args=parsed_input, settings=cfg)
-        except ValidationError as exc:
-            return await _audit_and_reply(
-                status_code=200,
-                payload=jsonrpc_error(
-                    req_id,
-                    code=JSONRPC_INVALID_PARAMS,
-                    message=exc.errors()[0]["msg"] if exc.errors() else "Invalid tool arguments",
-                ),
-                decision="deny",
-                reason="schema_validation_failed",
-                action="tools_call",
-            )
-        except PolicyViolation as exc:
-            return await _audit_and_reply(
-                status_code=exc.http_status,
-                payload=jsonrpc_error(req_id, code=exc.code, message=exc.message),
-                decision="deny",
-                reason=exc.reason,
-                action="tools_call",
-            )
-
-        try:
-            async with asyncio.timeout(cfg.mcp_tool_timeout_sec):
-                async with active_pools.reader.connection() as rconn:
-                    if tool_executor_override is not None:
-                        raw_result = await tool_executor_override(
-                            rconn, tool_name, parsed_input, claims
-                        )
-                    elif tool_name == "hybrid_search":
-                        raw_result = await execute_hybrid_search(
-                            rconn,
-                            params=parsed_input,
-                            auth_ctx=claims.auth_ctx,
-                            embedder=active_embedder,
-                            reranker=reranker,
-                        )
-                    else:
-                        raw_result = await execute_query_event_metrics(
-                            rconn,
-                            params=parsed_input,
-                            auth_ctx=claims.auth_ctx,
-                        )
-        except TimeoutError:
-            return await _audit_and_reply(
-                status_code=504,
-                payload=jsonrpc_error(
-                    req_id, code=JSONRPC_TIMEOUT, message="MCP tool execution timed out"
-                ),
-                decision="deny",
-                reason="timeout",
-                action="tools_call",
-            )
-        except Exception as exc:
-            return await _audit_and_reply(
-                status_code=500,
-                payload=jsonrpc_error(req_id, code=JSONRPC_INTERNAL_ERROR, message=str(exc)),
-                decision="deny",
-                reason="execution_error",
-                action="tools_call",
-            )
-
-        async with active_pools.writer.connection() as wconn:
-            final_payload, _size_bytes, offloaded = await maybe_offload_payload(
-                wconn,
-                payload=raw_result,
-                auth_ctx=claims.auth_ctx,
-                user_hash=user_hash,
-                max_bytes=cfg.harness_max_tool_bytes,
-            )
-
-        return await _audit_and_reply(
-            status_code=200,
-            payload=jsonrpc_result(req_id, final_payload),
-            decision="allow",
-            reason="ok",
-            action="tools_call",
-            offloaded=offloaded,
-        )
 
     return app
 

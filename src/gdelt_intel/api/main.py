@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime as dt
 import hashlib
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
@@ -11,6 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
+import psycopg
+import psycopg_pool
 import redis.asyncio as aioredis
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -20,14 +23,24 @@ from gdelt_intel.agent.checkpoint import assert_thread_tenant, make_thread_id, o
 from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
 from gdelt_intel.api.agui_stream import stream_agent_run
+from gdelt_intel.api.rate_limit import ConcurrencyGate, TenantTokenBucket
 from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.auth.exchange import exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mint_token
+from gdelt_intel.cache.semantic_cache import SemanticCache
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
+from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
 from gdelt_intel.llm import build_llm_client
+from gdelt_intel.llm.resilience import ResilientLLMClient
 from gdelt_intel.logging import configure_logging, get_logger
 from gdelt_intel.mcp_client.client import MCPClient
+from gdelt_intel.observability.metrics import record_rbac_denial
+from gdelt_intel.observability.telemetry import (
+    configure_telemetry,
+    get_tracer,
+    instrument_fastapi_app,
+)
 
 _DEMO_IDENTITIES: dict[str, tuple[str, Role, str]] = {
     "global_public:public": ("global_public", "public", "demo-public"),
@@ -144,7 +157,13 @@ def create_app(
     mcp_client_factory: Callable[[str, RequestAuthContext], Any] | None = None,
     reranker: Any = None,
     checkpointer: Any = None,
-    max_concurrent_runs: int = 8,
+    semantic_cache: SemanticCache | None = None,
+    embedder: EmbedderProtocol | None = None,
+    reference_date: dt.date | None = None,
+    max_concurrent_runs: int | None = None,
+    max_queue_depth: int | None = None,
+    queue_timeout_sec: float | None = None,
+    tenant_rate_limit_per_min: int | None = None,
     keepalive_interval_sec: float = 15.0,
     ui_path: Path | None = None,
 ) -> FastAPI:
@@ -154,6 +173,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         configure_logging(cfg.log_level)
+        configure_telemetry(cfg)
+        instrument_fastapi_app(application)
         logger = get_logger("gdelt_intel.api")
 
         if cfg.app_env in ("local", "ci") and not cfg.auth_jwks_path.exists():
@@ -179,8 +200,52 @@ def create_app(
         application.state.mcp_client_factory = mcp_client_factory
         application.state.reranker = reranker
         application.state.checkpointer = checkpointer
+        if semantic_cache is not None:
+            application.state.semantic_cache = semantic_cache
+        elif cfg.semantic_cache_enabled:
+            active_embedder: EmbedderProtocol = embedder or FastEmbedder(
+                model_name=cfg.embedding_model,
+                cache_dir=cfg.fastembed_cache_dir,
+                dim=cfg.embedding_dim,
+            )
+            application.state.semantic_cache = SemanticCache(
+                redis_client=redis_client,
+                embedder=active_embedder,
+                threshold=cfg.semantic_cache_threshold,
+                ttl_sec=cfg.semantic_cache_ttl_sec,
+                max_per_partition=cfg.semantic_cache_max_per_partition,
+            )
+        else:
+            application.state.semantic_cache = None
+        application.state.reference_date = reference_date
+        resolved_concurrent = (
+            max_concurrent_runs if max_concurrent_runs is not None else cfg.api_max_concurrent_runs
+        )
+        # Preserve immediate 429 saturation behavior when max_concurrent_runs is passed directly.
+        resolved_queue = (
+            max_queue_depth
+            if max_queue_depth is not None
+            else (0 if max_concurrent_runs is not None else cfg.api_max_queue_depth)
+        )
+        resolved_queue_timeout = (
+            queue_timeout_sec if queue_timeout_sec is not None else cfg.api_queue_timeout_sec
+        )
+        resolved_tenant_rpm = (
+            tenant_rate_limit_per_min
+            if tenant_rate_limit_per_min is not None
+            else cfg.api_tenant_rate_limit_per_min
+        )
         application.state.active_runs = 0
-        application.state.max_concurrent_runs = max_concurrent_runs
+        application.state.max_concurrent_runs = resolved_concurrent
+        application.state.concurrency_gate = ConcurrencyGate(
+            max_concurrent=resolved_concurrent,
+            max_queue_depth=resolved_queue,
+            queue_timeout_sec=resolved_queue_timeout,
+        )
+        application.state.tenant_bucket = TenantTokenBucket(
+            redis_client=redis_client,
+            limit_per_min=resolved_tenant_rpm,
+        )
         application.state.keepalive_interval_sec = keepalive_interval_sec
         logger.info("api_started", app_env=cfg.app_env)
         try:
@@ -192,30 +257,26 @@ def create_app(
 
     app = FastAPI(
         title="gdelt-intel-rag",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
     )
 
-    def _try_acquire_slot() -> Callable[[], None]:
-        active = int(app.state.active_runs)
-        limit = int(app.state.max_concurrent_runs)
-        if active >= limit:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Agent concurrency limit reached; retry shortly.",
-                headers={"Retry-After": "5"},
-            )
-        app.state.active_runs = active + 1
+    async def _try_acquire_slot(ctx: RequestAuthContext) -> Callable[[], None]:
+        bucket: TenantTokenBucket = app.state.tenant_bucket
+        await bucket.consume(ctx.tenant_id)
+        gate: ConcurrencyGate = app.state.concurrency_gate
 
-        released = False
+        def _inc() -> None:
+            app.state.active_runs = int(app.state.active_runs) + 1
 
-        def _release() -> None:
-            nonlocal released
-            if not released:
-                released = True
-                app.state.active_runs = max(0, int(app.state.active_runs) - 1)
+        def _dec() -> None:
+            app.state.active_runs = max(0, int(app.state.active_runs) - 1)
 
-        return _release
+        return await gate.acquire(
+            active_override=int(app.state.active_runs),
+            on_acquire=_inc,
+            on_release=_dec,
+        )
 
     def _resolve_thread_id(req_body: QueryRequest, ctx: RequestAuthContext) -> str:
         user_hash = hashlib.sha256(ctx.user_id.encode("utf-8")).hexdigest()[:16]
@@ -223,6 +284,7 @@ def create_app(
             try:
                 assert_thread_tenant(req_body.thread_id, ctx)
             except PermissionError as exc:
+                record_rbac_denial("thread")
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Cross-tenant thread access denied",
@@ -241,7 +303,10 @@ def create_app(
     ) -> AgentState:
         active_llm = app.state.llm_client
         if active_llm is None:
-            active_llm = build_llm_client(cfg)
+            active_llm = ResilientLLMClient(
+                build_llm_client(cfg),
+                max_retries=min(2, cfg.llm_max_retries),
+            )
             app.state.llm_client = active_llm
 
         factory = app.state.mcp_client_factory
@@ -268,6 +333,8 @@ def create_app(
             pools=app.state.db_pools,
             llm_client=active_llm,
             reranker=app.state.reranker,
+            semantic_cache=app.state.semantic_cache,
+            reference_date=app.state.reference_date,
             settings=cfg,
             event_sink=event_sink,
         )
@@ -299,11 +366,29 @@ def create_app(
                     "history_summary": existing_summary,
                     "recent_turns": existing_turns,
                 }
-                result = await graph.ainvoke(
-                    initial_state,
-                    config={"configurable": {"thread_id": thread_id, "deps": deps}},
-                )
+                tracer = get_tracer("gdelt_intel.api")
+                with tracer.start_as_current_span("invoke_agent gdelt_intel_agent") as agent_span:
+                    agent_span.set_attribute("gen_ai.operation.name", "invoke_agent")
+                    agent_span.set_attribute("gen_ai.agent.name", "gdelt_intel_agent")
+                    agent_span.set_attribute("gdelt.tenant_id", ctx.tenant_id)
+                    agent_span.set_attribute("gdelt.role", ctx.role)
+                    result = await graph.ainvoke(
+                        initial_state,
+                        config={"configurable": {"thread_id": thread_id, "deps": deps}},
+                    )
+                    res_flags = result.get("flags") or {}
+                    agent_span.set_attribute(
+                        "gdelt.cache_hit", bool(res_flags.get("cache_hit", False))
+                    )
+                    agent_span.set_attribute(
+                        "gdelt.abstained", bool(result.get("abstained", False))
+                    )
                 return dict(result)  # type: ignore[return-value]
+        except (psycopg.Error, psycopg_pool.PoolTimeout, OSError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Database temporarily unavailable.",
+            ) from exc
         finally:
             if own_client and hasattr(mcp, "aclose"):
                 await mcp.aclose()
@@ -343,7 +428,7 @@ def create_app(
         raw_token = _extract_raw_bearer(authorization)
         thread_id = _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        release = _try_acquire_slot()
+        release = await _try_acquire_slot(ctx)
         try:
             result = await _run_agent(
                 req_body=body,
@@ -377,7 +462,7 @@ def create_app(
         raw_token = _extract_raw_bearer(authorization)
         thread_id = _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        release = _try_acquire_slot()
+        release = await _try_acquire_slot(ctx)
 
         def _factory(
             sink: Callable[[dict[str, Any]], Coroutine[Any, Any, None]],

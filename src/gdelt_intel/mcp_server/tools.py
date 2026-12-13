@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.ingestion.embedder import EmbedderProtocol
+from gdelt_intel.observability.telemetry import get_tracer
 from gdelt_intel.pipelines.hybrid_rag import RerankerProtocol
 from gdelt_intel.retrieval.hybrid import hybrid_retrieve
 from gdelt_intel.retrieval.query_parser import QueryFilters
@@ -232,32 +233,37 @@ async def execute_hybrid_search(
         if (params.date_from is not None or params.date_to is not None or params.countries)
         else None
     )
-    candidate_k = max(params.top_k, 12 if reranker is not None else params.top_k)
-    fused, _ = await hybrid_retrieve(
-        conn,
-        query=params.query,
-        embedder=embedder,
-        auth_ctx=auth_ctx,
-        top_k=candidate_k,
-        candidate_k=max(candidate_k, 20),
-        rrf_k=60,
-        filters=explicit_filters,
-        use_query_parser=explicit_filters is None,
-        query_prefix=_BGE_QUERY_PREFIX,
-        source_types=params.source_types,
-        ef_search=160,
-        iterative_scan="relaxed_order",
-    )
-
-    ordered = fused
-    if reranker is not None and fused:
-        # Trim candidate passages passed to cross-encoder so CPU ONNX stays well under timeout.
-        trimmed = [c.model_copy(update={"text": c.text[:480]}) for c in fused[:12]]
-        ordered, _ = await reranker.rerank(
+    tracer = get_tracer("gdelt_intel.retrieval")
+    with tracer.start_as_current_span("retrieval pgvector_chunks") as span:
+        span.set_attribute("gen_ai.operation.name", "retrieval")
+        span.set_attribute("gen_ai.data_source.id", "pgvector_chunks")
+        candidate_k = max(params.top_k, 12 if reranker is not None else params.top_k)
+        fused, _ = await hybrid_retrieve(
+            conn,
             query=params.query,
-            chunks=trimmed,
-            top_k=min(params.top_k, len(trimmed)),
+            embedder=embedder,
+            auth_ctx=auth_ctx,
+            top_k=candidate_k,
+            candidate_k=max(candidate_k, 20),
+            rrf_k=60,
+            filters=explicit_filters,
+            use_query_parser=explicit_filters is None,
+            query_prefix=_BGE_QUERY_PREFIX,
+            source_types=params.source_types,
+            ef_search=160,
+            iterative_scan="relaxed_order",
         )
+
+        ordered = fused
+        if reranker is not None and fused:
+            # Trim candidate passages for cross-encoder so CPU ONNX stays well under timeout.
+            trimmed = [c.model_copy(update={"text": c.text[:480]}) for c in fused[:12]]
+            ordered, _ = await reranker.rerank(
+                query=params.query,
+                chunks=trimmed,
+                top_k=min(params.top_k, len(trimmed)),
+            )
+        span.set_attribute("gdelt.returned_count", min(len(ordered), params.top_k))
 
     items: list[HybridSearchItem] = []
     for chunk in ordered[: params.top_k]:
@@ -302,11 +308,16 @@ async def execute_query_event_metrics(
         params.root_code,
         params.limit,
     )
-    async with tenant_tx(conn, auth_ctx):
-        async with conn.cursor() as cur:
-            await cur.execute("SET LOCAL statement_timeout = 3000")
-            await cur.execute(sql, sql_params)
-            rows = await cur.fetchall()
+    tracer = get_tracer("gdelt_intel.retrieval")
+    with tracer.start_as_current_span("retrieval postgres_events") as span:
+        span.set_attribute("gen_ai.operation.name", "retrieval")
+        span.set_attribute("gen_ai.data_source.id", "postgres_events")
+        async with tenant_tx(conn, auth_ctx):
+            async with conn.cursor() as cur:
+                await cur.execute("SET LOCAL statement_timeout = 3000")
+                await cur.execute(sql, sql_params)
+                rows = await cur.fetchall()
+        span.set_attribute("gdelt.returned_count", len(rows))
 
     buckets = [
         EventMetricBucket(
