@@ -125,6 +125,9 @@ class Settings(BaseSettings):
     harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
     harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)
     abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    freshness_slo_minutes: int = Field(default=45, ge=1, le=10_080)
+    timeline_date_lag_days: int = Field(default=1, ge=0, le=7)
+    query_trace_log_path: Path | None = None
 
     # ---------- Semantic cache ----------
     semantic_cache_enabled: bool = False
@@ -159,6 +162,7 @@ class Settings(BaseSettings):
         "judge_model",
         "abstain_rerank_threshold",
         "gcp_project_id",
+        "query_trace_log_path",
         mode="before",
     )
     @classmethod

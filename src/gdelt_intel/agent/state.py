@@ -76,10 +76,19 @@ class CitedSentence(BaseModel):
     source_ids: list[str] = Field(default_factory=list)
 
 
+class TimelineEntry(BaseModel):
+    """Chronological timeline entry bound to date-verified source chunk UUIDs."""
+
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    text: str = Field(min_length=1)
+    source_ids: list[str] = Field(default_factory=list)
+
+
 class CitationResponse(BaseModel):
     """Structured grounded answer emitted by `generate_cited_answer`."""
 
     sentences: list[CitedSentence] = Field(default_factory=list)
+    timeline_entries: list[TimelineEntry] = Field(default_factory=list)
     abstained: bool = False
     abstain_reason: str | None = None
 

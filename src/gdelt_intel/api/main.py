@@ -6,6 +6,8 @@ import asyncio
 import contextlib
 import datetime as dt
 import hashlib
+import json
+import re
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
@@ -78,6 +80,7 @@ class QueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     conversation_id: str = Field(default="default", min_length=1, max_length=128)
     thread_id: str | None = Field(default=None, max_length=256)
+    session_tag: str | None = Field(default=None, max_length=64)
 
 
 class QueryResponse(BaseModel):
@@ -89,6 +92,8 @@ class QueryResponse(BaseModel):
     abstained: bool
     abstain_reason: str
     data_as_of: str
+    stale_warning: bool = False
+    stale_reason: str | None = None
     budgets: dict[str, Any]
     retrieved: list[dict[str, Any]]
     artifact_handles: list[str] = Field(default_factory=list)
@@ -149,6 +154,64 @@ def get_auth_context(
             detail="Unauthorized",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+
+
+def _write_trace_line(trace_path: Path, payload: dict[str, Any]) -> None:
+    trace_path.parent.mkdir(parents=True, exist_ok=True)
+    with trace_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n")
+
+
+_CANARY_SCRUB_RE = re.compile(r"CNRY-[A-Za-z0-9_:-]+")
+
+
+async def _append_redacted_usage_trace(
+    cfg: Settings,
+    *,
+    run_id: str,
+    session_tag: str | None,
+    ctx: RequestAuthContext,
+    question: str,
+    result: AgentState,
+) -> None:
+    if cfg.query_trace_log_path is None:
+        return
+    answer = dict(result.get("answer") or {})
+    intent = dict(result.get("intent") or {})
+    budgets = dict(result.get("budgets") or {})
+    flags = dict(result.get("flags") or {})
+    rendered_preview = _CANARY_SCRUB_RE.sub(
+        "[REDACTED]", str(answer.get("rendered_text", ""))[:320]
+    )
+    record = {
+        "run_id": run_id,
+        "ts": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "session_tag": session_tag or "untagged",
+        "tenant_id": ctx.tenant_id,
+        "role": ctx.role,
+        "task": str(intent.get("task", "lookup")),
+        "question": _CANARY_SCRUB_RE.sub("[REDACTED]", question[:240]),
+        "abstained": bool(result.get("abstained", False)),
+        "abstain_reason": str(result.get("abstain_reason", "")),
+        "stale_warning": bool(answer.get("stale_warning", False)),
+        "citation_count": len(answer.get("citations") or []),
+        "timeline_entry_count": len(answer.get("timeline_entries") or []),
+        "retrieved_count": len(result.get("retrieved") or []),
+        "latency_ms": budgets.get("latency_ms", 0.0),
+        "tokens_used": budgets.get("tokens_used", 0),
+        "answer_preview": rendered_preview,
+        "flags": {
+            "canary_redacted": bool(flags.get("canary_redacted", False)),
+            "injection_flagged_count": len(flags.get("injection_flagged_ids") or []),
+            "dropped_sentences": int(flags.get("dropped_sentences", 0)),
+            "dropped_timeline_entries": int(flags.get("dropped_timeline_entries", 0)),
+            "cache_hit": bool(flags.get("cache_hit", False)),
+        },
+    }
+    try:
+        await asyncio.to_thread(_write_trace_line, cfg.query_trace_log_path, record)
+    except OSError:
+        pass
 
 
 def create_app(
@@ -261,7 +324,7 @@ def create_app(
 
     app = FastAPI(
         title="gdelt-intel-rag",
-        version="0.4.0",
+        version="1.1.0",
         lifespan=lifespan,
     )
 
@@ -388,6 +451,14 @@ def create_app(
                     agent_span.set_attribute(
                         "gdelt.abstained", bool(result.get("abstained", False))
                     )
+                await _append_redacted_usage_trace(
+                    cfg,
+                    run_id=run_id,
+                    session_tag=req_body.session_tag,
+                    ctx=ctx,
+                    question=req_body.question,
+                    result=dict(result),  # type: ignore[arg-type]
+                )
                 return dict(result)  # type: ignore[return-value]
         except (psycopg.Error, psycopg_pool.PoolTimeout, OSError) as exc:
             raise HTTPException(
@@ -447,13 +518,16 @@ def create_app(
                 thread_id=thread_id,
                 run_id=run_id,
             )
+            answer_dict = dict(result.get("answer") or {})
             return QueryResponse(
                 run_id=run_id,
                 thread_id=thread_id,
-                answer=dict(result.get("answer") or {}),
+                answer=answer_dict,
                 abstained=bool(result.get("abstained", False)),
                 abstain_reason=str(result.get("abstain_reason", "")),
                 data_as_of=str(result.get("data_as_of", "")),
+                stale_warning=bool(answer_dict.get("stale_warning", False)),
+                stale_reason=answer_dict.get("stale_reason"),
                 budgets=dict(result.get("budgets") or {}),
                 retrieved=list(result.get("retrieved") or []),
                 artifact_handles=list(result.get("artifact_handles") or []),

@@ -205,6 +205,10 @@ async def stream_agent_run(
                     "abstained": bool(result.get("abstained", False)),
                     "abstain_reason": str(result.get("abstain_reason", "")),
                     "data_as_of": str(result.get("data_as_of", "")),
+                    "stale_warning": bool(answer.get("stale_warning", False)),
+                    "stale_reason": answer.get("stale_reason"),
+                    "newest_event_at": answer.get("newest_event_at"),
+                    "timeline_entries_count": len(answer.get("timeline_entries") or []),
                     "budgets": dict(result.get("budgets") or {}),
                     "flags": dict(result.get("flags") or {}),
                     "timing": {
