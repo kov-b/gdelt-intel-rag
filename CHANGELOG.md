@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-13 (Phase 7)
+### Added
+- Governance package (`src/gdelt_intel/governance/`): PII scan/redact/reject (`email`, `phone`, `iban`), SHA-256 tamper-evident `audit_log` hash-chain trigger (`0006_governance_and_audit_chain.sql`) + `app_auditor` verifier (`scripts/verify_audit_chain.py`), soft/hard delete propagating across PostgreSQL, LangGraph checkpoints, and Redis `tenant_epoch`, retention sweep preserving structured `events`, ES256 JWKS `kid` rotation/retirement, tenant provisioning & offboarding CLIs (`scripts/provision_tenant.py`, `scripts/offboard_tenant.py`), and dual-column embedding backfill/cutover/rollback (`0007_embedding_v2.sql`).
+- Admin document lifecycle API (`/admin/documents`, requiring `role == "restricted"` and `admin == true`), runtime `kill_switch_disable_cache_and_tools` (`503`), EU AI Act Article 50 transparency banner (`#aiNotice` in `web/index.html`), and `0008_maint_dump_grants.sql`.
+- Operational runbooks (`docs/runbooks/{deploy,rollback,backup_restore,incident_response,key_rotation}.md`), `SECURITY.md` Data Inventory, `ADR-008`, and Phase 7 drills (`restore_drill`, `embedding_migration`, `v0.5_governance_summary`) with unit + integration governance tests and Gate P7 (`scripts/gates/phase_7.sh`).
+
 ## [0.4.0] - 2026-12-13 (Phase 6)
 ### Added
 - Partition-isolated Redis semantic cache (`src/gdelt_intel/cache/semantic_cache.py`) keyed by `sc:v1:{tenant_id}:{role}:{date_from}..{date_to}:{filters_hash}:{tenant_epoch}` with relative date resolution before lookup, `float16` cosine scoring (`SEMANTIC_CACHE_THRESHOLD=0.98` via `evals/tune_cache_threshold.py` zero-FP ROC sweep), mandatory `tenant_tx` RLS evidence visibility re-check + auto-eviction, `900 s` TTL, oldest-first partition cap, and fail-open `_RedisCircuitBreaker` (`tests/integration/test_semantic_cache.py`).

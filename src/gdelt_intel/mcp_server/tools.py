@@ -221,6 +221,7 @@ async def execute_hybrid_search(
     auth_ctx: RequestAuthContext,
     embedder: EmbedderProtocol,
     reranker: RerankerProtocol | None = None,
+    embed_column: str = "embedding",
 ) -> dict[str, Any]:
     """Run ADR-004 ACL-predicated hybrid search with bounded snippet output."""
     explicit_filters = (
@@ -251,6 +252,7 @@ async def execute_hybrid_search(
             source_types=params.source_types,
             ef_search=160,
             iterative_scan="relaxed_order",
+            embed_column=embed_column,
         )
 
         ordered = fused

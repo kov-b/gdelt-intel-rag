@@ -9,7 +9,7 @@
 | P4 | Secure stateless MCP tool server | gate passed | 2026-12-10 | v0.3.0 | [mcp_suite_20261210T042854Z.json](reports/security/mcp_suite_20261210T042854Z.json), [latency_20261210T042951Z.json](reports/mcp/latency_20261210T042951Z.json), [tools.lock.json](config/tools.lock.json), [owasp_control_map.md](docs/security/owasp_control_map.md), [phase4_test_summary.json](reports/env/phase4_test_summary.json) |
 | P5 | Agentic harness, guardrails, AG-UI, demo UI | gate passed | 2026-12-10 | v0.3 | [v0.3_harness_mcp__2026-12-10T05-48-55Z.json](evals/results/v0.3_harness_mcp__2026-12-10T05-48-55Z.json), [phase5_abstain_sweep_dev.json](reports/evals/phase5_abstain_sweep_dev.json), [phase5_simulated_v03.json](reports/evals/phase5_simulated_v03.json), [agent_suite_20261210T054940Z.json](reports/security/agent_suite_20261210T054940Z.json), [phase5_test_summary.json](reports/env/phase5_test_summary.json) |
 | P6 | Semantic cache, OpenTelemetry, load & fault tests | gate passed | 2026-12-13 | v0.4 | [threshold_sweep_20261213T024508Z.json](reports/cache/threshold_sweep_20261213T024508Z.json), [v0.4_load_fake_llm__2026-12-13T03-16-07Z.json](evals/results/v0.4_load_fake_llm__2026-12-13T03-16-07Z.json), [v0.4_load_real_llm__2026-12-13T03-18-07Z.json](evals/results/v0.4_load_real_llm__2026-12-13T03-18-07Z.json), [failure_mode_matrix.md](docs/failure_mode_matrix.md), [phase6_cache_quality.json](reports/evals/phase6_cache_quality.json), [phase6_test_summary.json](reports/env/phase6_test_summary.json) |
-| P7 | Governance & data lifecycle | not started | | v0.5 | |
+| P7 | Governance & data lifecycle | gate passed | 2026-12-13 | v0.5 | [v0.5_governance_summary.json](reports/governance/v0.5_governance_summary.json), [restore_drill_20261213T043809Z.json](reports/governance/restore_drill_20261213T043809Z.json), [embedding_migration_20261213T045803Z.json](reports/governance/embedding_migration_20261213T045803Z.json), [ADR-008](docs/adr/ADR-008-embedding-model-migration.md), [phase7_test_summary.json](reports/env/phase7_test_summary.json) |
 | P8 | Cloud deployment, IaC, CI/CD gate | not started | | v1.0 | |
 | P9 | GDELT specialization, freshness, real-use traces | not started | | v1.1 | |
 | P10 | Packaging, benchmarks, resume & interview kit | not started | | release | |
@@ -21,4 +21,4 @@
 - `README.md` currently holds a minimal Phase 0 stub; full Staff-review README with architecture PNG and benchmark tables is scheduled for Phase 10 (§P10.1).
 
 ## Human tasks outstanding
-- None for Phases 0–6 (`DEV-002` autonomous execution mode enabled; `.env` configured cleanly on Paid Tier with `\$5.00` spend cap).
+- None for Phases 0–7 (`DEV-002` autonomous execution mode enabled; `.env` configured cleanly on Paid Tier with `\$5.00` spend cap).

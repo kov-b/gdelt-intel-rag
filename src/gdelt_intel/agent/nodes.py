@@ -283,20 +283,22 @@ async def input_guard_node(state: AgentState, config: RunnableConfig) -> dict[st
     }
     updates: dict[str, Any] = {
         "question": question,
+        "intent": {"task": "out_of_scope"} if out_of_scope else {},
+        "plan": [],
         "rounds": 0,
         "executed_calls": [],
         "retrieved": [],
         "metrics_results": [],
         "artifact_handles": [],
+        "answer": {},
         "abstained": out_of_scope,
         "abstain_reason": reason if out_of_scope else "",
         "budgets": budgets,
         "flags": flags,
         "history_summary": dict(state.get("history_summary") or {}),
         "recent_turns": list(state.get("recent_turns") or []),
+        "data_as_of": "",
     }
-    if out_of_scope:
-        updates["intent"] = {"task": "out_of_scope"}
     await _emit(deps, "STEP_FINISHED", stepName="input_guard")
     return updates
 
@@ -1150,13 +1152,20 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         abstained = True
         reason = "insufficient_evidence"
 
-    if abstained and not str(answer.get("rendered_text", "")).strip():
+    if abstained:
+        has_prior_evidence = bool(answer.get("citations") or answer.get("sentences"))
+        rendered_refusal = (
+            "" if has_prior_evidence else str(answer.get("rendered_text", "")).strip()
+        )
         answer = {
             "sentences": [],
             "citations": [],
             "rendered_text": (
-                "I cannot answer this request from the verified authorized corpus "
-                f"({reason or 'abstained'})."
+                rendered_refusal
+                or (
+                    "I cannot answer this request from the verified authorized corpus "
+                    f"({reason or 'abstained'})."
+                )
             ),
         }
 

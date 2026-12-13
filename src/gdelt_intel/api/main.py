@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from gdelt_intel.agent.checkpoint import assert_thread_tenant, make_thread_id, open_checkpointer
 from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
+from gdelt_intel.api.admin import router as admin_router
 from gdelt_intel.api.agui_stream import stream_agent_run
 from gdelt_intel.api.rate_limit import ConcurrencyGate, TenantTokenBucket
 from gdelt_intel.auth.context import RequestAuthContext, Role
@@ -200,14 +201,17 @@ def create_app(
         application.state.mcp_client_factory = mcp_client_factory
         application.state.reranker = reranker
         application.state.checkpointer = checkpointer
-        if semantic_cache is not None:
+        active_embedder: EmbedderProtocol = embedder or FastEmbedder(
+            model_name=cfg.embedding_model,
+            cache_dir=cfg.fastembed_cache_dir,
+            dim=cfg.embedding_dim,
+        )
+        application.state.embedder = active_embedder
+        if cfg.kill_switch_disable_cache_and_tools:
+            application.state.semantic_cache = None
+        elif semantic_cache is not None:
             application.state.semantic_cache = semantic_cache
         elif cfg.semantic_cache_enabled:
-            active_embedder: EmbedderProtocol = embedder or FastEmbedder(
-                model_name=cfg.embedding_model,
-                cache_dir=cfg.fastembed_cache_dir,
-                dim=cfg.embedding_dim,
-            )
             application.state.semantic_cache = SemanticCache(
                 redis_client=redis_client,
                 embedder=active_embedder,
@@ -425,6 +429,11 @@ def create_app(
         ctx: Annotated[RequestAuthContext, Depends(get_auth_context)],
         authorization: Annotated[str | None, Header()] = None,
     ) -> QueryResponse:
+        if cfg.kill_switch_disable_cache_and_tools:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service in incident containment mode",
+            )
         raw_token = _extract_raw_bearer(authorization)
         thread_id = _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
@@ -459,6 +468,11 @@ def create_app(
         ctx: Annotated[RequestAuthContext, Depends(get_auth_context)],
         authorization: Annotated[str | None, Header()] = None,
     ) -> StreamingResponse:
+        if cfg.kill_switch_disable_cache_and_tools:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Service in incident containment mode",
+            )
         raw_token = _extract_raw_bearer(authorization)
         thread_id = _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
@@ -528,6 +542,7 @@ def create_app(
                 }
             )
 
+    app.include_router(admin_router)
     return app
 
 

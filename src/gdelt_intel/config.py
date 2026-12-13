@@ -50,11 +50,16 @@ class Settings(BaseSettings):
     database_url_maint: SecretStr = SecretStr(
         "postgresql://app_maint:change_me_maint@localhost:5432/gdelt_rag_live"
     )
+    database_url_auditor: SecretStr = SecretStr(
+        "postgresql://app_auditor:change_me_auditor@localhost:5432/gdelt_rag_live"
+    )
 
     db_pool_min: int = Field(default=1, ge=1, le=50)
     db_pool_max: int = Field(default=10, ge=1, le=100)
     db_statement_timeout_ms: int = Field(default=3000, ge=100, le=60_000)
     langgraph_strict_msgpack: bool = True
+    checkpoint_ttl_hours: int = Field(default=168, ge=1, le=8760)
+    kill_switch_disable_cache_and_tools: bool = False
 
     # ---------- Redis ----------
     redis_url: SecretStr = SecretStr("redis://localhost:6379/0")
@@ -83,6 +88,9 @@ class Settings(BaseSettings):
     # ---------- Retrieval models ----------
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = Field(default=384, ge=64, le=4096)
+    embedding_model_v2: str = "BAAI/bge-base-en-v1.5"
+    embedding_dim_v2: int = Field(default=768, ge=64, le=4096)
+    embedding_dual_write: bool = False
     reranker_model: str = "BAAI/bge-reranker-base"
     fastembed_cache_dir: Path = Path(".cache/fastembed")
     embedding_index_version: str = "v1"
@@ -165,6 +173,7 @@ class Settings(BaseSettings):
         "eval_database_url",
         "checkpoint_database_url",
         "database_url_maint",
+        "database_url_auditor",
     )
     @classmethod
     def _validate_postgres_url(cls, value: SecretStr) -> SecretStr:

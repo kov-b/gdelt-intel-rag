@@ -148,6 +148,8 @@ async def upsert_documents_and_chunks(
     embed_model: str,
     embed_version: str,
     batch_size: int = 64,
+    embeddings_v2_by_chunk: list[list[float]] | None = None,
+    embed_model_v2: str | None = None,
 ) -> LoadCounts:
     """Insert documents and embedded chunks in batches (`ON CONFLICT DO NOTHING`)."""
     await register_vector_async(conn)
@@ -155,12 +157,13 @@ async def upsert_documents_and_chunks(
     if not records:
         return counts
 
-    # Map sequential chunk index -> embedding vector
+    # Map sequential chunk index -> embedding vector (and optional v2 vector for dual-write)
     flat_offset = 0
-    chunk_vectors: list[tuple[DocumentRecord, TextChunk, list[float]]] = []
+    chunk_vectors: list[tuple[DocumentRecord, TextChunk, list[float], list[float] | None]] = []
     for rec in records:
         for ch in rec.chunks:
-            chunk_vectors.append((rec, ch, embeddings_by_chunk[flat_offset]))
+            vec_v2 = embeddings_v2_by_chunk[flat_offset] if embeddings_v2_by_chunk else None
+            chunk_vectors.append((rec, ch, embeddings_by_chunk[flat_offset], vec_v2))
             flat_offset += 1
 
     idx = 0
@@ -205,42 +208,78 @@ async def upsert_documents_and_chunks(
                     else:
                         counts.docs_skipped_existing += 1
 
-                for rec, ch, vec in chunk_vectors:
+                for rec, ch, vec, vec_v2 in chunk_vectors:
                     if rec.doc_id not in doc_ids_inserted:
                         continue
                     chunk_id = uuid.uuid5(rec.doc_id, f"chunk:{ch.chunk_index}")
-                    await cur.execute(
-                        """
-                        INSERT INTO chunks (
-                            chunk_id, doc_id, tenant_id, access_role,
-                            event_date, country_iso2, source_type, title,
-                            chunk_index, text, token_count, embedding,
-                            embed_model, embed_version
-                        ) VALUES (
-                            %s, %s, %s, %s,
-                            %s, %s, %s, %s,
-                            %s, %s, %s, %s,
-                            %s, %s
+                    if vec_v2 is not None and embed_model_v2 is not None:
+                        await cur.execute(
+                            """
+                            INSERT INTO chunks (
+                                chunk_id, doc_id, tenant_id, access_role,
+                                event_date, country_iso2, source_type, title,
+                                chunk_index, text, token_count, embedding,
+                                embed_model, embed_version, embedding_v2, embed_model_v2
+                            ) VALUES (
+                                %s, %s, %s, %s,
+                                %s, %s, %s, %s,
+                                %s, %s, %s, %s,
+                                %s, %s, %s, %s
+                            )
+                            ON CONFLICT (doc_id, chunk_index) DO NOTHING
+                            """,
+                            (
+                                chunk_id,
+                                rec.doc_id,
+                                rec.tenant_id,
+                                rec.access_role,
+                                rec.event_date,
+                                rec.country_iso2,
+                                rec.source_type,
+                                rec.title,
+                                ch.chunk_index,
+                                ch.text,
+                                ch.token_count,
+                                vec,
+                                embed_model,
+                                embed_version,
+                                vec_v2,
+                                embed_model_v2,
+                            ),
                         )
-                        ON CONFLICT (doc_id, chunk_index) DO NOTHING
-                        """,
-                        (
-                            chunk_id,
-                            rec.doc_id,
-                            rec.tenant_id,
-                            rec.access_role,
-                            rec.event_date,
-                            rec.country_iso2,
-                            rec.source_type,
-                            rec.title,
-                            ch.chunk_index,
-                            ch.text,
-                            ch.token_count,
-                            vec,
-                            embed_model,
-                            embed_version,
-                        ),
-                    )
+                    else:
+                        await cur.execute(
+                            """
+                            INSERT INTO chunks (
+                                chunk_id, doc_id, tenant_id, access_role,
+                                event_date, country_iso2, source_type, title,
+                                chunk_index, text, token_count, embedding,
+                                embed_model, embed_version
+                            ) VALUES (
+                                %s, %s, %s, %s,
+                                %s, %s, %s, %s,
+                                %s, %s, %s, %s,
+                                %s, %s
+                            )
+                            ON CONFLICT (doc_id, chunk_index) DO NOTHING
+                            """,
+                            (
+                                chunk_id,
+                                rec.doc_id,
+                                rec.tenant_id,
+                                rec.access_role,
+                                rec.event_date,
+                                rec.country_iso2,
+                                rec.source_type,
+                                rec.title,
+                                ch.chunk_index,
+                                ch.text,
+                                ch.token_count,
+                                vec,
+                                embed_model,
+                                embed_version,
+                            ),
+                        )
                     counts.chunks_inserted += cur.rowcount or 0
                     counts.token_counts.append(ch.token_count)
         idx += batch_size
