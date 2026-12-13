@@ -8,7 +8,6 @@ import json
 import uuid
 from typing import Any
 
-import orjson
 import psycopg
 
 from gdelt_intel.auth.context import RequestAuthContext
@@ -43,7 +42,10 @@ def _build_valid_json_preview(
             "item_count": item_count,
             "preview": trial_list,
         }
-        if len(orjson.dumps(trial_env)) <= _PREVIEW_MAX_BYTES:
+        if (
+            len(json.dumps(trial_env, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            <= _PREVIEW_MAX_BYTES
+        ):
             preview_items = trial_list
         else:
             break
@@ -55,7 +57,10 @@ def _build_valid_json_preview(
         "item_count": item_count,
         "preview": preview_items,
     }
-    if len(orjson.dumps(envelope)) > _PREVIEW_MAX_BYTES:
+    if (
+        len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        > _PREVIEW_MAX_BYTES
+    ):
         envelope["preview"] = []
     return envelope
 
@@ -70,7 +75,9 @@ async def maybe_offload_payload(
     ttl_seconds: int = _DEFAULT_TTL_SECONDS,
 ) -> tuple[dict[str, Any], int, bool]:
     """Persist full payload into `artifacts` when serialized size exceeds `max_bytes`."""
-    raw_bytes = orjson.dumps(payload, option=orjson.OPT_SORT_KEYS)
+    raw_bytes = json.dumps(
+        payload, separators=(",", ":"), sort_keys=True, ensure_ascii=False
+    ).encode("utf-8")
     size_bytes = len(raw_bytes)
     if size_bytes <= max_bytes:
         return payload, size_bytes, False
@@ -109,7 +116,9 @@ async def maybe_offload_payload(
 
     handle = f"artifact://{artifact_id}"
     envelope = _build_valid_json_preview(payload=payload, handle=handle, size_bytes=size_bytes)
-    envelope_bytes = len(orjson.dumps(envelope))
+    envelope_bytes = len(
+        json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
     return envelope, envelope_bytes, True
 
 

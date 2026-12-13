@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
-import orjson
 import psycopg
 
 
@@ -17,7 +17,9 @@ def hash_user_id(user_id: str, *, salt: str) -> str:
 def hash_canonical_args(args: Any) -> str:
     """Return deterministic SHA-256 hex digest of canonicalized arguments (never raw query text)."""
     try:
-        raw = orjson.dumps(args, option=orjson.OPT_SORT_KEYS, default=str)
+        raw = json.dumps(
+            args, separators=(",", ":"), sort_keys=True, default=str, ensure_ascii=False
+        ).encode("utf-8")
     except Exception:
         raw = repr(args).encode("utf-8", errors="replace")
     return hashlib.sha256(raw).hexdigest()

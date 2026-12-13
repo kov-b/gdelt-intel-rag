@@ -39,5 +39,16 @@ services:
       timeout: 3s
       retries: 10
 
+  otel-lgtm:
+    image: grafana/otel-lgtm:latest
+    container_name: gdelt-intel-otel-lgtm
+    profiles: ["observability"]
+    ports:
+      - "3000:3000"
+      - "4317:4317"
+      - "4318:4318"
+      - "9091:9090"
+    mem_limit: 1g
+
 volumes:
   pgdata:

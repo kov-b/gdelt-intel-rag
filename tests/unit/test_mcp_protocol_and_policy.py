@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-import orjson
 import pytest
 from redis.exceptions import ConnectionError as RedisConnectionError
 
@@ -138,7 +137,7 @@ def test_offload_preview_stays_under_1024_bytes_and_valid_json() -> None:
         handle="artifact://11111111-2222-3333-4444-555555555555",
         size_bytes=50_000,
     )
-    encoded = orjson.dumps(env)
+    encoded = json.dumps(env, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     assert len(encoded) <= 1024
     decoded = json.loads(encoded.decode("utf-8"))
     assert decoded["truncated"] is True

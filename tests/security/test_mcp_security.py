@@ -16,7 +16,6 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 import jwt
-import orjson
 import psycopg
 import pytest
 import redis.asyncio as aioredis
@@ -287,7 +286,11 @@ async def _raw_post(
 ) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://mcp.test") as client:
-        raw = body if isinstance(body, (bytes, str)) else orjson.dumps(body)
+        raw = (
+            body
+            if isinstance(body, (bytes, str))
+            else json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        )
         return await client.post("/mcp", content=raw, headers=headers)
 
 
@@ -864,7 +867,10 @@ async def test_sec_26_to_29_artifact_offload_and_zero_oracle_reads(mcp_env: dict
         assert envelope["truncated"] is True
         assert envelope["size_bytes"] > 45_000
         assert envelope["item_count"] == 110
-        assert len(orjson.dumps(envelope)) <= 1024
+        assert (
+            len(json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            <= 1024
+        )
         handle = str(envelope["handle"])
         art_uuid = uuid.UUID(handle.removeprefix("artifact://"))
         mcp_env["created_artifacts"].append(art_uuid)
@@ -949,7 +955,9 @@ async def test_sec_31_audit_records_allow_and_deny_without_raw_query(
         )
 
     expected_hash = hashlib.sha256(
-        orjson.dumps({"query": secret_query}, option=orjson.OPT_SORT_KEYS)
+        json.dumps(
+            {"query": secret_query}, separators=(",", ":"), sort_keys=True, ensure_ascii=False
+        ).encode("utf-8")
     ).hexdigest()
     async with await psycopg.AsyncConnection.connect(mcp_env["su_dsn"]) as su_conn:
         async with su_conn.cursor() as cur:

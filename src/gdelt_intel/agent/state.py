@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.config import Settings
 
 if TYPE_CHECKING:
+    from gdelt_intel.cache.semantic_cache import SemanticCache
     from gdelt_intel.db.pool import DatabasePools
     from gdelt_intel.llm.base import LLMClient
     from gdelt_intel.mcp_client.client import MCPClient
@@ -96,6 +98,8 @@ class AgentDeps:
     pools: DatabasePools | Any | None = None
     llm_client: LLMClient | Any | None = None
     reranker: CrossEncoderReranker | Any | None = None
+    semantic_cache: SemanticCache | Any | None = None
+    reference_date: dt.date | None = None
     text_cache: dict[str, str] = field(default_factory=dict)
     event_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     start_monotonic: float = field(default_factory=time.perf_counter)

@@ -119,13 +119,21 @@ class Settings(BaseSettings):
 
     # ---------- Semantic cache ----------
     semantic_cache_enabled: bool = False
-    semantic_cache_threshold: float = Field(default=0.94, ge=0.0, le=1.0)
+    semantic_cache_threshold: float = Field(default=0.98, ge=0.0, le=1.0)
     semantic_cache_ttl_sec: int = Field(default=900, ge=1)
     semantic_cache_max_per_partition: int = Field(default=256, ge=1)
+
+    # ---------- API Backpressure & Rate Limit ----------
+    api_max_concurrent_runs: int = Field(default=16, ge=1, le=256)
+    api_max_queue_depth: int = Field(default=16, ge=0, le=512)
+    api_tenant_rate_limit_per_min: int = Field(default=120, ge=1, le=10_000)
+    api_queue_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
 
     # ---------- Telemetry ----------
     otel_service_name: str = "gdelt-intel-api"
     otel_exporter_otlp_endpoint: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:4318"))
+    otel_exporter_otlp_enabled: bool = False
+    metrics_port: int = Field(default=9090, ge=1024, le=65_535)
     otel_capture_content: bool = False
     otel_instrumentation_genai_capture_message_content: bool = False
 

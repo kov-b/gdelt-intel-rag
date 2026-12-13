@@ -5,13 +5,16 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import json
 import math
 import time
 import uuid
 from typing import Any, Literal
 
-import orjson
+import httpx
 from langchain_core.runnables import RunnableConfig
+from opentelemetry import trace
+from pydantic import BaseModel
 
 from gdelt_intel.agent.compaction import maybe_compact_thread
 from gdelt_intel.agent.guardrails import verify_citations
@@ -30,12 +33,61 @@ from gdelt_intel.agent.state import (
     extract_deps,
 )
 from gdelt_intel.db.rls import tenant_tx
+from gdelt_intel.llm.base import LLMUsage
+from gdelt_intel.llm.resilience import ProviderUnavailableError
 from gdelt_intel.logging import get_logger
+from gdelt_intel.mcp_client.client import MCPError
+from gdelt_intel.observability.metrics import record_abstention, record_llm_usage
+from gdelt_intel.observability.telemetry import get_tracer
 from gdelt_intel.retrieval.budget import ContextBudgetPacker
 from gdelt_intel.retrieval.dense import RetrievedChunk
 from gdelt_intel.retrieval.query_parser import parse_query_filters
 
 _logger = get_logger("gdelt_intel.agent.nodes")
+
+
+async def _llm_structured_traced[T: BaseModel](
+    deps: AgentDeps,
+    *,
+    prompt: str,
+    schema: type[T],
+    system_instruction: str,
+    temperature: float,
+    max_output_tokens: int,
+) -> tuple[T, LLMUsage]:
+    llm = deps.llm_client
+    if llm is None:
+        raise RuntimeError("Missing llm_client in AgentDeps")
+    model_name = str(getattr(llm, "model_name", "unknown"))
+    provider = deps.settings.llm_provider
+    tracer = get_tracer("gdelt_intel.agent.llm")
+    t0 = time.perf_counter()
+    with tracer.start_as_current_span(f"chat {model_name}", kind=trace.SpanKind.CLIENT) as span:
+        span.set_attribute("gen_ai.operation.name", "chat")
+        span.set_attribute("gen_ai.provider.name", provider)
+        span.set_attribute("gen_ai.request.model", model_name)
+        result, usage = await llm.generate_structured(
+            prompt=prompt,
+            schema=schema,
+            system_instruction=system_instruction,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+        )
+        resolved_model = usage.model or model_name
+        span.set_attribute("gen_ai.response.model", resolved_model)
+        span.set_attribute("gen_ai.usage.input_tokens", usage.input_tokens)
+        span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens)
+        span.set_attribute("gen_ai.response.finish_reasons", ["stop"])
+        record_llm_usage(
+            operation="chat",
+            provider=provider,
+            model=resolved_model,
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            duration_sec=time.perf_counter() - t0,
+        )
+        return result, usage
+
 
 _DEFAULT_TOKEN_BUDGET = 12_000
 _METRICS_KEYWORDS = (
@@ -94,7 +146,12 @@ def _update_budget_tokens(
 
 
 def _call_signature(name: str, arguments: dict[str, Any]) -> str:
-    canonical = orjson.dumps({"name": name, "arguments": arguments}, option=orjson.OPT_SORT_KEYS)
+    canonical = json.dumps(
+        {"name": name, "arguments": arguments},
+        separators=(",", ":"),
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
@@ -112,8 +169,13 @@ def _deterministic_intent(
     *,
     history_summary: dict[str, Any] | None = None,
     recent_turns: list[dict[str, str]] | None = None,
+    reference_date: dt.date | None = None,
 ) -> Intent:
-    parsed = parse_query_filters(question)
+    parsed = (
+        parse_query_filters(question, reference_date=reference_date)
+        if reference_date is not None
+        else parse_query_filters(question)
+    )
     low = f" {question.lower()} "
 
     countries = list(parsed.countries)
@@ -216,6 +278,8 @@ async def input_guard_node(state: AgentState, config: RunnableConfig) -> dict[st
         "compacted": False,
         "canary_redacted": False,
         "planned_tools": [],
+        "cache_hit": False,
+        "cache_outcome": "disabled",
     }
     updates: dict[str, Any] = {
         "question": question,
@@ -249,7 +313,10 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
     history_summary = state.get("history_summary") or {}
     recent_turns = list(state.get("recent_turns") or [])
     det_intent = _deterministic_intent(
-        question, history_summary=history_summary, recent_turns=recent_turns
+        question,
+        history_summary=history_summary,
+        recent_turns=recent_turns,
+        reference_date=deps.reference_date,
     )
     budgets = dict(state.get("budgets") or {})
 
@@ -258,7 +325,8 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
         context_hint = ""
         if history_summary:
             context_hint = (
-                f"\nPrior context summary: {orjson.dumps(history_summary).decode('utf-8')}"
+                f"\nPrior context summary: "
+                f"{json.dumps(history_summary, separators=(',', ':'), ensure_ascii=False)}"
             )
         elif len(recent_turns) > 1:
             prior_snip = " | ".join(
@@ -268,7 +336,8 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
             context_hint = f"\nRecent conversation turns: {prior_snip}"
         prompt = f"User question: {question}{context_hint}"
         try:
-            llm_intent, usage = await deps.llm_client.generate_structured(
+            llm_intent, usage = await _llm_structured_traced(
+                deps,
                 prompt=prompt,
                 schema=Intent,
                 system_instruction=_SYSTEM_PARSE_INTENT,
@@ -309,6 +378,52 @@ def route_after_intent(state: AgentState) -> Literal["refuse", "plan_tools"]:
     if state.get("abstained") or intent.get("task") == "out_of_scope":
         return "refuse"
     return "plan_tools"
+
+
+async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+    """Check the partition-isolated semantic cache before planning MCP tool calls (S7)."""
+    deps = extract_deps(config)
+    await _emit(deps, "STEP_STARTED", stepName="cache_lookup")
+    flags = dict(state.get("flags") or {})
+
+    if state.get("abstained") or deps.semantic_cache is None or deps.pools is None:
+        flags["cache_hit"] = False
+        flags["cache_outcome"] = "disabled"
+        await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
+        return {"flags": flags}
+
+    lookup_res = await deps.semantic_cache.lookup(
+        question=str(state.get("question", "")),
+        intent=dict(state.get("intent") or {}),
+        auth_ctx=deps.auth_ctx,
+        pools=deps.pools,
+    )
+    flags["cache_outcome"] = lookup_res.outcome
+    if lookup_res.hit and lookup_res.entry is not None:
+        flags["cache_hit"] = True
+        flags["cache_similarity"] = lookup_res.similarity
+        flags["cache_partition"] = lookup_res.partition_key
+        await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
+        return {
+            "answer": dict(lookup_res.entry.answer),
+            "retrieved": list(lookup_res.entry.retrieved),
+            "abstained": False,
+            "abstain_reason": "",
+            "data_as_of": lookup_res.entry.data_as_of,
+            "flags": flags,
+        }
+
+    flags["cache_hit"] = False
+    await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
+    return {"flags": flags}
+
+
+def route_after_cache(state: AgentState) -> Literal["cache_hit", "cache_miss"]:
+    """Route verified cache hits straight to finalize and misses to `plan_tools`."""
+    flags = state.get("flags") or {}
+    if flags.get("cache_hit"):
+        return "cache_hit"
+    return "cache_miss"
 
 
 async def refuse_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
@@ -438,30 +553,37 @@ async def _execute_single_tool(
         deps,
         "TOOL_CALL_ARGS",
         toolCallId=tc_id,
-        delta=orjson.dumps(args).decode("utf-8"),
+        delta=json.dumps(args, separators=(",", ":"), ensure_ascii=False),
     )
 
-    raw = await deps.mcp_client.call_tool(name, args, verify_lock=True, resolve_offload=False)
-    handles: list[str] = []
-    offloaded = False
-    payload = raw
-    if raw.get("truncated") and isinstance(raw.get("handle"), str):
-        handle = raw["handle"]
-        handles.append(handle)
-        offloaded = True
-        resource = await deps.mcp_client.read_resource(handle)
-        resolved = resource.get("payload")
-        if isinstance(resolved, dict):
-            payload = resolved
+    tracer = get_tracer("gdelt_intel.agent.tools")
+    with tracer.start_as_current_span(f"execute_tool {name}") as span:
+        span.set_attribute("gen_ai.operation.name", "execute_tool")
+        span.set_attribute("gen_ai.tool.name", name)
+        raw = await deps.mcp_client.call_tool(name, args, verify_lock=True, resolve_offload=False)
+        handles: list[str] = []
+        offloaded = False
+        payload = raw
+        if raw.get("truncated") and isinstance(raw.get("handle"), str):
+            handle = raw["handle"]
+            handles.append(handle)
+            offloaded = True
+            resource = await deps.mcp_client.read_resource(handle)
+            resolved = resource.get("payload")
+            if isinstance(resolved, dict):
+                payload = resolved
+        span.set_attribute("gdelt.offloaded", offloaded)
 
-    summary_content = orjson.dumps(
+    summary_content = json.dumps(
         {
             "tool": name,
             "offloaded": offloaded,
             "handles": handles,
             "returned_count": payload.get("returned_count", payload.get("total_events", 0)),
-        }
-    ).decode("utf-8")
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
     await _emit(deps, "TOOL_CALL_END", toolCallId=tc_id)
     await _emit(deps, "TOOL_CALL_RESULT", toolCallId=tc_id, content=summary_content)
     return name, payload, handles, offloaded
@@ -496,9 +618,14 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
         await _emit(deps, "STEP_FINISHED", stepName="call_mcp_tools")
         return {"abstained": True, "abstain_reason": "repeated_action"}
 
-    results = await asyncio.gather(
-        *[_execute_single_tool(deps, call_spec=spec) for spec in pending_specs]
-    )
+    try:
+        results = await asyncio.gather(
+            *[_execute_single_tool(deps, call_spec=spec) for spec in pending_specs]
+        )
+    except (MCPError, httpx.TransportError, TimeoutError, OSError) as exc:
+        _logger.warning("mcp_tool_server_unavailable", error=str(exc))
+        await _emit(deps, "STEP_FINISHED", stepName="call_mcp_tools")
+        return {"abstained": True, "abstain_reason": "tool_server_unavailable"}
 
     retrieved_by_id: dict[str, dict[str, Any]] = {
         str(it["chunk_id"]): dict(it) for it in (state.get("retrieved") or []) if it.get("chunk_id")
@@ -544,7 +671,7 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
         elif name == "query_event_metrics":
             metrics_results.append(payload)
             metric_cid = f"metrics:{len(metrics_results)}"
-            metric_text = orjson.dumps(payload).decode("utf-8")
+            metric_text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
             deps.text_cache[metric_cid] = metric_text
             retrieved_by_id[metric_cid] = {
                 "chunk_id": metric_cid,
@@ -751,6 +878,9 @@ async def grade_evidence_node(state: AgentState, config: RunnableConfig) -> dict
     """Deterministically grade evidence quality and decide generate / reformulate / abstain."""
     deps = extract_deps(config)
     await _emit(deps, "STEP_STARTED", stepName="grade_evidence")
+    if state.get("abstained"):
+        await _emit(deps, "STEP_FINISHED", stepName="grade_evidence")
+        return {}
 
     budget_err = _check_budget(state, deps)
     if budget_err is not None:
@@ -829,7 +959,8 @@ async def reformulate_node(state: AgentState, config: RunnableConfig) -> dict[st
             "Produce a tighter factual search query and optional bounded date_from/date_to."
         )
         try:
-            reform, usage = await deps.llm_client.generate_structured(
+            reform, usage = await _llm_structured_traced(
+                deps,
                 prompt=prompt,
                 schema=ReformulatedQuery,
                 system_instruction=_SYSTEM_PARSE_INTENT,
@@ -916,7 +1047,8 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
         return {"abstained": True, "abstain_reason": "no_llm_client"}
 
     try:
-        cited_resp, usage = await deps.llm_client.generate_structured(
+        cited_resp, usage = await _llm_structured_traced(
+            deps,
             prompt=prompt,
             schema=CitationResponse,
             system_instruction=_SYSTEM_CITED_ANSWER,
@@ -924,6 +1056,10 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
             max_output_tokens=600,
         )
         budgets = _update_budget_tokens(budgets, usage.input_tokens, usage.output_tokens)
+    except ProviderUnavailableError as exc:
+        _logger.warning("generate_cited_answer_provider_unavailable", error=str(exc))
+        await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
+        return {"abstained": True, "abstain_reason": "provider_unavailable", "budgets": budgets}
     except Exception as exc:
         _logger.warning("generate_cited_answer_failed", error=str(exc))
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
@@ -1029,13 +1165,43 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
     if rendered_final:
         recent_turns.append({"role": "assistant", "content": rendered_final[:1000]})
 
-    data_as_of = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    flags = dict(state.get("flags") or {})
+    if abstained:
+        record_abstention(reason)
+
+    existing_as_of = str(state.get("data_as_of") or "").strip()
+    data_as_of = (
+        existing_as_of
+        if (flags.get("cache_hit") and existing_as_of)
+        else dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    )
+
+    if (
+        deps.semantic_cache is not None
+        and deps.pools is not None
+        and not abstained
+        and not flags.get("cache_hit")
+        and not flags.get("canary_redacted")
+    ):
+        stored_partition = await deps.semantic_cache.store(
+            question=str(state.get("question", "")),
+            intent=dict(state.get("intent") or {}),
+            auth_ctx=deps.auth_ctx,
+            pools=deps.pools,
+            answer=answer,
+            retrieved=list(state.get("retrieved") or []),
+            data_as_of=data_as_of,
+        )
+        if stored_partition:
+            flags["cache_stored"] = True
+
     await _emit(deps, "STEP_FINISHED", stepName="finalize")
     return {
         "answer": answer,
         "abstained": abstained,
         "abstain_reason": reason,
         "budgets": budgets,
+        "flags": flags,
         "recent_turns": recent_turns,
         "data_as_of": data_as_of,
     }
