@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import json
 import os
@@ -86,6 +87,11 @@ def _uv_lock_packages(lock_path: Path) -> dict[str, str]:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Capture environment and package versions.")
+    parser.add_argument("--phase", default="P0")
+    parser.add_argument("--output", type=Path, default=None)
+    args = parser.parse_args()
+
     repo_root = Path(__file__).resolve().parent.parent
     uv_version = subprocess.check_output(["uv", "--version"], text=True).strip()
     packages = _uv_lock_packages(repo_root / "uv.lock")
@@ -93,7 +99,7 @@ def main() -> int:
     payload = {
         "schema_version": "1.0",
         "kind": "env_snapshot",
-        "phase": "P0",
+        "phase": args.phase,
         "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "os": f"{platform.system()} {platform.release()}",
         "machine": platform.machine(),
@@ -106,7 +112,13 @@ def main() -> int:
         "docker_images": _docker_images(),
     }
 
-    out_path = repo_root / "reports" / "env" / "phase0_env.json"
+    out_path = (
+        args.output
+        if args.output is not None
+        else (repo_root / "reports" / "env" / "phase0_env.json")
+    )
+    if not out_path.is_absolute():
+        out_path = repo_root / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {out_path.relative_to(repo_root)} ({len(packages)} packages)")

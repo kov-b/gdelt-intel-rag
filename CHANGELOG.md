@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-13 (Phase 8)
+### Added
+- Hardened non-root multi-stage container image (`Dockerfile`, `.dockerignore`, `scripts/container_entrypoint.sh`, `docker-compose.prod.yml`) running as `UID 10001` with baked-in offline `BAAI/bge-small-en-v1.5` & `BAAI/bge-reranker-base` weights, `MCP_USE_GOOGLE_ID_TOKEN` Cloud Run `X-Serverless-Authorization` ID-token injection (`src/gdelt_intel/mcp_client/client.py`), and `scripts/cloud_smoke.py` + `scripts/deploy/record_image_report.py`.
+- Reproducible GCP Terraform IaC (`infra/terraform/` + `infra/terraform/bootstrap/` + `infra/README.md`) with GCS state backend, Artifact Registry cleanup policy, 4 resource-scoped SAs, Secret Manager secret containers (no values), Cloud Run `api` (`min=0`) & internal-only `mcp` (`INGRESS_TRAFFIC_INTERNAL_ONLY`, Direct VPC egress, `api-sa` invoker only), `ingest` & `migrate` Cloud Run Jobs, Cloud Scheduler (`*/15 * * * *`), conditional Cloud SQL / Memorystore / BigQuery, billing budget alerts, Cloud Monitoring SLO policies, GitHub Workload Identity Federation, and 1-to-1 AWS parity map.
+- Committed CI smoke fixture (`data/ci_fixture/gdelt_smoke_fixture.json`, `scripts/build_ci_fixture.py`, `scripts/load_ci_fixture.py`, `scripts/run_ci_smoke_eval.py`), `scripts/regression_gate.py` (`3 pp` Recall@5 floor + zero RBAC/security regression), upgraded `.github/workflows/ci.yml` (with Terraform, Trivy IaC/fs, Syft CycloneDX SBOM artifact), `.github/workflows/nightly-eval.yml`, and WIF canary `.github/workflows/deploy.yml`.
+- `DEV-004` (deferred live GCP billing provisioning under autonomous mode), `ADR-009`, Cloud Run deploy/rollback runbook extensions, and Gate P8 (`scripts/gates/phase_8.sh`).
+
 ## [0.5.0] - 2026-12-13 (Phase 7)
 ### Added
 - Governance package (`src/gdelt_intel/governance/`): PII scan/redact/reject (`email`, `phone`, `iban`), SHA-256 tamper-evident `audit_log` hash-chain trigger (`0006_governance_and_audit_chain.sql`) + `app_auditor` verifier (`scripts/verify_audit_chain.py`), soft/hard delete propagating across PostgreSQL, LangGraph checkpoints, and Redis `tenant_epoch`, retention sweep preserving structured `events`, ES256 JWKS `kid` rotation/retirement, tenant provisioning & offboarding CLIs (`scripts/provision_tenant.py`, `scripts/offboard_tenant.py`), and dual-column embedding backfill/cutover/rollback (`0007_embedding_v2.sql`).

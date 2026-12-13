@@ -10,10 +10,17 @@
 
 ## 2. Application Code / Container Release Rollback
 
-1. Identify last healthy release tag (`git tag --list 'phase-*'` — e.g., `phase-6-done` / `phase-7-done`).
-2. Check out previous tagged revision or re-point Cloud Run traffic `100%` to prior revision.
+1. **Instant Cloud Run Traffic Rollback (Zero-Downtime Revision Shift):**
+   ```bash
+   gcloud run revisions list --service=gdelt-intel-api --region=us-central1
+   gcloud run services update-traffic gdelt-intel-api \
+     --region=us-central1 \
+     --to-revisions=<PREVIOUS_HEALTHY_REVISION>=100
+   ```
+   (Repeat for `gdelt-intel-mcp` if the MCP server tool contract changed.)
+2. **Git Release Tag Reference:** Identify last healthy release tag (`git tag --list 'phase-*'` — e.g., `phase-7-done` / `phase-8-done`).
 3. Flush semantic cache partitions in Redis (`sc:v1:*`) if schema or `Answer` format changed between versions.
-4. Run smoke checks (`/health`, `/whoami`, one `/query`, `scripts/verify_audit_chain.py`).
+4. Run smoke checks (`scripts/cloud_smoke.py --api-url <API_URL>`, `/health`, `/whoami`, one `/query`, `scripts/verify_audit_chain.py`).
 
 ## 3. Schema Migration Rollback Caution
 
