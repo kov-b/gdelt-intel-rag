@@ -12,13 +12,13 @@
 | P7 | Governance & data lifecycle | gate passed | 2026-12-13 | v0.5 | [v0.5_governance_summary.json](reports/governance/v0.5_governance_summary.json), [restore_drill_20261213T043809Z.json](reports/governance/restore_drill_20261213T043809Z.json), [embedding_migration_20261213T045803Z.json](reports/governance/embedding_migration_20261213T045803Z.json), [ADR-008](docs/adr/ADR-008-embedding-model-migration.md), [phase7_test_summary.json](reports/env/phase7_test_summary.json) |
 | P8 | Cloud deployment, IaC, CI/CD gate | gate passed | 2026-12-13 | v1.0 | [image_20261213T074352Z.json](reports/deploy/image_20261213T074352Z.json), [container_smoke_20261213T074805Z.json](reports/deploy/container_smoke_20261213T074805Z.json), [terraform_validation_20261213T074759Z.json](reports/deploy/terraform_validation_20261213T074759Z.json), [ci_smoke_baseline.json](evals/results/ci_smoke_baseline.json), [regression_gate_demo.json](reports/deploy/regression_gate_demo.json), [ADR-009](docs/adr/ADR-009-cloud-finops-and-aws-parity.md), [phase8_test_summary.json](reports/env/phase8_test_summary.json) |
 | P9 | GDELT specialization, freshness, real-use traces | gate passed | 2026-12-13 | v1.1 | [timeline_v1.0.0](evals/datasets/timeline_v1.0.0/manifest.json), [v1.1_timeline_test](evals/results/v1.1_timeline_test__20261213T085157Z.json), [freshness_slo](reports/freshness/freshness_slo_20261213T083734Z.json), [v1.1_fix_delta](evals/results/v1.1_fix_delta__20261213T084958Z.json), [taxonomy_v2](evals/error_analysis/v1.1/taxonomy_v2.md), [review-2026-12-13](docs/reviews/review-2026-12-13.md), [phase9_test_summary](reports/env/phase9_test_summary.json) |
-| P10 | Packaging, benchmarks, resume & interview kit | not started | | release | |
+| P10 | Packaging, benchmarks, resume & interview kit | gate passed | 2026-12-13 | v1.1.0 | [README.md](README.md), [architecture.png](docs/architecture.png), [BENCHMARKS.md](BENCHMARKS.md), [interview_defense.md](docs/interview_defense.md), [resume_bullets.md](docs/resume_bullets.md), [resume_bullets_clean.md](docs/resume_bullets_clean.md), [release_gate.md](docs/release_gate.md) |
 
 **Frozen evaluation snapshot:** `snap_20261209` ([snap_20261209.manifest.json](data/snapshots/snap_20261209.manifest.json))
 **Golden dataset version:** `golden_v1.0.0` ([manifest.json](evals/datasets/golden_v1.0.0/manifest.json))
 
-## Deferred (noticed early, belongs to a later phase)
-- `README.md` currently holds a minimal Phase 0 stub; full Staff-review README with architecture PNG and benchmark tables is scheduled for Phase 10 (§P10.1).
+## Deferred (noticed early, resolved or tracked)
+- All Phases 0–10 deliverables complete (`v1.1.0`). Remaining optional human operator steps (`terraform apply` to a billed GCP project and narrated UI screen recording) are documented in `DEV-004` ([docs/deviations.md](docs/deviations.md)), [`infra/README.md`](infra/README.md), and [docs/release_gate.md](docs/release_gate.md).
 
 ## Human tasks outstanding
-- Phases 0–9 local/CI gates complete (`DEV-002` / `DEV-005` autonomous mode). Optional live GCP provisioning (`bootstrap`, `terraform apply`, `gcloud secrets versions add`, `WIF`, 7-day billing cost record) documented in `DEV-004` and [`infra/README.md`](infra/README.md).
+- Phases 0–10 local & CI gates complete (`DEV-002` / `DEV-005` autonomous mode). Optional live GCP provisioning (`bootstrap`, `terraform apply`, `gcloud secrets versions add`, `WIF`, 7-day billing cost record) and walkthrough video recording remain human operator actions.

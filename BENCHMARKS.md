@@ -318,6 +318,42 @@ Note on `TEST` `false_abstention_rate =` 0.0833[src:evals/results/v1.1_timeline_
 - **Slot Coverage & `DATEADDED -> queryable` Lag:** Over the 72.0[src:reports/freshness/freshness_slo_20261213T083734Z.json#window_hours]-hour contiguous window (`288` / 288[src:reports/freshness/freshness_slo_20261213T083734Z.json#contiguous_slot_window.expected_slots] `ok` 15-minute slots, `missing_slot_rate =` 0.0[src:reports/freshness/freshness_slo_20261213T083734Z.json#contiguous_slot_window.missing_slot_rate], `gap_fill_success_rate =` 1.0[src:reports/freshness/freshness_slo_20261213T083734Z.json#contiguous_slot_window.gap_fill_success_rate]), near-real-time tail events (`n =` 156[src:reports/freshness/freshness_slo_20261213T083734Z.json#live_incremental_lag_minutes.n_events]) measured `DATEADDED -> ingested_at` lag `p50` `114.166 min` (114.166[src:reports/freshness/freshness_slo_20261213T083734Z.json#live_incremental_lag_minutes.p50]) and `p95` `174.166 min` (174.166[src:reports/freshness/freshness_slo_20261213T083734Z.json#live_incremental_lag_minutes.p95]), historical backfill events (`n =` 2,802[src:reports/freshness/freshness_slo_20261213T083734Z.json#backfill_lag_minutes.n_events]) measured `p50` `1,734.166 min` (1,734.166[src:reports/freshness/freshness_slo_20261213T083734Z.json#backfill_lag_minutes.p50]), and ingestion job durations across 5[src:reports/freshness/freshness_slo_20261213T083734Z.json#ingestion_job_duration_sec.n_runs] runs ran `p50` 12.023[src:reports/freshness/freshness_slo_20261213T083734Z.json#ingestion_job_duration_sec.p50] s / `p95` 82.284[src:reports/freshness/freshness_slo_20261213T083734Z.json#ingestion_job_duration_sec.p95] s.
 - **Runtime Stale Warning & Full Suite:** `finalize_node` evaluates `freshness_slo_minutes =` 45[src:reports/freshness/freshness_slo_20261213T083734Z.json#freshness_slo_minutes] against `DATEADDED` (`stale_warning_verified = true`, `QueryResponse.stale_warning`). Full automated suite stands at 248[src:reports/env/phase9_test_summary.json#tests_passed] passing tests at 86.14%[src:reports/env/phase9_test_summary.json#coverage_percent] coverage.
 
+---
+
+## 15. Five Honest Failure Dissections (Root Cause -> Measured Delta)
+
+1. **Dense Retrieval Loses Multi-Hop & ISO2 Entities (`v0.1` `dev_multihop_010`):** Naive pgvector cosine ranked South Africa, UK, and Australia above India Customs + Parliament (`Recall@5 = 0.0`, contributing to `v0.1` multi-hop `answer_correctness =` 0.0%[src:evals/results/v0.1_naive_dense__2026-12-09T21-32-11Z.json#by_category.multi_hop.answer_correctness]). **Fix:** Added SQL-ACL PostgreSQL FTS + RRF (`k=60`) + CPU `BAAI/bge-reranker-base` (`v0.2b`), lifting cumulative `Recall@5` by +0.0962[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#paired_vs.recall_at_5_delta] (`Hit@5` McNemar `p =` 0.002102[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#paired_vs.hit_at_5_mcnemar_p]).
+2. **DEV-to-TEST Query Rewrite Regression (`v0.2c` `test_inj_003` & `test_temporal_030`):** Single LLM rewrite (`Arm C1`) boosted DEV `Recall@5` to 0.5536[src:reports/retrieval/phase3_ablations_dev.json#arms.C1.metrics.recall_at_5], but dropped held-out TEST `Recall@5` from 0.504[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.recall_at_5] (`v0.2b`) to 0.450[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.recall_at_5] because LLM rewriting diluted explicit date anchors and shifted `Saudi Arabia` -> `South Africa` under prompt-injection text. **Fix:** Preserved raw user phrasing for deterministic `parse_query_filters` (`v0.3`) rather than re-tuning TEST.
+3. **`mcp_down` Fault Drill Infinite Loop (`GraphRecursionError`):** Disconnecting MCP caused `call_mcp_tools_node` to set `abstained=True` (`"tool_server_unavailable"`), yet `grade_evidence_node` overwrote `abstain_reason` to `no_results_retry` and looped until `GraphRecursionError`. **Fix:** Short-circuit `grade_evidence_node` when `state.get("abstained")` is already `True`, cutting `mcp_down` recovery to 495.26 ms[src:reports/faults/mcp_down.json#recovery_time_ms].
+4. **Polymorphic `CitationResponse` JSON Truncation (`v1.1` L3 traces):** Exposing both `sentences` and `timeline_entries` on a shared Pydantic output model caused `gemini-3.5-flash-lite` to emit both fields simultaneously across `30` non-timeline traces and exceed token limits on 23[src:evals/results/v1.1_fix_delta__20261213T084958Z.json#l3_truncated_subset.before_truncation_count] of `105` traces (`21.9%` truncation failure rate). **Fix:** Enforced mutually exclusive prompts + verifier scope + `1000`/`1600` token ceilings, eliminating `23/23` truncations (100.0%[src:evals/results/v1.1_fix_delta__20261213T084958Z.json#l3_truncated_subset.truncation_reduction_pct] reduction) and cutting DEV `false_abstention_rate` to 0.0[src:evals/results/v1.1_timeline_dev__20261213T084823Z.json#metrics.false_abstention_rate].
+5. **`audit_log` Hash-Chain Race Under Parallel Timeline Tool Calls:** Running `asyncio.gather` across per-day `hybrid_search` calls let two transactions (`id 5473` / `5474`) acquire `BIGSERIAL` IDs before `pg_advisory_xact_lock`, committing out of `id` order and breaking `app_auditor` hash verification. **Fix:** Migration `0009_audit_chain_lock_fix.sql` reassigns `NEW.id := v_last_id + 1` inside the advisory lock (`TEST` regression check passes across `12` concurrent connections).
+
+---
+
+## 16. Exact Reproduction Commands
+
+```bash
+# 1. Start infrastructure, migrate live & eval DBs, verify code & unit/integration/security tests
+cp .env.example .env && make up && make check
+
+# 2. Restore frozen snap_20261209 and run retrieval/agent/timeline evaluations
+uv run python scripts/snapshot.py restore snap_20261209 --database gdelt_rag_eval
+uv run python -m evals.run_v04_eval --split dev
+uv run python -m evals.run_timeline_eval --split dev
+
+# 3. Verify claim provenance & measurement discipline across all Markdown reports
+uv run python scripts/claims.py verify README.md BENCHMARKS.md docs/resume_bullets.md docs/interview_defense.md
+uv run python scripts/claims.py lint README.md BENCHMARKS.md docs/resume_bullets.md
+```
+
+---
+
+## 17. Reference Environment
+
+- **Runtime & Packages:** Python `3.12` · 150[src:reports/env/phase8_env.json#resolved_package_count] locked packages (`uv.lock`), FastAPI, LangGraph `1.3.1`, PostgreSQL `18` + pgvector `0.8.1`, Redis `7-alpine`, `google-genai`, `fastembed` (`BAAI/bge-small-en-v1.5`, `BAAI/bge-reranker-base`).
+- **Locked Environment Snapshots & Test Summaries:** [reports/env/phase8_env.json](reports/env/phase8_env.json) · [reports/env/phase9_test_summary.json](reports/env/phase9_test_summary.json) (248[src:reports/env/phase9_test_summary.json#tests_passed] passing tests, 86.14%[src:reports/env/phase9_test_summary.json#coverage_percent] coverage across 6,031[src:reports/env/phase9_test_summary.json#statements_total] statements).
+
+
 
 
 
