@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from gdelt_intel.agent.checkpoint import highest_evidence_role
+from gdelt_intel.clock import Clock, SystemClock
 from gdelt_intel.llm.base import LLMClient
 from gdelt_intel.retrieval.query_parser import parse_query_filters
 
@@ -59,7 +60,8 @@ async def maybe_compact_thread(
     max_tokens: int = 1500,
     keep_recent: int = 2,
     llm_client: LLMClient | None = None,
-    reference_date: dt.date = dt.date(2026, 12, 9),
+    reference_date: dt.date | None = None,
+    clock: Clock | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], bool]:
     """Compact older turns above `max_tokens` into structured memory while preserving filters.
 
@@ -70,6 +72,11 @@ async def maybe_compact_thread(
     if total_tokens <= max_tokens or len(turns) <= keep_recent:
         return {}, list(turns), False
 
+    resolved_ref = (
+        reference_date
+        if reference_date is not None
+        else (clock.today() if clock is not None else SystemClock().today())
+    )
     older = turns[:-keep_recent]
     recent = list(turns[-keep_recent:])
 
@@ -93,7 +100,7 @@ async def maybe_compact_thread(
                 compacted_cids.append(cid_s)
         if not content:
             continue
-        parsed = parse_query_filters(content, reference_date=reference_date)
+        parsed = parse_query_filters(content, reference_date=resolved_ref)
         for cc in parsed.countries:
             if cc not in countries:
                 countries.append(cc)

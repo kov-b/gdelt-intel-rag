@@ -215,7 +215,6 @@ def test_aud_a9_production_apps_load_reranker_by_default() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N1 open")
 def test_aud_n1_no_hardcoded_dec_2026_date_literals_in_src() -> None:
     src_dir = REPO_ROOT / "src" / "gdelt_intel"
     offenders: list[str] = []

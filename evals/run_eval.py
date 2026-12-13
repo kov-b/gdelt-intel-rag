@@ -54,6 +54,7 @@ from evals.stats import (
     zero_event_upper_bound,
 )
 from gdelt_intel.auth.context import RequestAuthContext
+from gdelt_intel.clock import FixedClock, build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
 from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
@@ -396,6 +397,7 @@ async def run_evaluation(
     embedder: EmbedderProtocol | None = None,
     gen_llm: LLMClient | None = None,
     judge_llm: LLMClient | None = None,
+    reference_date: dt.date | None = None,
 ) -> EvalRunReport:
     """Run two-pass evaluation (Pass 1 generate, Pass 2 judge) and persist immutable JSON."""
     split_path = dataset_dir / f"{split}.jsonl"
@@ -435,6 +437,7 @@ async def run_evaluation(
         run_slug = "v0.1_naive_dense"
         retrieval_mode = "dense_hnsw"
     elif pipeline_version == "v0.2a":
+        ref_date = reference_date or build_eval_clock(settings).today()
         pipeline = HybridRAGPipeline(
             embedder=active_embedder,
             llm=active_gen_llm,
@@ -443,10 +446,12 @@ async def run_evaluation(
             candidate_top_k=20,
             rrf_k=60,
             use_query_parser=True,
+            reference_date=ref_date,
         )
         run_slug = "v0.2a_hybrid_rrf"
         retrieval_mode = "hybrid_rrf_k60"
     elif pipeline_version == "v0.2b":
+        ref_date = reference_date or build_eval_clock(settings).today()
         reranker = CrossEncoderReranker(
             model_name=settings.reranker_model,
             cache_dir=settings.fastembed_cache_dir,
@@ -466,10 +471,12 @@ async def run_evaluation(
             reranker=reranker,
             budget_packer=packer,
             max_context_tokens=settings.harness_max_context_tokens,
+            reference_date=ref_date,
         )
         run_slug = "v0.2b_hybrid_rerank"
         retrieval_mode = "hybrid_rrf_rerank_bge_base"
     elif pipeline_version == "v0.2c":
+        ref_date = reference_date or build_eval_clock(settings).today()
         reranker = CrossEncoderReranker(
             model_name=settings.reranker_model,
             cache_dir=settings.fastembed_cache_dir,
@@ -493,6 +500,7 @@ async def run_evaluation(
             reranker=reranker,
             budget_packer=packer,
             max_context_tokens=settings.harness_max_context_tokens,
+            reference_date=ref_date,
         )
         run_slug = "v0.2c_tuned_rag"
         retrieval_mode = "hybrid_rrf_rerank_prefix_rewrite_ef160"
@@ -724,9 +732,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--results-dir", type=Path, default=Path("evals/results"))
     parser.add_argument("--judge-validation", type=Path, default=None)
     parser.add_argument("--baseline-per-query", type=Path, default=None)
+    parser.add_argument("--reference-date", type=str, default=None)
     args = parser.parse_args(argv)
 
     settings = Settings()
+    eval_clock: FixedClock = build_eval_clock(settings, cli_date=args.reference_date)
     report = asyncio.run(
         run_evaluation(
             settings=settings,
@@ -738,6 +748,7 @@ def main(argv: list[str] | None = None) -> int:
             limit=args.limit,
             judge_validation_path=args.judge_validation,
             baseline_per_query_path=args.baseline_per_query,
+            reference_date=eval_clock.today(),
         )
     )
     print(report.model_dump_json(indent=2))

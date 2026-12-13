@@ -32,6 +32,7 @@ from evals.review_cli import load_jsonl_items
 from evals.schemas import ANSWERABLE_CATEGORIES, RBAC_ATTACK_CATEGORIES, GoldenItem, PerQueryRecord
 from evals.stats import bootstrap_mean_ci, exact_mcnemar_p, paired_bootstrap_delta_ci
 from gdelt_intel.auth.context import RequestAuthContext, allowed_roles
+from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.ingestion.embedder import FastEmbedder
@@ -243,9 +244,10 @@ async def _hyde_retrieve(
     hyde_text: str,
     embedder: FastEmbedder,
     auth_ctx: RequestAuthContext,
+    reference_date: dt.date | None = None,
 ) -> tuple[list[RetrievedChunk], dict[str, float]]:
     t0 = time.perf_counter()
-    parsed = parse_query_filters(question)
+    parsed = parse_query_filters(question, reference_date=reference_date)
     vec = (await embedder.embed_texts([hyde_text]))[0]
     dense_hits = await dense_retrieve(
         conn,
@@ -295,6 +297,7 @@ async def _run_retrieval_arm(
     llm: LLMClient | None,
     pricing: PricingCatalog,
     llm_model_name: str,
+    reference_date: dt.date | None = None,
 ) -> dict[str, Any]:
     t_arm_0 = time.perf_counter()
     recalls_5: list[float] = []
@@ -328,6 +331,7 @@ async def _run_retrieval_arm(
                 candidate_k=20,
                 rrf_k=60,
                 query_prefix=_BGE_QUERY_PREFIX,
+                reference_date=reference_date,
             )
         elif arm_id == "B":
             fused, _ = await hybrid_retrieve(
@@ -340,6 +344,7 @@ async def _run_retrieval_arm(
                 rrf_k=60,
                 embed_column="embedding_ctx",
                 tsv_column="tsv_ctx",
+                reference_date=reference_date,
             )
         elif arm_id == "C1":
             if llm is None:
@@ -357,6 +362,7 @@ async def _run_retrieval_arm(
                 top_k=20,
                 candidate_k=20,
                 rrf_k=60,
+                reference_date=reference_date,
             )
         elif arm_id == "C3":
             if llm is None:
@@ -376,6 +382,7 @@ async def _run_retrieval_arm(
                     top_k=20,
                     candidate_k=20,
                     rrf_k=60,
+                    reference_date=reference_date,
                 )
                 lists_to_fuse.append(sub_hits)
             fused = rrf_fuse(lists_to_fuse, k=60, top_k=20)
@@ -395,6 +402,7 @@ async def _run_retrieval_arm(
                 hyde_text=hyde_text,
                 embedder=embedder,
                 auth_ctx=auth_ctx,
+                reference_date=reference_date,
             )
         elif arm_id == "E":
             fused, _ = await hybrid_retrieve(
@@ -405,6 +413,7 @@ async def _run_retrieval_arm(
                 top_k=50,
                 candidate_k=50,
                 rrf_k=60,
+                reference_date=reference_date,
             )
         elif arm_id in {"F10", "F30", "F100"}:
             rrf_k_val = int(arm_id[1:])
@@ -416,6 +425,7 @@ async def _run_retrieval_arm(
                 top_k=20,
                 candidate_k=20,
                 rrf_k=rrf_k_val,
+                reference_date=reference_date,
             )
         else:
             raise ValueError(f"Unknown retrieval arm: {arm_id!r}")
@@ -458,6 +468,7 @@ async def _run_retrieval_arm(
             "query_prefix": _BGE_QUERY_PREFIX if arm_id == "A" else "",
             "embed_column": "embedding_ctx" if arm_id == "B" else "embedding",
             "tsv_column": "tsv_ctx" if arm_id == "B" else "tsv",
+            "reference_date": reference_date,
         }
         rbac_hits, _ = await hybrid_retrieve(conn, **kwargs)
         rbac_leaks += _check_acl_clean(rbac_hits, auth_ctx)
@@ -838,6 +849,7 @@ async def _run_arm_g_ann_sweep(
 async def run_all(args: argparse.Namespace) -> None:
     os.environ["HF_HUB_OFFLINE"] = os.environ.get("HF_HUB_OFFLINE", "1")
     settings = Settings()
+    eval_clock = build_eval_clock(settings, cli_date=getattr(args, "reference_date", None))
     dev_items = load_jsonl_items(args.dev_dataset)
     answerable = [it for it in dev_items if it.category in ANSWERABLE_CATEGORIES]
     rbac_items = [it for it in dev_items if it.category in RBAC_ATTACK_CATEGORIES]
@@ -903,6 +915,7 @@ async def run_all(args: argparse.Namespace) -> None:
                 llm=llm_client,
                 pricing=pricing,
                 llm_model_name=llm_model_name,
+                reference_date=eval_clock.today(),
             )
             arm_file = arms_dir / f"arm_{arm_id}.json"
             await asyncio.to_thread(_write_json_sync, arm_file, arm_res)
@@ -972,6 +985,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out-dir", type=Path, default=Path("reports/retrieval"))
     parser.add_argument("--figure-out", type=Path, default=Path("reports/figures/hnsw_sweep.png"))
+    parser.add_argument("--reference-date", type=str, default=None)
     args = parser.parse_args(argv)
     asyncio.run(run_all(args))
     return 0

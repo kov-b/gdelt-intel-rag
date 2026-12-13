@@ -187,6 +187,10 @@ def _sigmoid(score: float) -> float:
     return round(1.0 / (1.0 + math.exp(-clamped)), 6)
 
 
+def _effective_ref_date(deps: AgentDeps) -> dt.date:
+    return deps.reference_date if deps.reference_date is not None else deps.clock.today()
+
+
 def _deterministic_intent(
     question: str,
     *,
@@ -194,11 +198,7 @@ def _deterministic_intent(
     recent_turns: list[dict[str, str]] | None = None,
     reference_date: dt.date | None = None,
 ) -> Intent:
-    parsed = (
-        parse_query_filters(question, reference_date=reference_date)
-        if reference_date is not None
-        else parse_query_filters(question)
-    )
+    parsed = parse_query_filters(question, reference_date=reference_date)
     low = f" {question.lower()} "
 
     countries = list(parsed.countries)
@@ -224,7 +224,7 @@ def _deterministic_intent(
         if t.get("role") == "user" and str(t.get("content", "")).strip()
     ]
     if prior_user_texts:
-        last_u = parse_query_filters(prior_user_texts[-1])
+        last_u = parse_query_filters(prior_user_texts[-1], reference_date=reference_date)
         if not prev_countries and last_u.countries:
             prev_countries = list(last_u.countries)
         if not prev_win.get("from") and last_u.date_from is not None:
@@ -343,7 +343,7 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
         question,
         history_summary=history_summary,
         recent_turns=recent_turns,
-        reference_date=deps.reference_date,
+        reference_date=_effective_ref_date(deps),
     )
     budgets = dict(state.get("budgets") or {})
 
@@ -520,8 +520,10 @@ async def plan_tools_node(state: AgentState, config: RunnableConfig) -> dict[str
 
     plan: list[dict[str, Any]] = []
     if task == "metrics":
-        m_df = df or "2026-12-07"
-        m_dt = dt_end or "2026-12-09"
+        anchor = _effective_ref_date(deps)
+        lookback = min(6, deps.settings.mcp_max_window_days)
+        m_df = df or (anchor - dt.timedelta(days=lookback)).isoformat()
+        m_dt = dt_end or anchor.isoformat()
         args: dict[str, Any] = {
             "date_from": m_df,
             "date_to": m_dt,
@@ -532,7 +534,7 @@ async def plan_tools_node(state: AgentState, config: RunnableConfig) -> dict[str
             args["country"] = countries[0]
         plan.append({"name": "query_event_metrics", "arguments": args})
     elif task == "timeline":
-        anchor = deps.reference_date or dt.datetime.now(dt.UTC).date()
+        anchor = _effective_ref_date(deps)
         lookback = min(14, deps.settings.mcp_max_window_days)
         t_df = df or (anchor - dt.timedelta(days=lookback)).isoformat()
         t_dt = dt_end or anchor.isoformat()
@@ -972,6 +974,7 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
             recent_turns,
             max_tokens=deps.settings.harness_compact_thread_tokens,
             llm_client=deps.llm_client,
+            reference_date=_effective_ref_date(deps),
         )
         if compacted:
             history_summary = new_summary
@@ -1562,7 +1565,7 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         record_abstention(reason)
 
     existing_as_of = str(state.get("data_as_of") or "").strip()
-    now_utc = dt.datetime.now(dt.UTC)
+    now_utc = deps.clock.now()
     data_as_of = (
         existing_as_of
         if (flags.get("cache_hit") and existing_as_of)

@@ -24,6 +24,7 @@ from gdelt_intel.agent import AgentDeps, AgentState, build_agent_graph
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.auth.exchange import MCP_SUPPORTED_SCOPES, exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import ensure_keypair, mint_token
+from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import FastEmbedder
@@ -89,8 +90,10 @@ async def _run_split(
     split: str,
     dataset_dir: Path,
     results_dir: Path,
+    reference_date: dt.date | None = None,
 ) -> Path:
     base_cfg = Settings()
+    eval_clock = build_eval_clock(base_cfg, cli_date=reference_date)
     eval_reader_dsn = base_cfg.eval_database_url.get_secret_value()
     eval_db_name = urlparse(eval_reader_dsn).path.lstrip("/") or "gdelt_rag_eval"
 
@@ -124,6 +127,7 @@ async def _run_split(
         timeline_date_lag_days=base_cfg.timeline_date_lag_days,
         mcp_max_window_days=base_cfg.mcp_max_window_days,
         mcp_rate_limit_per_min=500,
+        eval_reference_date=eval_clock.today(),
     )
     ensure_keypair(eval_cfg.auth_private_key_path, eval_cfg.auth_jwks_path)
 
@@ -212,7 +216,7 @@ async def _run_split(
                         pools=pools,
                         llm_client=llm_client,
                         reranker=reranker,
-                        reference_date=dt.date(2026, 12, 9),
+                        reference_date=eval_clock.today(),
                     )
                     t0 = time.perf_counter()
                     state: AgentState = {
@@ -437,9 +441,16 @@ def main() -> None:
     parser.add_argument("--split", choices=["dev", "test"], default="dev")
     parser.add_argument("--dataset-dir", type=Path, default=Path("evals/datasets/timeline_v1.0.0"))
     parser.add_argument("--results-dir", type=Path, default=Path("evals/results"))
+    parser.add_argument("--reference-date", type=str, default=None)
     args = parser.parse_args()
+    eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
     out_path = asyncio.run(
-        _run_split(split=args.split, dataset_dir=args.dataset_dir, results_dir=args.results_dir)
+        _run_split(
+            split=args.split,
+            dataset_dir=args.dataset_dir,
+            results_dir=args.results_dir,
+            reference_date=eval_clock.today(),
+        )
     )
     print(f"Wrote {out_path}")
     print(json.dumps(json.loads(out_path.read_text(encoding="utf-8"))["metrics"], indent=2))

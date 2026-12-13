@@ -143,9 +143,10 @@ jobs:
           MD_FILES=(README.md BENCHMARKS.md SECURITY.md CHANGELOG.md docs/scoping.md docs/data_card.md docs/progress.md docs/deviations.md docs/metrics_ledger.md docs/engineering_log.md docs/slo.md docs/failure_mode_matrix.md docs/interview_defense.md docs/resume_bullets.md docs/release_gate.md docs/worklog/*.md docs/adr/*.md docs/learning/*.md docs/runbooks/*.md docs/reviews/*.md evals/error_analysis/v1.1/*.md)
           uv run python scripts/claims.py verify "${MD_FILES[@]}"
           uv run python scripts/claims.py lint README.md BENCHMARKS.md docs/resume_bullets.md
-          # Phase Z0.3 lints (non-blocking in Z0; date_literal_lint blocks at Z2.1, all block at Z8)
+          # Blocking date literal check (Phase Z2.1)
+          uv run python scripts/date_literal_lint.py
+          # Non-blocking until Z8
           uv run python scripts/provenance_lint.py --warn-only
-          uv run python scripts/date_literal_lint.py --warn-only
           uv run python scripts/claims.py lint --counterweights --warn-only README.md BENCHMARKS.md docs/resume_bullets.md
 
       - name: Secret scan (gitleaks)

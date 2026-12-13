@@ -36,6 +36,7 @@ from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.auth.exchange import exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mint_token
 from gdelt_intel.cache.semantic_cache import SemanticCache
+from gdelt_intel.clock import FixedClock, SystemClock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
@@ -289,7 +290,11 @@ def create_app(
             )
         else:
             application.state.semantic_cache = None
-        application.state.reference_date = reference_date
+        effective_ref = reference_date if reference_date is not None else cfg.eval_reference_date
+        application.state.reference_date = effective_ref
+        application.state.clock = (
+            FixedClock(effective_ref) if effective_ref is not None else SystemClock()
+        )
         resolved_concurrent = (
             max_concurrent_runs if max_concurrent_runs is not None else cfg.api_max_concurrent_runs
         )
@@ -418,6 +423,7 @@ def create_app(
             reranker=app.state.reranker,
             semantic_cache=app.state.semantic_cache,
             reference_date=app.state.reference_date,
+            clock=getattr(app.state, "clock", SystemClock()),
             settings=cfg,
             event_sink=event_sink,
         )

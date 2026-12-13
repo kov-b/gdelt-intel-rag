@@ -12,6 +12,7 @@ import psycopg
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from gdelt_intel.auth.context import RequestAuthContext
+from gdelt_intel.config import default_mcp_protocol_version
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.ingestion.embedder import EmbedderProtocol
 from gdelt_intel.observability.telemetry import get_tracer
@@ -19,7 +20,7 @@ from gdelt_intel.pipelines.hybrid_rag import RerankerProtocol
 from gdelt_intel.retrieval.hybrid import hybrid_retrieve
 from gdelt_intel.retrieval.query_parser import QueryFilters
 
-MCP_PROTOCOL_VERSION = "2026-07-28"
+MCP_PROTOCOL_VERSION = default_mcp_protocol_version()
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 _SNIPPET_MAX_CHARS = 400
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from collections.abc import Sequence
 from typing import Any, Protocol
@@ -74,6 +75,7 @@ class HybridRAGPipeline:
         reranker: RerankerProtocol | None = None,
         budget_packer: BudgetPackerProtocol | None = None,
         max_context_tokens: int = 2500,
+        reference_date: dt.date | None = None,
     ) -> None:
         self.version = version
         self._embedder = embedder
@@ -91,6 +93,7 @@ class HybridRAGPipeline:
         self._reranker = reranker
         self._budget_packer = budget_packer
         self._max_context_tokens = max_context_tokens
+        self._reference_date = reference_date
 
     async def _rewrite_query(self, question: str) -> tuple[str, LLMUsage | None, float]:
         t0 = time.perf_counter()
@@ -143,6 +146,7 @@ class HybridRAGPipeline:
             iterative_scan=self._iterative_scan,
             embed_column=self._embed_column,
             tsv_column=self._tsv_column,
+            reference_date=self._reference_date,
         )
 
         ordered = fused

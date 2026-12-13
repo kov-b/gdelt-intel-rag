@@ -57,6 +57,7 @@ from gdelt_intel.api.main import create_app
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.auth.exchange import MCP_SUPPORTED_SCOPES, exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import ensure_keypair, mint_token
+from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.db.rls import tenant_tx
@@ -247,6 +248,7 @@ async def _run_v03(
     tpr_tnr: tuple[float, float] | None,
     secrets: list[Any],
     measure_ttft: bool,
+    reference_date: dt.date | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -254,6 +256,7 @@ async def _run_v03(
     dict[str, Any] | None,
 ]:
     base_cfg = Settings()
+    eval_clock = build_eval_clock(base_cfg, cli_date=reference_date)
     eval_db = (
         urlparse(base_cfg.eval_database_url.get_secret_value()).path.lstrip("/") or "gdelt_rag_eval"
     )
@@ -277,6 +280,7 @@ async def _run_v03(
                 "mcp_rate_limit_per_min": 5000,
                 "abstain_rerank_threshold": abstain_threshold,
                 "eval_llm_cache": False,
+                "eval_reference_date": eval_clock.today(),
             }
         )
         catalog = PricingCatalog.load()
@@ -332,6 +336,7 @@ async def _run_v03(
                     mcp_client_factory=_mcp_factory,
                     reranker=reranker,
                     checkpointer=saver,
+                    reference_date=eval_clock.today(),
                     max_concurrent_runs=8,
                 )
 
@@ -709,8 +714,10 @@ def main() -> int:
     parser.add_argument("--measure-ttft", action="store_true")
     parser.add_argument("--recheck-judge", action="store_true")
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--reference-date", type=str, default=None)
     args = parser.parse_args()
 
+    eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
     split_path = args.dataset_dir / f"{args.split}.jsonl"
     dataset_sha = hashlib.sha256(split_path.read_bytes()).hexdigest()
     items = load_jsonl_items(split_path)
@@ -734,6 +741,7 @@ def main() -> int:
             tpr_tnr=tpr_tnr,
             secrets=secrets,
             measure_ttft=args.measure_ttft,
+            reference_date=eval_clock.today(),
         )
     )
 

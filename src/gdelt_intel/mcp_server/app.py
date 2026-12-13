@@ -245,7 +245,7 @@ def create_mcp_app(
                 await active_redis.aclose()
 
     app = FastAPI(
-        title="GDELT Intel Stateless MCP 2026-07-28 Server",
+        title="GDELT Intel Stateless MCP Server",
         version="0.4.0",
         lifespan=_lifespan,
     )

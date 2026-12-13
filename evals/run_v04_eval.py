@@ -56,6 +56,7 @@ from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.auth.exchange import MCP_SUPPORTED_SCOPES, exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import ensure_keypair, mint_token
 from gdelt_intel.cache.semantic_cache import CacheLookupResult, SemanticCache
+from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import FastEmbedder
@@ -156,6 +157,7 @@ async def _run_pass(
     cache_enabled: bool,
     seed_entries: list[_CapturedAnswer] | None = None,
     cold_by_qid: dict[str, tuple[PerQueryRecord, str]] | None = None,
+    reference_date: dt.date | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -164,6 +166,7 @@ async def _run_pass(
     dict[str, Any],
 ]:
     base_cfg = Settings()
+    eval_clock = build_eval_clock(base_cfg, cli_date=reference_date)
     eval_db = (
         urlparse(base_cfg.eval_database_url.get_secret_value()).path.lstrip("/") or "gdelt_rag_eval"
     )
@@ -191,6 +194,7 @@ async def _run_pass(
                 "semantic_cache_ttl_sec": 3600,
                 "otel_exporter_otlp_enabled": False,
                 "eval_llm_cache": False,
+                "eval_reference_date": eval_clock.today(),
             }
         )
         catalog = PricingCatalog.load()
@@ -270,6 +274,7 @@ async def _run_pass(
                     checkpointer=saver,
                     semantic_cache=active_cache,
                     embedder=embedder,
+                    reference_date=eval_clock.today(),
                     max_concurrent_runs=8,
                 )
 
@@ -573,6 +578,7 @@ async def _run_all_async(
     tpr_tnr: tuple[float, float],
     secrets: list[RestrictedSecretSpec],
     v03_pq: Path,
+    reference_date: dt.date | None = None,
 ) -> tuple[
     EvalRunReport, list[PerQueryRecord], EvalRunReport, list[PerQueryRecord], dict[str, Any]
 ]:
@@ -586,6 +592,7 @@ async def _run_all_async(
         tpr_tnr=tpr_tnr,
         secrets=secrets,
         cache_enabled=False,
+        reference_date=reference_date,
     )
     del cold_stats
 
@@ -606,6 +613,7 @@ async def _run_all_async(
         cache_enabled=True,
         seed_entries=captured_seeds,
         cold_by_qid=cold_by_qid,
+        reference_date=reference_date,
     )
 
     hit_latencies: list[float] = []
@@ -677,8 +685,10 @@ def main() -> int:
         type=Path,
         default=Path("reports/judge_validation/faithfulness_v1.json"),
     )
+    parser.add_argument("--reference-date", type=str, default=None)
     args = parser.parse_args()
 
+    eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
     split_path = args.dataset_dir / f"{args.split}.jsonl"
     dataset_sha = hashlib.sha256(split_path.read_bytes()).hexdigest()
     items = load_jsonl_items(split_path)
@@ -697,6 +707,7 @@ def main() -> int:
             tpr_tnr=tpr_tnr,
             secrets=secrets,
             v03_pq=v03_pq,
+            reference_date=eval_clock.today(),
         )
     )
 

@@ -10,9 +10,10 @@ from functools import lru_cache
 
 from pydantic import BaseModel, Field
 
+from gdelt_intel.clock import Clock, SystemClock
 from gdelt_intel.ingestion.reference import load_reference_tables
 
-_DEFAULT_REF_DATE = dt.date(2026, 12, 9)
+_SYSTEM_CLOCK = SystemClock()
 
 _MONTHS: dict[str, int] = {
     "jan": 1,
@@ -413,10 +414,16 @@ def _parse_countries(query: str) -> tuple[list[str], list[str]]:
 def parse_query_filters(
     query: str,
     *,
-    reference_date: dt.date = _DEFAULT_REF_DATE,
+    reference_date: dt.date | None = None,
+    clock: Clock | None = None,
 ) -> QueryFilters:
     """Deterministically extract temporal windows and ISO2 country codes from analyst queries."""
-    date_from, date_to = _parse_dates(query, reference_date=reference_date)
+    resolved_ref = (
+        reference_date
+        if reference_date is not None
+        else (clock.today() if clock is not None else _SYSTEM_CLOCK.today())
+    )
+    date_from, date_to = _parse_dates(query, reference_date=resolved_ref)
     countries, notes = _parse_countries(query)
     return QueryFilters(
         date_from=date_from,

@@ -2,11 +2,25 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import json
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_TOOLS_LOCK_PATH = Path(__file__).resolve().parents[2] / "config" / "tools.lock.json"
+
+
+def default_mcp_protocol_version() -> str:
+    """Read the pinned MCP protocol version dynamically from `config/tools.lock.json`."""
+    if _DEFAULT_TOOLS_LOCK_PATH.is_file():
+        data = json.loads(_DEFAULT_TOOLS_LOCK_PATH.read_text(encoding="utf-8"))
+        proto = data.get("protocol_version")
+        if isinstance(proto, str) and proto.strip():
+            return proto.strip()
+    return "latest"
 
 
 class Settings(BaseSettings):
@@ -91,6 +105,7 @@ class Settings(BaseSettings):
     embedding_model_v2: str = "BAAI/bge-base-en-v1.5"
     embedding_dim_v2: int = Field(default=768, ge=64, le=4096)
     embedding_dual_write: bool = False
+    reranker_enabled: bool = True
     reranker_model: str = "BAAI/bge-reranker-base"
     fastembed_cache_dir: Path = Path(".cache/fastembed")
     embedding_index_version: str = "v1"
@@ -109,7 +124,7 @@ class Settings(BaseSettings):
     retention_days: int = Field(default=30, ge=1)
 
     # ---------- MCP ----------
-    mcp_protocol_version: str = "2026-07-28"
+    mcp_protocol_version: str = Field(default_factory=default_mcp_protocol_version)
     mcp_server_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:8001/mcp"))
     mcp_use_google_id_token: bool = False
     mcp_allowed_tools: str = "hybrid_search,query_event_metrics"
@@ -127,6 +142,7 @@ class Settings(BaseSettings):
     abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     freshness_slo_minutes: int = Field(default=45, ge=1, le=10_080)
     timeline_date_lag_days: int = Field(default=1, ge=0, le=7)
+    eval_reference_date: dt.date | None = None
     query_trace_log_path: Path | None = None
 
     # ---------- Semantic cache ----------
@@ -168,6 +184,13 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_str_to_none(cls, value: Any) -> Any:
         if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
+
+    @field_validator("eval_reference_date", mode="before")
+    @classmethod
+    def _empty_eval_date_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
             return None
         return value
 
