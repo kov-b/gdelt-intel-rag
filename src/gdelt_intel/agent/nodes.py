@@ -704,8 +704,8 @@ def _ingest_tool_results(
                     "rerank_prob": _sigmoid(float(rerank_raw))
                     if rerank_raw is not None
                     else min(1.0, max(0.0, score * 10.0 if score < 0.1 else score)),
-                    "tenant_id": str(item.get("tenant_id", deps.auth_ctx.tenant_id)),
-                    "access_role": str(item.get("access_role", "public")),
+                    "tenant_id": str(item.get("tenant_id") or ""),
+                    "access_role": str(item.get("access_role") or ""),
                     "title": str(item.get("title", "")),
                     "event_date": item.get("event_date"),
                     "date_added": item.get("date_added"),

@@ -85,7 +85,7 @@
           "top_k": {
             "default": 10,
             "description": "Maximum items to return.",
-            "maximum": 100,
+            "maximum": 20,
             "minimum": 1,
             "title": "Top K",
             "type": "integer"
@@ -109,6 +109,19 @@
               },
               "doc_id": {
                 "title": "Doc Id",
+                "type": "string"
+              },
+              "tenant_id": {
+                "title": "Tenant Id",
+                "type": "string"
+              },
+              "access_role": {
+                "title": "Access Role",
+                "type": "string"
+              },
+              "source_uri": {
+                "default": "",
+                "title": "Source Uri",
                 "type": "string"
               },
               "title": {
@@ -168,6 +181,8 @@
             "required": [
               "source_id",
               "doc_id",
+              "tenant_id",
+              "access_role",
               "title",
               "source_type",
               "score",
@@ -376,8 +391,8 @@
     }
   ],
   "tool_hashes": {
-    "hybrid_search": "f19c91fc3558a7790005755335327686ab25834163ba1ec2dc6f34dc113b747a",
+    "hybrid_search": "45fd8af22b8fec91b66d6f9af0a24f46553cd0ae3a2265a89153d55fc1becf6c",
     "query_event_metrics": "69c947cc4bf95c8af4bc858ecb32e7057e72e692e3ff6370a6c2e5a2ef197354"
   },
-  "manifest_sha256": "197915e6349634717f067e49c26568944f34d300340d3be0ed0645725312bce6"
+  "manifest_sha256": "06c3e1a8803f12ac4597b58ac7e78be8fab84828be89d3bf8b1962ad1093041d"
 }

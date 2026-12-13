@@ -273,6 +273,8 @@ async def test_agent_graph_plan_before_read_and_offload_and_repeat_stop(tmp_path
     injected_item = {
         "source_id": "00000000-0000-0000-0000-000000000001",
         "doc_id": "10000000-0000-0000-0000-000000000001",
+        "tenant_id": "global_public",
+        "access_role": "public",
         "title": "Hamburg Port",
         "event_date": "2026-12-08",
         "country": "DE",

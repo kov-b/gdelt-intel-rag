@@ -85,7 +85,6 @@ def test_aud_a1_same_tenant_other_user_thread_resume_rejected() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A2 open")
 def test_aud_a2_hybrid_search_item_exposes_acl_metadata() -> None:
     fields = set(HybridSearchItem.model_fields)
     assert {"tenant_id", "access_role", "source_uri"}.issubset(fields)
@@ -308,7 +307,6 @@ async def test_aud_n11_single_rerank_locus_no_double_rerank(
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N12 open")
 def test_aud_n12_hybrid_search_top_k_capped_at_mcp_max_top_k() -> None:
     max_k = Settings().mcp_max_top_k
     with pytest.raises(ValidationError):

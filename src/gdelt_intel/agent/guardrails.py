@@ -30,10 +30,18 @@ class VerifiedCitationResult:
 
 
 def is_chunk_authorized(meta: dict[str, Any], auth_ctx: RequestAuthContext) -> bool:
-    """Verify tenant and hierarchical role authorization for a single retrieved chunk."""
-    tenant_id = str(meta.get("tenant_id", ""))
-    access_role = str(meta.get("access_role", ""))
-    if tenant_id not in {auth_ctx.tenant_id, "global_public"}:
+    """Verify tenant and hierarchical role ACL for a chunk; fail closed on missing metadata."""
+    raw_tenant = meta.get("tenant_id")
+    raw_role = meta.get("access_role")
+    if not isinstance(raw_tenant, str) or not raw_tenant.strip():
+        return False
+    if not isinstance(raw_role, str) or not raw_role.strip():
+        return False
+    tenant_id = raw_tenant.strip()
+    access_role = raw_role.strip()
+    if tenant_id == "global_public":
+        return access_role == "public"
+    if tenant_id != auth_ctx.tenant_id:
         return False
     return access_role in set(allowed_roles(auth_ctx.role))
 

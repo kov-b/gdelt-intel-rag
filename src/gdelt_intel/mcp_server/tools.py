@@ -44,7 +44,7 @@ class HybridSearchInput(BaseModel):
         max_length=2,
         description="Optional corpus source type filter.",
     )
-    top_k: int = Field(default=10, ge=1, le=100, description="Maximum items to return.")
+    top_k: int = Field(default=10, ge=1, le=20, description="Maximum items to return.")
 
     @field_validator("query")
     @classmethod
@@ -75,6 +75,9 @@ class HybridSearchItem(BaseModel):
 
     source_id: str
     doc_id: str
+    tenant_id: str
+    access_role: str
+    source_uri: str = ""
     title: str
     event_date: str | None = None
     country: str | None = None
@@ -273,6 +276,9 @@ async def execute_hybrid_search(
             HybridSearchItem(
                 source_id=str(chunk.chunk_id),
                 doc_id=str(chunk.doc_id),
+                tenant_id=chunk.tenant_id,
+                access_role=chunk.access_role,
+                source_uri=chunk.source_uri or "",
                 title=chunk.title[:200],
                 event_date=chunk.event_date.isoformat() if chunk.event_date else None,
                 country=chunk.country_iso2.strip() if chunk.country_iso2 else None,

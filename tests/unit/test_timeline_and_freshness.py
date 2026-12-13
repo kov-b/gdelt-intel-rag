@@ -209,6 +209,8 @@ async def test_timeline_graph_plans_metrics_then_day_searches_and_emits_agui_ent
         {
             "source_id": "00000000-0000-0000-0000-000000000007",
             "doc_id": "10000000-0000-0000-0000-000000000007",
+            "tenant_id": "global_public",
+            "access_role": "public",
             "title": "Berlin Talks Open",
             "event_date": "2026-12-07",
             "date_added": "2026-12-09T23:45:00Z",  # 14m before EOD ref_date -> fresh!
@@ -221,6 +223,8 @@ async def test_timeline_graph_plans_metrics_then_day_searches_and_emits_agui_ent
         {
             "source_id": "00000000-0000-0000-0000-000000000009",
             "doc_id": "10000000-0000-0000-0000-000000000009",
+            "tenant_id": "global_public",
+            "access_role": "public",
             "title": "Frankfurt Agreement",
             "event_date": "2026-12-09",
             "date_added": "2026-12-09T23:45:00Z",
@@ -293,6 +297,8 @@ async def test_freshness_stale_warning_and_empty_timeline_abstention(tmp_path: P
         {
             "source_id": "00000000-0000-0000-0000-000000000007",
             "doc_id": "10000000-0000-0000-0000-000000000007",
+            "tenant_id": "global_public",
+            "access_role": "public",
             "title": "Old Event",
             "event_date": "2026-12-07",
             "date_added": "2026-12-07T10:00:00Z",
@@ -305,6 +311,8 @@ async def test_freshness_stale_warning_and_empty_timeline_abstention(tmp_path: P
         {
             "source_id": "00000000-0000-0000-0000-000000000009",
             "doc_id": "10000000-0000-0000-0000-000000000009",
+            "tenant_id": "global_public",
+            "access_role": "public",
             "title": "Stale Event",
             "event_date": "2026-12-09",
             "date_added": "2026-12-09T10:00:00Z",  # 13h59m before 23:59:59Z -> stale!
