@@ -111,6 +111,7 @@ class Settings(BaseSettings):
     # ---------- MCP ----------
     mcp_protocol_version: str = "2026-07-28"
     mcp_server_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:8001/mcp"))
+    mcp_use_google_id_token: bool = False
     mcp_allowed_tools: str = "hybrid_search,query_event_metrics"
     mcp_tool_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
     mcp_max_top_k: int = Field(default=20, ge=1, le=100)

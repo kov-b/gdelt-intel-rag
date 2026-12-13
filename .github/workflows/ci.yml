@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "phase-*"]
+    branches: ["main", "phase-*", "demo/*"]
   pull_request:
     branches: ["main"]
 
@@ -49,8 +49,11 @@ jobs:
       DATABASE_URL_OWNER: postgresql://app_owner:change_me_owner@127.0.0.1:5432/gdelt_rag_live
       EVAL_DATABASE_URL: postgresql://app_reader:change_me_reader@127.0.0.1:5432/gdelt_rag_eval
       CHECKPOINT_DATABASE_URL: postgresql://app_checkpoint:change_me_ckpt@127.0.0.1:5432/gdelt_rag_live
+      DATABASE_URL_AUDITOR: postgresql://app_auditor:change_me_auditor@127.0.0.1:5432/gdelt_rag_live
       DATABASE_URL_MAINT: postgresql://app_maint:change_me_maint@127.0.0.1:5432/gdelt_rag_live
       REDIS_URL: redis://127.0.0.1:6379/0
+      FASTEMBED_CACHE_DIR: .cache/fastembed
+      UV_PYTHON: "3.12"
 
     steps:
       - name: Checkout repository
@@ -94,6 +97,45 @@ jobs:
 
       - name: Pytest with coverage
         run: uv run pytest --cov=gdelt_intel --cov-fail-under=85 -q
+
+      - name: Load CI smoke fixture into eval DB
+        run: PYTHONPATH=. uv run python scripts/load_ci_fixture.py --database-name gdelt_rag_eval
+
+      - name: Run CI retrieval, RBAC canary, and security smoke eval
+        run: PYTHONPATH=. uv run python scripts/run_ci_smoke_eval.py --database-name gdelt_rag_eval --output /tmp/ci_smoke_current.json
+
+      - name: Enforce CI regression gate
+        run: PYTHONPATH=. uv run python scripts/regression_gate.py --baseline evals/results/ci_smoke_baseline.json --current /tmp/ci_smoke_current.json --summary-out "${GITHUB_STEP_SUMMARY}"
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "1.10.5"
+          terraform_wrapper: false
+
+      - name: Terraform fmt and validate
+        run: |
+          terraform -chdir=infra/terraform fmt -check -recursive
+          terraform -chdir=infra/terraform init -backend=false -no-color
+          terraform -chdir=infra/terraform validate -no-color
+          terraform -chdir=infra/terraform/bootstrap init -backend=false -no-color
+          terraform -chdir=infra/terraform/bootstrap validate -no-color
+
+      - name: Trivy IaC and filesystem scan
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work aquasec/trivy:latest config --quiet --severity HIGH,CRITICAL --exit-code 1 /work/infra/terraform
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work aquasec/trivy:latest fs --quiet --severity CRITICAL --exit-code 1 --skip-dirs /work/.venv,/work/.git,/work/.cache /work
+
+      - name: Generate SBOM (Syft CycloneDX)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/work" -w /work anchore/syft:latest dir:/work -o cyclonedx-json=/work/sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 14
 
       - name: Verify Markdown claims
         run: |

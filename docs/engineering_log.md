@@ -415,3 +415,28 @@ Implement full data lifecycle governance and operational readiness (`§P7.0–§
 ### 5. Honest Trade-Offs & Next
 - Keeping `embedding_v2` populated in `chunks` adds `+20.54 MB` on disk until a future drop migration if `v2` is never promoted, in exchange for instantaneous rollback safety during cutover windows.
 - **Next (Phase 8 `v1.0`):** Cloud deployment, multi-stage hardened Docker image, GCP Terraform IaC (`cloud_run`, `cloud_sql`, `memorystore`, `artifact_registry`, `secret_manager`, `iam`, `monitoring`), and GitHub Actions CI/CD release gate.
+
+
+---
+
+## Entry #09 — Phase 8: Hardened Container, GCP Terraform IaC, FinOps & CI/CD Regression Gate (`v1.0.0`)
+- **Date:** `2026-12-13` · **Branch:** `phase-8-cloud-iac-cicd` -> `main` (`tag phase-8-done`) · **ADR:** [ADR-009](docs/adr/ADR-009-cloud-finops-and-aws-parity.md)
+
+### 1. Goal & Scope
+Package `gdelt-intel-rag` as a hardened non-root multi-stage Docker image (`api`, `mcp`, `ingest`, `migrate`), add Cloud Run service-to-service IAM ID-token support (`X-Serverless-Authorization`), provision complete scale-to-zero GCP infrastructure in Terraform (`infra/terraform/`, `bootstrap/`) validated via `fmt`, `validate`, `tflint`, and `trivy config` (`DEV-004` defers live `apply` with billing), implement an automated PR CI regression gate backed by a compact committed fixture + 1,080 canary probes + Trivy/Syft SBOM, prove merge blocking on a throwaway RBAC regression branch (`demo/regression-gate-proof`), and wire keyless WIF canary rollout (`deploy.yml`).
+
+### 2. Design Choices (`ADR-009`)
+- **Two-layer Cloud Run IAM + MCP JWT:** `gdelt-intel-mcp` deploys with `INGRESS_TRAFFIC_INTERNAL_ONLY` and `roles/run.invoker` granted exclusively to `api-sa`; `MCPClient` attaches Google OIDC tokens via `X-Serverless-Authorization` while keeping tenant/role MCP JWTs in `Authorization`.
+- **Keep exact evaluated FP32 reranker:** Keeping `BAAI/bge-reranker-base` baked offline keeps OCI compressed transfer size at 1,228.8[src:reports/deploy/image_20261213T074352Z.json#compressed_content_mb] MB (`< 1.5 GB`) while guaranteeing identical abstention thresholds (`0.002`) vs `v0.3`/`v0.4` locked `TEST`.
+
+### 3. Problems Found & Resolved During Build/Verification
+- **Runtime missing `data/reference/` inside container:** `.dockerignore` initially ignored all of `data/`, causing `parse_query_filters()` -> `load_reference_tables()` to raise `FileNotFoundError` (`503` on first container `/query`). Whitelisted `!data/reference` and added `COPY data/reference` to `Dockerfile`.
+- **Gitleaks false positive on Debian Python base layer `GPG_KEY`:** `docker history` in `image_20261213T074352Z.json` included the public CPython release PGP fingerprint from `python:3.12-slim`. Added scoped `regexTarget = "line"` allowlist in `.gitleaks.toml` and scrubbed `GPG_KEY=` inside `scripts/deploy/record_image_report.py`.
+
+### 4. Measured Phase 8 Results
+- **Container Smoke & Cold Start (`reports/deploy/container_smoke_20261213T074805Z.json`):** `UID` 10001[src:reports/deploy/image_20261213T074352Z.json#uid]; 10[src:reports/deploy/container_smoke_20261213T074805Z.json#cold_start.runs] cold container restarts measured `p50` 3,151.11[src:reports/deploy/container_smoke_20261213T074805Z.json#cold_start.latency_ms.p50] ms / `p95` 3,798.31[src:reports/deploy/container_smoke_20261213T074805Z.json#cold_start.latency_ms.p95] ms; 50[src:reports/deploy/container_smoke_20261213T074805Z.json#warm_queries.queries_n] warm DEV queries hit 0[src:reports/deploy/container_smoke_20261213T074805Z.json#warm_queries.errors] errors (`p50` 2,196.43[src:reports/deploy/container_smoke_20261213T074805Z.json#warm_queries.latency_ms.p50] ms, `p95` 3,110.36[src:reports/deploy/container_smoke_20261213T074805Z.json#warm_queries.latency_ms.p95] ms) and 0[src:reports/deploy/container_smoke_20261213T074805Z.json#canary_probe.leak_count] canary leaks.
+- **Terraform, CI Gate & Regression Proof:** `fmt`, `validate`, `bootstrap validate`, `tflint`, and `trivy config` exited 0[src:reports/deploy/terraform_validation_20261213T074759Z.json#checks.trivy_config_high_critical.exit_code] (`17` HCL files, `0` misconfigurations). CI baseline (`evals/results/ci_smoke_baseline.json`) hit `Recall@5` 0.76[src:evals/results/ci_smoke_baseline.json#retrieval.recall_at_5] and 0[src:evals/results/ci_smoke_baseline.json#rbac_leak_count] leaks across 1,080[src:evals/results/ci_smoke_baseline.json#canary_probes_n] probes; weakening ACL/RLS on `demo/regression-gate-proof` failed CI run `49085751125` (5[src:reports/deploy/regression_gate_demo.json#tests_failed] RBAC/RLS/security failures). Test suite reaches 244[src:reports/env/phase8_test_summary.json#tests_passed] passing tests at 86.69%[src:reports/env/phase8_test_summary.json#coverage_percent] coverage.
+
+### 5. Honest Trade-Offs & Next
+- Cloud infrastructure is verified statically and via local Docker containers rather than live billed GCP resources (`DEV-004`), ready for one-command human apply via `infra/README.md`.
+- **Next (Phase 9 `v1.1`):** GDELT specialization — dedicated `timeline` intent with progressive `timeline_entry` AG-UI events, SQL-derived `timeline_v1.0.0` benchmark (`Kendall tau`, date accuracy), freshness SLO reporting, real-use trace open coding (L3), and outside review.

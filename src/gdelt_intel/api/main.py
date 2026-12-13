@@ -328,6 +328,7 @@ def create_app(
                 bearer_token=mcp_tok,
                 base_url=base_url,
                 timeout_sec=cfg.mcp_tool_timeout_sec,
+                use_google_id_token=cfg.mcp_use_google_id_token,
             )
             own_client = True
 

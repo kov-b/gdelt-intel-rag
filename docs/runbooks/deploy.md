@@ -28,5 +28,21 @@
    - `GET http://127.0.0.1:8001/health` returns `200` (`stateless: true`).
    - Run `PYTHONPATH=. uv run python scripts/verify_audit_chain.py` confirming `intact: true`.
 
-## 2. Cloud Deployment (Phase 8 Extension)
-Terraform IaC (`infra/terraform/`) and multi-stage Cloud Run deployments (`api`, `mcp`, `ingest` jobs, Secret Manager, Workload Identity Federation) extend this runbook in Phase 8 (`v1.0`).
+## 2. Cloud Deployment (Phase 8 Cloud Run + Terraform + WIF)
+
+Full infrastructure provisioning and FinOps instructions live in [`infra/README.md`](infra/README.md).
+
+### Initial Provisioning (`infra/terraform/`)
+1. Run one-time GCS backend & API bootstrap (`infra/terraform/bootstrap/`), build/push initial container image (`gdelt-intel-rag`), and apply `infra/terraform/` cleanly (`terraform plan` -> `terraform apply`).
+2. Populate Secret Manager versions out-of-band with `gcloud secrets versions add` (`gdelt-intel-database-url-*`, `gdelt-intel-redis-url`, `gdelt-intel-gemini-api-key`, `gdelt-intel-jwt-private-key`, `gdelt-intel-jwt-jwks`) — **never** commit secret values to Git or Terraform state.
+3. Run schema migrations and seed ingestion jobs:
+   ```bash
+   gcloud run jobs execute gdelt-intel-migrate --region=us-central1 --wait
+   gcloud run jobs execute gdelt-intel-ingest --region=us-central1 --wait
+   ```
+
+### Continuous Canary Rollout (`.github/workflows/deploy.yml`)
+1. Triggered on release tags `v*` (or `workflow_dispatch`) using keyless **Workload Identity Federation** (`WIF_PROVIDER` + `WIF_SERVICE_ACCOUNT`) — zero long-lived JSON keys.
+2. Builds & pushes immutable tag to Artifact Registry, runs `gdelt-intel-migrate`, updates `gdelt-intel-ingest` & `gdelt-intel-mcp` (internal-only ingress), and deploys `gdelt-intel-api` with `--no-traffic --tag canary`.
+3. Runs `scripts/cloud_smoke.py --api-url <CANARY_URL> --mcp-url <MCP_URL> --expect-mcp-blocked` (verifies `/health`, 4 identities `/whoami` + `/query`, AG-UI `/stream`, 0 canary leaks, and private MCP `403`/`404` rejection).
+4. Shifts traffic progressively `10%` (`--to-revisions=<NEW>=10,<PREV>=90`, 30s soak) -> `100%` (`--to-latest`).

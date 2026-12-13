@@ -29,3 +29,12 @@ data/snapshots/*.dump
 .DS_Store
 *.swp
 *.swo
+
+# Terraform state & local config
+**/.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+infra/terraform/terraform.tfvars
+infra/terraform/backend.hcl
