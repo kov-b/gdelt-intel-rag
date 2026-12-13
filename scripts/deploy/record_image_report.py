@@ -60,12 +60,13 @@ def collect_image_report(image: str) -> dict[str, Any]:
         if len(parts) == 3:
             layer_mb = round(_parse_size_mb(parts[1]), 3)
             uncompressed_sum_mb += layer_mb
+            created = re.sub(r"GPG_KEY=[A-Za-z0-9]+", "GPG_KEY=[PUBLIC_PGP_ID]", parts[2][:200])
             layers.append(
                 {
                     "id": parts[0],
                     "size": parts[1],
                     "size_mb": layer_mb,
-                    "created_by": parts[2][:200],
+                    "created_by": created,
                 }
             )
 
