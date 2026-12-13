@@ -10,10 +10,12 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import psycopg
+import psycopg_pool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.postgres.base import BasePostgresSaver
 from langgraph.checkpoint.serde import _msgpack as _lg_msgpack
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from psycopg.rows import dict_row
 
 from gdelt_intel.auth.context import (
     RequestAuthContext,
@@ -208,3 +210,34 @@ async def open_checkpointer(settings: Settings) -> AsyncIterator[AsyncPostgresSa
                 "run `python -m gdelt_intel.db.migrate` as app_owner first."
             )
         yield saver
+
+
+@asynccontextmanager
+async def open_pooled_checkpointer(settings: Settings) -> AsyncIterator[AsyncPostgresSaver]:
+    """Open a pooled least-privilege Postgres checkpointer for long-lived FastAPI lifespan."""
+    serde = build_strict_msgpack_serializer(settings)
+    dsn = settings.checkpoint_database_url.get_secret_value()
+    pool: psycopg_pool.AsyncConnectionPool[Any] = psycopg_pool.AsyncConnectionPool(
+        dsn,
+        min_size=1,
+        max_size=max(2, settings.db_pool_max),
+        open=False,
+        kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},
+    )
+    await pool.open(wait=True, timeout=5.0)
+    try:
+        saver = AsyncPostgresSaver(conn=pool, serde=serde)
+        expected_v = len(BasePostgresSaver.MIGRATIONS) - 1
+        async with pool.connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.execute("SELECT COALESCE(MAX(v), -1) AS v FROM checkpoint_migrations")
+                row = await cur.fetchone()
+        current_v = int(row["v"]) if row is not None else -1
+        if current_v < expected_v:
+            raise RuntimeError(
+                f"LangGraph checkpoint schema at version {current_v}, expected >= {expected_v}; "
+                "run `python -m gdelt_intel.db.migrate` as app_owner first."
+            )
+        yield saver
+    finally:
+        await pool.close()

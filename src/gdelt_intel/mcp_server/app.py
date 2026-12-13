@@ -34,11 +34,13 @@ from gdelt_intel.mcp_server.audit import (
     write_auth_failure,
 )
 from gdelt_intel.mcp_server.policy import (
+    DenyReason,
     PolicyViolation,
     TenantRateLimiter,
     enforce_argument_bounds,
     enforce_resource_policy,
     enforce_tool_policy,
+    metric_category_for_deny_reason,
 )
 from gdelt_intel.mcp_server.protocol import (
     ARTIFACT_UNAVAILABLE_MESSAGE,
@@ -325,9 +327,10 @@ def create_mcp_app(
             if offloaded and tool_name:
                 record_offload(tool_name)
             if decision == "deny":
-                if reason in {"forbidden", "scope_denied", "tool_not_allowed", "unauthorized"}:
+                cat = metric_category_for_deny_reason(reason)
+                if cat == "rbac":
                     record_rbac_denial("mcp")
-                elif reason.startswith("rate_limit"):
+                elif cat == "rate_limit":
                     record_rate_limit_rejection("mcp_tenant")
             await _record_audit(
                 active_pools.writer,
@@ -467,7 +470,11 @@ def create_mcp_app(
             # 4. Per-tenant distributed rate limit (fail-closed stricter fallback if Redis down)
             allowed, used_fallback = await rate_limiter.check_and_consume(tenant_id)
             if not allowed:
-                reason = "rate_limit_fallback_exceeded" if used_fallback else "rate_limit_exceeded"
+                reason = (
+                    DenyReason.RATE_LIMIT_FALLBACK_EXCEEDED
+                    if used_fallback
+                    else DenyReason.RATE_LIMIT_EXCEEDED
+                )
                 return await _audit_and_reply(
                     status_code=429,
                     payload=jsonrpc_error(

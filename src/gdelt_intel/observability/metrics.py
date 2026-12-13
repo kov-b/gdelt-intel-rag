@@ -88,7 +88,9 @@ PROM_RATE_LIMIT_REJECTIONS = Counter(
 )
 
 
-def _meter() -> otel_metrics.Meter:
+def _meter(meter_provider: otel_metrics.MeterProvider | None = None) -> otel_metrics.Meter:
+    if meter_provider is not None:
+        return meter_provider.get_meter("gdelt_intel.observability", version="0.4.0")
     return otel_metrics.get_meter("gdelt_intel.observability", version="0.4.0")
 
 
@@ -137,6 +139,66 @@ _OTEL_RATELIMIT_COUNTER = _meter().create_counter(
     unit="{request}",
     description="Rate-limit and concurrency rejections",
 )
+
+
+def rebind_otel_instruments(meter_provider: otel_metrics.MeterProvider | None = None) -> None:
+    """Bind OTel counters/histograms to the active or supplied `MeterProvider` (N23)."""
+    global _OTEL_TOKEN_HIST
+    global _OTEL_GENAI_DURATION_HIST
+    global _OTEL_MCP_CLIENT_DURATION_HIST
+    global _OTEL_MCP_SERVER_DURATION_HIST
+    global _OTEL_CACHE_COUNTER
+    global _OTEL_ABSTAIN_COUNTER
+    global _OTEL_RBAC_COUNTER
+    global _OTEL_OFFLOAD_COUNTER
+    global _OTEL_RATELIMIT_COUNTER
+
+    m = _meter(meter_provider)
+    _OTEL_TOKEN_HIST = m.create_histogram(
+        name="gen_ai.client.token.usage",
+        unit="{token}",
+        description="Measures number of input and output tokens used",
+    )
+    _OTEL_GENAI_DURATION_HIST = m.create_histogram(
+        name="gen_ai.client.operation.duration",
+        unit="s",
+        description="GenAI operation duration",
+    )
+    _OTEL_MCP_CLIENT_DURATION_HIST = m.create_histogram(
+        name="mcp.client.operation.duration",
+        unit="s",
+        description="MCP client operation duration",
+    )
+    _OTEL_MCP_SERVER_DURATION_HIST = m.create_histogram(
+        name="mcp.server.operation.duration",
+        unit="s",
+        description="MCP server operation duration",
+    )
+    _OTEL_CACHE_COUNTER = m.create_counter(
+        name="gdelt.cache.requests",
+        unit="{request}",
+        description="Semantic cache outcomes",
+    )
+    _OTEL_ABSTAIN_COUNTER = m.create_counter(
+        name="gdelt.abstentions",
+        unit="{request}",
+        description="Agent abstentions by reason category",
+    )
+    _OTEL_RBAC_COUNTER = m.create_counter(
+        name="gdelt.rbac.denials",
+        unit="{request}",
+        description="RBAC and policy denials",
+    )
+    _OTEL_OFFLOAD_COUNTER = m.create_counter(
+        name="gdelt.offloads",
+        unit="{payload}",
+        description="MCP payload offloads",
+    )
+    _OTEL_RATELIMIT_COUNTER = m.create_counter(
+        name="gdelt.rate_limit.rejections",
+        unit="{request}",
+        description="Rate-limit and concurrency rejections",
+    )
 
 
 def _normalize_abstain_category(reason: str) -> str:

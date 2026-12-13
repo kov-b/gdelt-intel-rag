@@ -253,3 +253,42 @@ def test_version_endpoint_and_parity_check(tmp_path: Path) -> None:
         )
         == 1
     )
+
+
+@pytest.mark.unit
+def test_otel_in_memory_metric_reader_exports_points() -> None:
+    from opentelemetry.sdk.metrics import MeterProvider
+    from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+    from gdelt_intel.observability.metrics import (
+        rebind_otel_instruments,
+        record_llm_usage,
+        record_rbac_denial,
+    )
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    try:
+        rebind_otel_instruments(provider)
+        record_rbac_denial("mcp")
+        record_llm_usage(
+            operation="chat",
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            input_tokens=100,
+            output_tokens=25,
+            duration_sec=0.12,
+        )
+        data = reader.get_metrics_data()
+        names = {
+            metric.name
+            for rm in data.resource_metrics
+            for sm in rm.scope_metrics
+            for metric in sm.metrics
+        }
+        assert "gdelt.rbac.denials" in names
+        assert "gen_ai.client.token.usage" in names
+        assert "gen_ai.client.operation.duration" in names
+    finally:
+        rebind_otel_instruments()
+        provider.shutdown()

@@ -367,7 +367,6 @@ async def test_aud_n16_internal_error_text_not_leaked_to_clients() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N20 open")
 def test_aud_n20_api_compiles_graph_once_with_shared_checkpointer() -> None:
     src = inspect.getsource(api_main.create_app)
     run_agent_idx = src.find("async def _run_agent")
@@ -377,7 +376,6 @@ def test_aud_n20_api_compiles_graph_once_with_shared_checkpointer() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N21 open")
 async def test_aud_n21_mcp_client_caches_tools_list_within_ttl() -> None:
     tools_list_calls = 0
     manifest = build_tool_manifest(("hybrid_search", "query_event_metrics"))
@@ -413,7 +411,6 @@ async def test_aud_n21_mcp_client_caches_tools_list_within_ttl() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N22 open")
 def test_aud_n22_budget_tokenizer_not_rglobbed_per_call(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -436,14 +433,12 @@ def test_aud_n22_budget_tokenizer_not_rglobbed_per_call(
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N23 open")
 def test_aud_n23_otel_meter_provider_configured_not_noop() -> None:
     configure_telemetry(Settings(), auto_instrument_libs=False)
     assert isinstance(otel_metrics.get_meter_provider(), MeterProvider)
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N24 open")
 async def test_aud_n24_mcp_insufficient_scope_increments_rbac_counter(tmp_path: Path) -> None:
     priv_path = tmp_path / "key.pem"
     jwks_path = tmp_path / "jwks.json"
@@ -522,6 +517,8 @@ async def test_aud_n24_mcp_insufficient_scope_increments_rbac_counter(tmp_path: 
             headers={
                 "Authorization": f"Bearer {tok}",
                 "MCP-Protocol-Version": MCP_PROTOCOL_VERSION,
+                "Mcp-Method": "tools/call",
+                "Mcp-Name": "hybrid_search",
                 "Accept": "application/json",
             },
             json={

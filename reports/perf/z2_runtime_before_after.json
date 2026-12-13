@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "kind": "perf_benchmark",
+  "phase": "Z2.6",
+  "measured_at": "2026-12-13T23:50:12Z",
+  "scope": "Per-request harness setup overhead (N20+N21+N22)",
+  "before": {
+    "iterations": 20,
+    "checkpointer_connect_p50_ms": 10.434,
+    "checkpointer_connect_p95_ms": 13.142,
+    "graph_compile_p50_ms": 9.847,
+    "graph_compile_p95_ms": 10.831,
+    "mcp_call_overhead_p50_ms": 0.602,
+    "tokenizer_discover_p50_ms": 178.009,
+    "tokenizer_discover_p95_ms": 188.658,
+    "total_per_req_overhead_p50_ms": 198.842,
+    "total_per_req_overhead_p95_ms": 210.525,
+    "total_mean_ms": 204.416
+  },
+  "after": {
+    "iterations": 20,
+    "checkpointer_pooled_lookup_p50_ms": 0.327,
+    "checkpointer_pooled_lookup_p95_ms": 0.978,
+    "graph_compile_per_request_ms": 0.0,
+    "mcp_call_cached_manifest_p50_ms": 0.105,
+    "tokenizer_cached_p50_ms": 0.03,
+    "tokenizer_cached_p95_ms": 0.047,
+    "total_per_req_overhead_p50_ms": 0.46,
+    "total_per_req_overhead_p95_ms": 1.175,
+    "total_mean_ms": 0.991
+  },
+  "p50_speedup_factor": 432.27
+}

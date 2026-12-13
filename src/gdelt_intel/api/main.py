@@ -24,7 +24,7 @@ from gdelt_intel.agent.checkpoint import (
     create_thread,
     filter_history_summary_for_role,
     filter_turns_for_role,
-    open_checkpointer,
+    open_pooled_checkpointer,
     verify_and_touch_thread,
 )
 from gdelt_intel.agent.graph import build_agent_graph
@@ -51,6 +51,7 @@ from gdelt_intel.observability.telemetry import (
     get_tracer,
     instrument_fastapi_app,
 )
+from gdelt_intel.retrieval.budget import ContextBudgetPacker
 
 _DEMO_IDENTITIES: dict[str, tuple[str, Role, str]] = {
     "global_public:public": ("global_public", "public", "demo-public"),
@@ -280,6 +281,15 @@ def create_app(
         application.state.mcp_client_factory = mcp_client_factory
         application.state.reranker = reranker
         application.state.checkpointer = checkpointer
+        ContextBudgetPacker.preload_tokenizer(cfg.fastembed_cache_dir)
+        ckpt_stack = contextlib.AsyncExitStack()
+        active_saver = (
+            checkpointer
+            if checkpointer is not None
+            else await ckpt_stack.enter_async_context(open_pooled_checkpointer(cfg))
+        )
+        application.state.active_checkpointer = active_saver
+        application.state.compiled_graph = build_agent_graph(checkpointer=active_saver)
         active_embedder: EmbedderProtocol = embedder or FastEmbedder(
             model_name=cfg.embedding_model,
             cache_dir=cfg.fastembed_cache_dir,
@@ -338,6 +348,7 @@ def create_app(
         try:
             yield
         finally:
+            await ckpt_stack.aclose()
             await redis_client.aclose()
             await pools.close()
             logger.info("api_stopped")
@@ -347,6 +358,8 @@ def create_app(
         version="1.1.0",
         lifespan=lifespan,
     )
+    app.state.active_checkpointer = checkpointer
+    app.state.compiled_graph = build_agent_graph(checkpointer=checkpointer)
 
     async def _try_acquire_slot(ctx: RequestAuthContext) -> Callable[[], None]:
         bucket: TenantTokenBucket = app.state.tenant_bucket
@@ -438,73 +451,63 @@ def create_app(
             event_sink=event_sink,
         )
 
-        # Resolve prior turns from checkpointed history if present and carry over compact summary.
-        injected_ckpt = app.state.checkpointer
+        # Resolve prior turns from pooled startup checkpointer without recompiling graph.
+        saver = getattr(app.state, "active_checkpointer", None) or app.state.checkpointer
+        graph = app.state.compiled_graph
         try:
-            if injected_ckpt is not None:
-                saver_cm: Any = contextlib.nullcontext(injected_ckpt)
-            else:
-                saver_cm = open_checkpointer(cfg)
+            existing_turns: list[dict[str, Any]] = []
+            existing_summary: dict[str, Any] = {}
+            if saver is not None:
+                snap = await saver.aget_tuple({"configurable": {"thread_id": thread_id}})
+                if snap is not None:
+                    prev_vals = snap.checkpoint.get("channel_values") or {}
+                    existing_turns = filter_turns_for_role(
+                        list(prev_vals.get("recent_turns") or []),
+                        ctx.role,
+                    )
+                    existing_summary = filter_history_summary_for_role(
+                        dict(prev_vals.get("history_summary") or {}),
+                        ctx.role,
+                    )
 
-            async with saver_cm as saver:
-                graph = build_agent_graph(checkpointer=saver)
-                existing_turns: list[dict[str, Any]] = []
-                existing_summary: dict[str, Any] = {}
-                if saver is not None:
-                    snap = await saver.aget_tuple({"configurable": {"thread_id": thread_id}})
-                    if snap is not None:
-                        prev_vals = snap.checkpoint.get("channel_values") or {}
-                        existing_turns = filter_turns_for_role(
-                            list(prev_vals.get("recent_turns") or []),
-                            ctx.role,
-                        )
-                        existing_summary = filter_history_summary_for_role(
-                            dict(prev_vals.get("history_summary") or {}),
-                            ctx.role,
-                        )
-
-                existing_turns.append(
-                    {
-                        "role": "user",
-                        "content": req_body.question,
-                        "role_at_time": ctx.role,
-                        "max_evidence_role": "public",
-                        "cited_chunk_ids": [],
-                    }
-                )
-                initial_state: AgentState = {
-                    "thread_id": thread_id,
-                    "run_id": run_id,
-                    "question": req_body.question,
-                    "history_summary": existing_summary,
-                    "recent_turns": existing_turns,
+            existing_turns.append(
+                {
+                    "role": "user",
+                    "content": req_body.question,
+                    "role_at_time": ctx.role,
+                    "max_evidence_role": "public",
+                    "cited_chunk_ids": [],
                 }
-                tracer = get_tracer("gdelt_intel.api")
-                with tracer.start_as_current_span("invoke_agent gdelt_intel_agent") as agent_span:
-                    agent_span.set_attribute("gen_ai.operation.name", "invoke_agent")
-                    agent_span.set_attribute("gen_ai.agent.name", "gdelt_intel_agent")
-                    agent_span.set_attribute("gdelt.tenant_id", ctx.tenant_id)
-                    agent_span.set_attribute("gdelt.role", ctx.role)
-                    result = await graph.ainvoke(
-                        initial_state,
-                        config={"configurable": {"thread_id": thread_id, "deps": deps}},
-                    )
-                    res_flags = result.get("flags") or {}
-                    agent_span.set_attribute(
-                        "gdelt.cache_hit", bool(res_flags.get("cache_hit", False))
-                    )
-                    agent_span.set_attribute(
-                        "gdelt.abstained", bool(result.get("abstained", False))
-                    )
-                await _append_redacted_usage_trace(
-                    cfg,
-                    run_id=run_id,
-                    session_tag=req_body.session_tag,
-                    ctx=ctx,
-                    question=req_body.question,
-                    result=dict(result),  # type: ignore[arg-type]
+            )
+            initial_state: AgentState = {
+                "thread_id": thread_id,
+                "run_id": run_id,
+                "question": req_body.question,
+                "history_summary": existing_summary,
+                "recent_turns": existing_turns,
+            }
+            tracer = get_tracer("gdelt_intel.api")
+            with tracer.start_as_current_span("invoke_agent gdelt_intel_agent") as agent_span:
+                agent_span.set_attribute("gen_ai.operation.name", "invoke_agent")
+                agent_span.set_attribute("gen_ai.agent.name", "gdelt_intel_agent")
+                agent_span.set_attribute("gdelt.tenant_id", ctx.tenant_id)
+                agent_span.set_attribute("gdelt.role", ctx.role)
+                result = await graph.ainvoke(
+                    initial_state,
+                    config={"configurable": {"thread_id": thread_id, "deps": deps}},
                 )
-                return dict(result)  # type: ignore[return-value]
+                res_flags = result.get("flags") or {}
+                agent_span.set_attribute("gdelt.cache_hit", bool(res_flags.get("cache_hit", False)))
+                agent_span.set_attribute("gdelt.abstained", bool(result.get("abstained", False)))
+            await _append_redacted_usage_trace(
+                cfg,
+                run_id=run_id,
+                session_tag=req_body.session_tag,
+                ctx=ctx,
+                question=req_body.question,
+                result=dict(result),  # type: ignore[arg-type]
+            )
+            return dict(result)  # type: ignore[return-value]
         except (psycopg.Error, psycopg_pool.PoolTimeout, OSError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
