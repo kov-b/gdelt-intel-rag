@@ -127,3 +127,42 @@ If a requested change would violate an invariant: refuse, explain, propose a com
 - Never run terraform apply/destroy, gcloud delete commands, or destructive git/docker commands.
 - Never scrape article bodies from news sites.
 - Never add a write, delete, network-egress or code-execution tool to the agent.
+
+## 8. v2.0 rules (added 2026-12-13; these override earlier sections where they conflict)
+
+Spec: docs/PROJECT_SPEC_V2.md. Audit: docs/AUDIT_v2.md. Read both sections relevant to the task.
+
+### Human evidence (H1, H2) — the v1 "no human intervention" directive is REVOKED for evidence
+- You build tools and exports for labelling, reviewing, error analysis, self-use and outside
+  review. You never fill them in. When a step needs a human, write docs/human_gates/<id>.md from
+  docs/templates/human_gate.md and STOP until the user says "HUMAN gate <id> done".
+- Files you draft for human review go in evals/_agent_drafts/ and are never cited as evidence.
+- Only files with label_source "human:<id>" (written by the CLI tools) count as human evidence.
+- Trace levels: scripted = L2, owner self-use = L3, outside users = L4. Never upgrade a level.
+
+### Parity, time and honesty (P1, T1, M1)
+- Every results JSON stores config_hash; /version serves the deployed config_hash; they must match
+  for any number that describes "the system". Otherwise label it "offline pipeline".
+- No date literals in src/. Production uses now(UTC); evaluations pass EVAL_REFERENCE_DATE.
+- Every headline metric appears with its counterweight (spec §1.3 M1). claims.py lint enforces it.
+- Never present a perfect score (1.0, 100%, 0 errors) without stating n and what was NOT measured.
+
+### Security additions (S14, S15)
+- Threads are server-issued and owned by (tenant_id, user_id); prior turns are filtered by the
+  caller's current role. Never accept a client-built thread id.
+- Authorisation checks fail closed on missing metadata.
+
+### Cost and cloud (C1)
+- Never run commands that create, resize or delete billable cloud resources. Prepare them via
+  /gpu-job or /cost-check and print the exact command for the user.
+- Every GPU job: job card, estimate, hard max hours, auto-shutdown (idle and wall-clock), checkpoint
+  to GCS every N steps, resume command, abort criteria. Record actual cost after the job.
+
+### Licences and data (L1, D1)
+- Record source + licence for every document source, dataset and model in the data/model cards.
+- No Gemini outputs in any training set. Gemini may be used as an evaluation judge only.
+- Templated document families ≤ 5% of a tenant corpus; every golden item passes the uniqueness check.
+
+### Audit-driven tests
+- Each finding in docs/AUDIT_v2.md §3–§4 gets a regression test named test_aud_<id>_* that fails on
+  c8ecd66 and passes after the fix. Never delete these tests.
