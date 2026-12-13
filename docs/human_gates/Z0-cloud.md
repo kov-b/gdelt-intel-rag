@@ -16,4 +16,4 @@
   - Confirmed Vertex AI `$1` billing test result and GPU quota approval/refusal status
 - **Estimated time:** ~1 hour (plus quota/billing report confirmation)
 - **Definition of done:** Owner completes steps 1–5, confirms the credit expiry date and Vertex AI credit billing check, and replies `"HUMAN gate Z0-cloud done"` with the credit expiry date (and GPU quota status if already known).
-- **Status:** waiting
+- **Status:** deferred (2026-12-13, owner chose `$0` free plan per `§0.4` — activate `$300` GCP credit at start of Phase B)
