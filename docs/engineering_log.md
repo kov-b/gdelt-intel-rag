@@ -493,4 +493,23 @@ Following the independent code and evidence audit in [docs/AUDIT_v2.md](docs/AUD
 - **Public honesty patch (Z0.4):** Superseded pre-audit `v1.x` headlines in [README.md](README.md) with `Answer Correctness`, `False Abstain`, and `event_recall_at_n` counterweights, placed [docs/resume_bullets.md](docs/resume_bullets.md) / [docs/resume_bullets_clean.md](docs/resume_bullets_clean.md) under revision for `v2.0-base`, and logged `DEV-006` in [docs/deviations.md](docs/deviations.md).
 - **Human gate (Z0.5):** Authored [docs/human_gates/Z0-cloud.md](docs/human_gates/Z0-cloud.md) covering `§0.5` GCP credit setup and `§1.5.1` Neon `1 GB` window sizing, and paused before Phase Z1.
 
+---
+
+## Entry #13 — Phase Z1: Security, Thread Ownership & Governance Remediation (`S14`, `S15`, `N12`, `N14`–`N19`)
+**Date:** `2026-12-13` · **Version:** `v2.0-z1` · **Branch:** `phase-z1-security` · **Status:** Gate passed (`$0` free plan; `Z0-cloud` deferred to Phase B)
+
+### 1. Context and why this phase exists
+Before addressing retrieval tuning or rebuilding human evaluations, [docs/AUDIT_v2.md](docs/AUDIT_v2.md) surfaced same-tenant thread IDOR (`A1`), no-op Python citation ACL checks (`A2`), unbounded `top_k` (`N12`), JWKS restart requirement (`N14`), advisory-locked `audit_log` serialization by unauthenticated requests (`N15`), raw exception leakage (`N16`), missing artifact owner checks (`N17`), premature thread retention pruning (`N18`), and unescaped `LIKE` wildcard tenant offboarding (`N19`). Under the owner's `$0` free-plan directive (`§0.4`), `Z0-cloud` credit activation is deferred to Phase B to preserve the `90`-day clock, and Phase Z1 fixes all nine findings test-first.
+
+### 2. Engineering changes implemented
+- **Owner-bound `threads` & `artifacts` RLS (`db/migrations/0010_threads.sql`, `auth/context.py`, `db/rls.py`):** Extended `tenant_tx` to set `app.user_hash = compute_owner_user_hash(ctx)`, created `threads` with `FORCE RLS`, added `artifacts.shared` + owner RLS policy (`N17`), and created non-chained `auth_failures` (`N15`).
+- **Server-issued UUIDv4 threads, role downgrade filtering & soft-delete purge (`agent/{checkpoint,compaction,nodes,state}.py`, `api/{main,admin}.py`, `governance/lifecycle.py`):** Replaced guessable client thread prefixes with server-issued UUIDv4s returning uniform `404 Thread not found` (`S14`, `A1`); tagged turns/summaries with `{role_at_time, max_evidence_role, cited_chunk_ids}` and stripped unauthorized prior turns on role downgrade (`Z1.2`); purged citing checkpoint turns on `soft_delete_document` (`Z1.3`).
+- **Out-of-band MCP ACL metadata & bounds (`mcp_server/tools.py`, `agent/{guardrails,nodes}.py`, `config/tools.lock.json`):** Propagated `(tenant_id, access_role, source_uri)` on `HybridSearchItem` (`S15`, `A2`) without exposing identity fields in tool inputs (`S4`) or LLM prompts, switched `is_chunk_authorized` to fail closed, and capped `top_k <= 20` (`N12`).
+- **Governance & DoS hardening (`auth/tokens.py`, `mcp_server/{app,audit}.py`, `api/agui_stream.py`, `governance/{retention,tenants}.py`):** Implemented thread-safe `30 s`-cooldown JWKS hot-reload (`N14`), per-source rate-limited `auth_failures` logging (`N15`), generic client error responses with `trace_id`/`run_id` (`N16`), `HAVING MAX(created_at) < cutoff` thread retention (`N18`), and escaped `LIKE` + `threads`-based offboarding (`N19`).
+
+### 3. Verification & Measured Security Results
+- Removed `@pytest.mark.xfail` from all `9` Z1 audit regression tests (`A1`, `A2`, `N12`, `N14`–`N19`) test-first; all `9` now pass while the `13` Z2–Z4 audit tests remain strictly `XFAIL`.
+- Expanded suites pass: 37[src:reports/security/mcp_suite_20261213T232236Z.json#summary.passed] / 37[src:reports/security/mcp_suite_20261213T232236Z.json#summary.total] MCP security tests ([mcp_suite_20261213T232236Z.json](reports/security/mcp_suite_20261213T232236Z.json)), 33[src:reports/security/agent_suite_20261213T232240Z.json#summary.passed] / 33[src:reports/security/agent_suite_20261213T232240Z.json#summary.total] agent security tests ([agent_suite_20261213T232240Z.json](reports/security/agent_suite_20261213T232240Z.json)), and 0[src:reports/security/z1_canary_probes.json#leak_count] leaks across 1,080[src:reports/security/z1_canary_probes.json#total_probes] hybrid RBAC canary probes (`95%` upper bound 0.00277[src:reports/security/z1_canary_probes.json#zero_event_upper_bound_95], [z1_canary_probes.json](reports/security/z1_canary_probes.json)).
+- Documented decisions in [ADR-011](docs/adr/ADR-011-thread-ownership-and-role-aware-history.md) and updated [SECURITY.md](SECURITY.md) + [owasp_control_map.md](docs/security/owasp_control_map.md).
+
 
