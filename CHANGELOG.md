@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13 (Phase 9)
+### Added
+- Dedicated GDELT `timeline` intent (`src/gdelt_intel/agent/{state,guardrails,nodes}.py`): plans `query_event_metrics(group_by="day")` in Round 1 followed by bounded per-day `hybrid_search` bucket sampling in Round 2, round-robin multi-day reranking, `TimelineEntry` generation, deterministic chronological sorting + `±1 day` GDELT UTC lag verification in `verify_citations`, and progressive post-verification AG-UI `CUSTOM` (`name="timeline_entry"`) streaming (`src/gdelt_intel/api/agui_stream.py`, `web/index.html`).
+- Deterministic SQL-derived timeline benchmark (`evals/build_timeline_dataset.py`, `evals/datasets/timeline_v1.0.0/{dev.jsonl,test.jsonl,manifest.json}`) with `40` zero-LLM-gold queries (`10` DEV / `30` TEST) and runner (`evals/run_timeline_eval.py`) computing `event_recall_at_n`, `precision`, `window_precision`, `date_accuracy`, chronological Kendall tau, `citation_validity`, and `abstention_accuracy`.
+- Freshness SLO pipeline & answer stale warning (`FRESHNESS_SLO_MINUTES=45` in `src/gdelt_intel/config.py`, `stale_warning` / `stale_reason` on `QueryResponse` and AG-UI `run_summary`, plus `scripts/measure_freshness.py` measuring `DATEADDED -> ingested_at` lag, `missing_slot_rate`, `gap_fill_success_rate`, and stale-warning triggers over `72.0` hours / `288` contiguous 15-minute slots).
+- Session tagging & redacted L3 usage trace collection (`QueryRequest.session_tag`, `QUERY_TRACE_LOG_PATH`, `#sessionTagInput` in `web/index.html`, `scripts/run_v11_usage_traces.py`, `scripts/export_usage_traces.py`), Round-2 coding across `105` traces (`evals/error_analysis/v1.1/{traces.md,coding_sheet.csv,taxonomy_v2.md}`), mutual-exclusion schema/token-budget fix (`scripts/measure_v11_fix_delta.py`), adversarial review (`docs/reviews/review-2026-12-13.md`), `DEV-005`, Entry #10, Phase 9 Learning Note, and Gate P9 (`scripts/gates/phase_9.sh`).
+
 ## [1.0.0] - 2026-12-13 (Phase 8)
 ### Added
 - Hardened non-root multi-stage container image (`Dockerfile`, `.dockerignore`, `scripts/container_entrypoint.sh`, `docker-compose.prod.yml`) running as `UID 10001` with baked-in offline `BAAI/bge-small-en-v1.5` & `BAAI/bge-reranker-base` weights, `MCP_USE_GOOGLE_ID_TOKEN` Cloud Run `X-Serverless-Authorization` ID-token injection (`src/gdelt_intel/mcp_client/client.py`), and `scripts/cloud_smoke.py` + `scripts/deploy/record_image_report.py`.

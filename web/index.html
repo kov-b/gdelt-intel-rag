@@ -52,7 +52,7 @@
     }
     .controls {
       display: grid;
-      grid-template-columns: 240px 1fr auto auto;
+      grid-template-columns: 200px 160px 1fr auto auto;
       gap: 12px;
       align-items: end;
     }
@@ -182,6 +182,10 @@
           </select>
         </div>
         <div>
+          <label for="sessionTagInput">Session Tag (L3 Traces)</label>
+          <input id="sessionTagInput" type="text" value="daily-use" placeholder="e.g. daily-timeline" />
+        </div>
+        <div>
           <label for="questionInput">Intelligence Question</label>
           <input
             id="questionInput"
@@ -199,7 +203,9 @@
       <section class="panel" aria-label="Verified response">
         <h2>Verified Response</h2>
         <div id="abstainBanner" class="banner-abstain" role="status"></div>
+        <div id="staleBanner" class="banner-abstain" role="status"></div>
         <div id="answerBox" class="answer-box">Submit a question to stream verified citations.</div>
+        <ul id="verifiedTimelineList" class="citations-list" style="margin-top:12px;"></ul>
       </section>
 
       <section class="panel" aria-label="AG-UI timeline">
@@ -231,13 +237,16 @@
   <script>
     (function () {
       const identitySelect = document.getElementById("identitySelect");
+      const sessionTagInput = document.getElementById("sessionTagInput");
       const questionInput = document.getElementById("questionInput");
       const askBtn = document.getElementById("askBtn");
       const rbacDemoBtn = document.getElementById("rbacDemoBtn");
       const statusPill = document.getElementById("statusPill");
       const abstainBanner = document.getElementById("abstainBanner");
+      const staleBanner = document.getElementById("staleBanner");
       const answerBox = document.getElementById("answerBox");
       const timelineList = document.getElementById("timelineList");
+      const verifiedTimelineList = document.getElementById("verifiedTimelineList");
       const citationsList = document.getElementById("citationsList");
       const rbacSection = document.getElementById("rbacSection");
       const rbacLeft = document.getElementById("rbacLeft");
@@ -301,19 +310,27 @@
         statusPill.textContent = "Running...";
         abstainBanner.style.display = "none";
         abstainBanner.textContent = "";
+        staleBanner.style.display = "none";
+        staleBanner.textContent = "";
         answerBox.textContent = "Waiting for verification before streaming answer text...";
         clearNode(timelineList);
+        clearNode(verifiedTimelineList);
         clearNode(citationsList);
 
         try {
           const token = await mintDevToken(identitySelect.value);
+          const sessionTag = sessionTagInput ? sessionTagInput.value.trim() : "";
           const resp = await fetch("/stream", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               "Authorization": "Bearer " + token,
             },
-            body: JSON.stringify({ question: q, conversation_id: "ui-session" }),
+            body: JSON.stringify({
+              question: q,
+              conversation_id: "ui-session",
+              session_tag: sessionTag || null,
+            }),
           });
           if (!resp.ok || !resp.body) {
             throw new Error("Stream HTTP " + String(resp.status));
@@ -352,6 +369,16 @@
               } else if (ev.type === "TEXT_MESSAGE_CONTENT") {
                 assembled += String(ev.delta || "");
                 answerBox.textContent = assembled;
+              } else if (ev.type === "CUSTOM" && ev.name === "timeline_entry") {
+                const entry = ev.value || {};
+                const li = document.createElement("li");
+                const cites = Array.isArray(entry.citation_numbers)
+                  ? entry.citation_numbers.map((n) => "[" + String(n) + "]").join("")
+                  : "";
+                li.textContent =
+                  String(entry.date || "") + ": " + String(entry.text || "") + (cites ? " " + cites : "");
+                verifiedTimelineList.appendChild(li);
+                addTimelineItem("TIMELINE_ENTRY " + String(entry.date || ""));
               } else if (ev.type === "CUSTOM" && ev.name === "citations") {
                 renderCitations(ev.value);
               } else if (ev.type === "CUSTOM" && ev.name === "run_summary") {
@@ -359,6 +386,10 @@
                 if (summary.abstained) {
                   abstainBanner.style.display = "block";
                   abstainBanner.textContent = "Abstained: " + String(summary.abstain_reason || "insufficient_evidence");
+                }
+                if (summary.stale_warning) {
+                  staleBanner.style.display = "block";
+                  staleBanner.textContent = "Stale warning: " + String(summary.stale_reason || "Exceeds freshness SLO");
                 }
               } else if (ev.type === "RUN_FINISHED") {
                 addTimelineItem("RUN_FINISHED");

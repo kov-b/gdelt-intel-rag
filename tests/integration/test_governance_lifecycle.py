@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import re
@@ -490,11 +491,32 @@ async def test_retention_audit_chain_tamper_and_tenant_offboarding(
                 ev_after = await cur.fetchone()
                 assert (int(ev_after[0]) if ev_after else 0) == events_count_before
 
+        # Verify concurrent asyncio audit_log inserts preserve sequential hash ordering (0009)
+        async def _concurrent_audit_insert(seq: int) -> None:
+            async with await psycopg.AsyncConnection.connect(
+                cfg.database_url_writer.get_secret_value()
+            ) as wc:
+                async with wc.transaction():
+                    async with wc.cursor() as cur:
+                        await cur.execute(
+                            """
+                            INSERT INTO audit_log (
+                                tenant_id, role, user_hash, actor, action, decision, reason
+                            )
+                            VALUES (
+                                'global_public', 'public', %s, 'gov_test', 'concurrent', 'allow', %s
+                            )
+                            """,
+                            (f"u-{seq}", f"burst-{seq}"),
+                        )
+
+        await asyncio.gather(*(_concurrent_audit_insert(i) for i in range(12)))
+
         async with await psycopg.AsyncConnection.connect(
             cfg.database_url_auditor.get_secret_value()
         ) as aconn:
             intact_rep = await verify_audit_chain(aconn)
-        assert intact_rep.intact is True and intact_rep.hashed_rows >= 2
+        assert intact_rep.intact is True and intact_rep.hashed_rows >= 14
 
         # 3. Superuser alters one audit row -> verifier catches exact tampered id
         target_id = intact_rep.latest_row_id
