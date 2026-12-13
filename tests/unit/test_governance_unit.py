@@ -196,3 +196,136 @@ async def test_incident_kill_switch_blocks_api_queries(
             )
             assert res.status_code == 503
             assert "containment" in res.json()["detail"].lower()
+
+
+@pytest.mark.unit
+async def test_checkpointed_multiturn_abstention_does_not_leak_prior_answer(
+    tmp_path: Path,
+) -> None:
+    """Turn 2 abstention on the same thread_id must not leak Turn 1's cited answer."""
+    import re
+
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from gdelt_intel.agent.graph import build_agent_graph
+    from gdelt_intel.agent.state import AgentDeps, CitationResponse, CitedSentence, Intent
+    from gdelt_intel.auth.context import RequestAuthContext
+    from gdelt_intel.llm.base import LLMUsage
+
+    chunk_id = "f0e70f59-4a3d-5056-8e5d-af0d9c3b3603"
+    doc_id = "25c4f705-7376-5131-824b-7d46302c66b2"
+    doc_re = re.compile(r'<untrusted_document\s+id="([^"]+)"')
+
+    class _StubMCP:
+        def __init__(self) -> None:
+            self.return_items = True
+
+        async def call_tool(
+            self,
+            name: str,
+            arguments: dict[str, Any],
+            *,
+            verify_lock: bool = True,
+            resolve_offload: bool = False,
+        ) -> dict[str, Any]:
+            del arguments, verify_lock, resolve_offload
+            if name == "hybrid_search" and self.return_items:
+                return {
+                    "items": [
+                        {
+                            "source_id": chunk_id,
+                            "doc_id": doc_id,
+                            "tenant_id": "acme_corp",
+                            "access_role": "restricted",
+                            "source_type": "tenant_doc",
+                            "source_uri": f"tenant://acme_corp/{doc_id}",
+                            "title": "Kiel Cobalt Reserve Protocol",
+                            "snippet": "Kiel cobalt reserve limit is 915 tons.",
+                            "score": 0.92,
+                            "rerank_score": 2.0,
+                        }
+                    ],
+                    "returned_count": 1,
+                }
+            return {"items": [], "returned_count": 0}
+
+    class _StubLLM:
+        model_name = "stub-multiturn"
+
+        async def generate_structured(
+            self,
+            *,
+            prompt: str,
+            schema: Any,
+            system_instruction: str | None = None,
+            temperature: float | None = None,
+            max_output_tokens: int | None = None,
+        ) -> tuple[Any, LLMUsage]:
+            del system_instruction, temperature, max_output_tokens
+            usage = LLMUsage(model=self.model_name, input_tokens=10, output_tokens=5)
+            if schema is Intent:
+                return Intent(task="lookup", query_rewrite="Kiel cobalt reserve limit"), usage
+            if schema is CitationResponse:
+                cids = doc_re.findall(prompt)
+                return (
+                    CitationResponse(
+                        sentences=[
+                            CitedSentence(
+                                text="Kiel cobalt reserve limit is 915 tons.",
+                                source_ids=[cids[0]] if cids else [],
+                            )
+                        ],
+                        abstained=not bool(cids),
+                        abstain_reason=None if cids else "no_docs",
+                    ),
+                    usage,
+                )
+            raise ValueError(f"Unsupported schema {schema}")
+
+    cfg = Settings(
+        _env_file=None,
+        app_env="ci",
+        auth_private_key_path=tmp_path / "k.pem",
+        auth_jwks_path=tmp_path / "j.json",
+    )
+    mcp = _StubMCP()
+    deps = AgentDeps(
+        auth_ctx=RequestAuthContext(tenant_id="acme_corp", role="restricted", user_id="u-mt"),
+        mcp_client=mcp,
+        llm_client=_StubLLM(),
+        settings=cfg,
+    )
+    graph = build_agent_graph(checkpointer=MemorySaver())
+    thread_id = "acme_corp:u1:shared"
+
+    turn1 = await graph.ainvoke(
+        {
+            "thread_id": thread_id,
+            "run_id": "run-1",
+            "question": "What is the Kiel cobalt reserve limit?",
+            "history_summary": {},
+            "recent_turns": [{"role": "user", "content": "What is the Kiel cobalt reserve limit?"}],
+        },
+        config={"configurable": {"thread_id": thread_id, "deps": deps}},
+    )
+    assert turn1["abstained"] is False
+    assert [c["chunk_id"] for c in turn1["answer"]["citations"]] == [chunk_id]
+
+    mcp.return_items = False
+    turn2 = await graph.ainvoke(
+        {
+            "thread_id": thread_id,
+            "run_id": "run-2",
+            "question": "What is the Kiel cobalt reserve limit?",
+            "history_summary": dict(turn1.get("history_summary") or {}),
+            "recent_turns": [
+                *(turn1.get("recent_turns") or []),
+                {"role": "user", "content": "What is the Kiel cobalt reserve limit?"},
+            ],
+        },
+        config={"configurable": {"thread_id": thread_id, "deps": deps}},
+    )
+    assert turn2["abstained"] is True
+    assert turn2["answer"]["citations"] == []
+    assert turn2["answer"]["sentences"] == []
+    assert chunk_id not in turn2["answer"]["rendered_text"]
