@@ -478,4 +478,19 @@ Phase 10 transformed the repository into a clean 3-minute Staff engineering eval
 2. **Real-Use Traces & Chaos Drills Catch Bugs Static Suites Miss:** Static unit/golden checks missed (a) `mcp_down` `GraphRecursionError`, (b) CI multi-turn checkpoint abstention carryover, (c) polymorphic `CitationResponse` JSON truncation (`23/105` L3 traces fixed to 0 / 23[src:evals/results/v1.1_fix_delta__20261213T084958Z.json#l3_truncated_subset.n_retested]), and (d) the `audit_log` hash-chain concurrency race (`0009_audit_chain_lock_fix.sql`).
 3. **Final Verification State:** 248[src:reports/env/phase9_test_summary.json#tests_passed] passing tests (86.14%[src:reports/env/phase9_test_summary.json#coverage_percent] coverage), 0[src:evals/results/ci_smoke_baseline.json#rbac_leak_count] RBAC leaks across 1,080[src:reports/security/phase3_canary_probes.json#total_probes] canary probes, `0` HIGH/CRITICAL Terraform/Trivy issues, and clean `claims.py verify`/`lint` + `gitleaks` gates across all documentation.
 
+---
+
+## Entry #12 — Phase Z0: v2.0 Intake, Strict-Xfail Audit Tests & Public Honesty Patch
+**Date:** `2026-12-13` · **Version:** `v2.0-z0` · **Branch:** `v2-spec` (from `main@c8ecd66`) · **Status:** Waiting on `HUMAN gate Z0-cloud`
+
+### 1. Context and why this phase exists
+Following the independent code and evidence audit in [docs/AUDIT_v2.md](docs/AUDIT_v2.md) (revision 2, findings `A1`–`A9` and `N1`–`N24`), `gdelt-intel-rag` initiated the `v2.0` remediation track on branch `v2-spec`. Phase Z0 establishes the updated contract (`AGENTS.md §8` H1/H2/P1/T1/M1/C1/L1/D1/S14–S15), locks testable audit findings into strict-xfail regression tests before changing runtime code, installs provenance/date/counterweight lints, immediately retracts/rewords overclaimed public statements in `README.md` and `docs/resume_bullets.md`, and gates GCP setup at `Z0-cloud`.
+
+### 2. Engineering changes implemented
+- **Contract & workflows (Z0.1):** Added Rev 3.1 [docs/PROJECT_SPEC_V2.md](docs/PROJECT_SPEC_V2.md) and [docs/AUDIT_v2.md](docs/AUDIT_v2.md), appended Section 8 to [AGENTS.md](AGENTS.md), merged v2 settings into [.env.example](.env.example), installed `.agents/workflows/{human-gate,parity-check,gpu-job,cost-check}.md` and `docs/templates/{human_gate,gpu_job_card}.md`, and added `evals/_agent_drafts/`, `evals/human/`, `docs/human_gates/`, `docs/gpu_jobs/`.
+- **Strict-xfail audit suite (Z0.2):** Added `22` `test_aud_*` tests (`18` unit/static in [tests/unit/test_audit_v2_regressions.py](tests/unit/test_audit_v2_regressions.py) and `4` real Postgres/Redis integration tests in [tests/integration/test_audit_v2_regressions_db.py](tests/integration/test_audit_v2_regressions_db.py)), each asserting the fixed target behaviour and marked `@pytest.mark.xfail(strict=True)`.
+- **Verification lints (Z0.3):** Implemented [scripts/provenance_lint.py](scripts/provenance_lint.py), [scripts/date_literal_lint.py](scripts/date_literal_lint.py), [config/counterweights.yaml](config/counterweights.yaml), and `claims.py lint --counterweights`, verified via [tests/unit/test_v2_lints.py](tests/unit/test_v2_lints.py) and wired non-blockingly (`--warn-only`) into [Makefile](Makefile) and [.github/workflows/ci.yml](.github/workflows/ci.yml).
+- **Public honesty patch (Z0.4):** Superseded pre-audit `v1.x` headlines in [README.md](README.md) with `Answer Correctness`, `False Abstain`, and `event_recall_at_n` counterweights, placed [docs/resume_bullets.md](docs/resume_bullets.md) / [docs/resume_bullets_clean.md](docs/resume_bullets_clean.md) under revision for `v2.0-base`, and logged `DEV-006` in [docs/deviations.md](docs/deviations.md).
+- **Human gate (Z0.5):** Authored [docs/human_gates/Z0-cloud.md](docs/human_gates/Z0-cloud.md) covering `§0.5` GCP credit setup and `§1.5.1` Neon `1 GB` window sizing, and paused before Phase Z1.
+
 

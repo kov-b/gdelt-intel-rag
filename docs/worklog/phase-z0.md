@@ -1,0 +1,16 @@
+# Phase Z0 Worklog — Intake, Audit Regression Tests & Public Honesty Patch
+
+## Z0.1–Z0.5 Step Note (2026-12-13)
+
+- **Why:** Remediate the audit findings recorded in [docs/AUDIT_v2.md](docs/AUDIT_v2.md) on a dedicated `v2-spec` branch without diluting evidence or fabricating human labels, starting with strict-xfail regression tests (`A1`–`A9`, `N1`–`N24`), provenance/date/counterweight lints, and immediate public honesty corrections in `README.md` and resume bullets.
+- **What changed:**
+  - Branched `v2-spec` from `main@c8ecd66`.
+  - Installed Rev 3.1 contract kit: [docs/PROJECT_SPEC_V2.md](docs/PROJECT_SPEC_V2.md), [docs/AUDIT_v2.md](docs/AUDIT_v2.md), Section 8 of [AGENTS.md](AGENTS.md), `.agents/workflows/{human-gate,parity-check,gpu-job,cost-check}.md`, `docs/templates/{human_gate,gpu_job_card}.md`, `.env.example` v2 additions, and gitkept directories (`evals/_agent_drafts/`, `evals/human/`, `docs/human_gates/`, `docs/gpu_jobs/`).
+  - Added `22` `@pytest.mark.xfail(strict=True)` audit regression tests asserting target fixed behaviour in [tests/unit/test_audit_v2_regressions.py](tests/unit/test_audit_v2_regressions.py) (`18` unit/static: `A1`, `A2`, `A4`, `A6`, `A7`, `A8`, `A9`, `N1`, `N8`, `N11`, `N12`, `N14`, `N16`, `N20`, `N21`, `N22`, `N23`, `N24`) and [tests/integration/test_audit_v2_regressions_db.py](tests/integration/test_audit_v2_regressions_db.py) (`4` DB integration: `N15`, `N17`, `N18`, `N19`).
+  - Implemented [scripts/provenance_lint.py](scripts/provenance_lint.py), [scripts/date_literal_lint.py](scripts/date_literal_lint.py), [config/counterweights.yaml](config/counterweights.yaml), and `--counterweights` support in [scripts/claims.py](scripts/claims.py), backed by unit tests in [tests/unit/test_v2_lints.py](tests/unit/test_v2_lints.py) and wired non-blockingly (`--warn-only`) into [Makefile](Makefile) and [.github/workflows/ci.yml](.github/workflows/ci.yml).
+  - Applied the public honesty patch (`DEV-006`) across [README.md](README.md), [docs/resume_bullets.md](docs/resume_bullets.md), [docs/resume_bullets_clean.md](docs/resume_bullets_clean.md), and [docs/deviations.md](docs/deviations.md), preserving historical numbers under a superseded pre-audit section while adding `Answer Correctness`, `False Abstain`, and `event_recall_at_n` alongside `[src:...]` tags.
+  - Authored `HUMAN gate Z0-cloud` in [docs/human_gates/Z0-cloud.md](docs/human_gates/Z0-cloud.md) (recording `1 GB` Neon free tier per `§1.5.1` and `$300` GCP setup steps per `§0.5`) and updated [docs/progress.md](docs/progress.md).
+- **Decisions & difficulties:**
+  - Kept all `3` Z0.3 lints `--warn-only` in CI/`make check` during Phase Z0 per `§Z0.3` because `src/` still holds `N1` date literals (`Z2.1`) and historical `BENCHMARKS.md` counterweight edits land at `Z8`.
+  - Confirmed `date_literal_lint.py` catches both calendar date literals (`2026-12-07/09`) and `2026-07-28` (`MCP_PROTOCOL_VERSION`) with zero allowlist (`Z0.3`); Z2.1 will reconcile protocol identifier constants cleanly when making `date_literal_lint` blocking.
+- **Next:** Stop cleanly at `HUMAN gate Z0-cloud` and wait for owner completion and credit expiry date before starting Phase Z1 (`v2.0-base` security & authorisation fixes).
