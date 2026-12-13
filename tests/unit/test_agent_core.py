@@ -250,12 +250,17 @@ def test_strict_msgpack_serializer_blocks_unregistered_python_objects() -> None:
     loaded = strict_serde.loads_typed((blob_type, raw))
     assert not isinstance(loaded["obj"], _DisallowedCheckpointObject)
 
-    # Tenant check on thread ID
+    # Tenant + owner check on legacy thread ID
+    import hashlib
+
     ctx = RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="u-1")
-    tid = make_thread_id("acme_corp", "abc123", "conv1")
+    u1_hash = hashlib.sha256(b"u-1").hexdigest()[:16]
+    tid = make_thread_id("acme_corp", u1_hash, "conv1")
     assert_thread_tenant(tid, ctx)
     with pytest.raises(PermissionError):
-        assert_thread_tenant(make_thread_id("beta_bank", "abc123", "conv1"), ctx)
+        assert_thread_tenant(make_thread_id("beta_bank", u1_hash, "conv1"), ctx)
+    with pytest.raises(PermissionError):
+        assert_thread_tenant(make_thread_id("acme_corp", "other_user_hash", "conv1"), ctx)
 
 
 async def test_agent_graph_plan_before_read_and_offload_and_repeat_stop(tmp_path: Path) -> None:

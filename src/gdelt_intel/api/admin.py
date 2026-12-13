@@ -63,6 +63,7 @@ class AdminDeleteDocumentResponse(BaseModel):
     cache_epoch: int
     artifacts_purged: int
     redis_keys_deleted: int
+    checkpoint_turns_purged: int = 0
     delete_to_invisible_ms: float
 
 
@@ -172,6 +173,8 @@ async def admin_delete_document(
             auth_ctx=claims.auth_ctx,
             user_hash=user_hash,
             redis_client=redis_client,
+            checkpoint_settings=request.app.state.settings,
+            checkpointer=getattr(request.app.state, "checkpointer", None),
         )
 
     if not res["found"]:
@@ -186,5 +189,6 @@ async def admin_delete_document(
         cache_epoch=int(res["cache_epoch"]),
         artifacts_purged=int(res["artifacts_purged"]),
         redis_keys_deleted=int(res["redis_keys_deleted"]),
+        checkpoint_turns_purged=int(res.get("checkpoint_turns_purged", 0)),
         delete_to_invisible_ms=float(res["delete_to_invisible_ms"]),
     )

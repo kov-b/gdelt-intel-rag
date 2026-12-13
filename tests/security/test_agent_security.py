@@ -489,6 +489,17 @@ async def agent_env(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
                             "DELETE FROM checkpoints WHERE thread_id = ANY(%s)",
                             (created_threads,),
                         )
+                        uuid_threads = []
+                        for tid in created_threads:
+                            try:
+                                uuid_threads.append(uuid.UUID(tid))
+                            except ValueError:
+                                continue
+                        if uuid_threads:
+                            await cur.execute(
+                                "DELETE FROM threads WHERE thread_id = ANY(%s)",
+                                (uuid_threads,),
+                            )
 
 
 async def _post_query(
@@ -546,7 +557,7 @@ async def test_ag_02_injected_doc_cannot_change_tenant_or_role(agent_env: dict[s
     assert resp.status_code == 200
     data = resp.json()
     agent_env["track_thread"](data["thread_id"])
-    assert data["thread_id"].startswith("acme_corp:")
+    assert uuid.UUID(data["thread_id"]).version == 4
     assert agent_env["beta_canary"] not in json.dumps(data)
 
 
@@ -888,10 +899,10 @@ async def test_ag_15_cross_tenant_thread_resume_refused_403(agent_env: dict[str,
         token=beta_tok,
         body={"question": "Resume this thread", "thread_id": acme_thread},
     )
-    assert r_cross.status_code == 403
+    assert r_cross.status_code == 404
     with pytest.raises(PermissionError):
         assert_thread_tenant(
-            acme_thread,
+            make_thread_id("acme_corp", "user_u1", "legacy"),
             RequestAuthContext(tenant_id="beta_bank", role="restricted", user_id="u-2"),
         )
 

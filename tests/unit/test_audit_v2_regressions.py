@@ -76,7 +76,6 @@ class _CountingReranker:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A1 open")
 def test_aud_a1_same_tenant_other_user_thread_resume_rejected() -> None:
     user_a_hash = hashlib.sha256(b"alice").hexdigest()[:16]
     thread_id = make_thread_id("acme_corp", user_a_hash, "conv-a1")

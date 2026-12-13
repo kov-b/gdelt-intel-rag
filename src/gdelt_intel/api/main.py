@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
-import hashlib
 import json
 import re
 import uuid
@@ -21,7 +20,13 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from gdelt_intel.agent.checkpoint import assert_thread_tenant, make_thread_id, open_checkpointer
+from gdelt_intel.agent.checkpoint import (
+    create_thread,
+    filter_history_summary_for_role,
+    filter_turns_for_role,
+    open_checkpointer,
+    verify_and_touch_thread,
+)
 from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
 from gdelt_intel.api.admin import router as admin_router
@@ -345,19 +350,29 @@ def create_app(
             on_release=_dec,
         )
 
-    def _resolve_thread_id(req_body: QueryRequest, ctx: RequestAuthContext) -> str:
-        user_hash = hashlib.sha256(ctx.user_id.encode("utf-8")).hexdigest()[:16]
+    async def _resolve_thread_id(req_body: QueryRequest, ctx: RequestAuthContext) -> str:
+        pools: DatabasePools = app.state.db_pools
         if req_body.thread_id:
-            try:
-                assert_thread_tenant(req_body.thread_id, ctx)
-            except PermissionError as exc:
+            async with (
+                pools.reader.connection() as rconn,
+                pools.writer.connection() as wconn,
+            ):
+                owned = await verify_and_touch_thread(
+                    rconn,
+                    wconn,
+                    thread_id=req_body.thread_id,
+                    auth_ctx=ctx,
+                )
+            if not owned:
                 record_rbac_denial("thread")
                 raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Cross-tenant thread access denied",
-                ) from exc
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Thread not found",
+                )
             return req_body.thread_id
-        return make_thread_id(ctx.tenant_id, user_hash, req_body.conversation_id)
+
+        async with pools.writer.connection() as wconn:
+            return await create_thread(wconn, ctx)
 
     async def _run_agent(
         *,
@@ -417,16 +432,30 @@ def create_app(
 
             async with saver_cm as saver:
                 graph = build_agent_graph(checkpointer=saver)
-                existing_turns: list[dict[str, str]] = []
+                existing_turns: list[dict[str, Any]] = []
                 existing_summary: dict[str, Any] = {}
                 if saver is not None:
                     snap = await saver.aget_tuple({"configurable": {"thread_id": thread_id}})
                     if snap is not None:
                         prev_vals = snap.checkpoint.get("channel_values") or {}
-                        existing_turns = list(prev_vals.get("recent_turns") or [])
-                        existing_summary = dict(prev_vals.get("history_summary") or {})
+                        existing_turns = filter_turns_for_role(
+                            list(prev_vals.get("recent_turns") or []),
+                            ctx.role,
+                        )
+                        existing_summary = filter_history_summary_for_role(
+                            dict(prev_vals.get("history_summary") or {}),
+                            ctx.role,
+                        )
 
-                existing_turns.append({"role": "user", "content": req_body.question})
+                existing_turns.append(
+                    {
+                        "role": "user",
+                        "content": req_body.question,
+                        "role_at_time": ctx.role,
+                        "max_evidence_role": "public",
+                        "cited_chunk_ids": [],
+                    }
+                )
                 initial_state: AgentState = {
                     "thread_id": thread_id,
                     "run_id": run_id,
@@ -507,7 +536,7 @@ def create_app(
                 detail="Service in incident containment mode",
             )
         raw_token = _extract_raw_bearer(authorization)
-        thread_id = _resolve_thread_id(body, ctx)
+        thread_id = await _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
         release = await _try_acquire_slot(ctx)
         try:
@@ -549,7 +578,7 @@ def create_app(
                 detail="Service in incident containment mode",
             )
         raw_token = _extract_raw_bearer(authorization)
-        thread_id = _resolve_thread_id(body, ctx)
+        thread_id = await _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
         release = await _try_acquire_slot(ctx)
 

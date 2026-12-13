@@ -44,7 +44,7 @@ class AgentState(TypedDict, total=False):
     flags: dict[str, Any]
     budgets: dict[str, Any]
     history_summary: dict[str, Any]
-    recent_turns: list[dict[str, str]]
+    recent_turns: list[dict[str, Any]]
     data_as_of: str
 
 

@@ -92,7 +92,6 @@ async def test_aud_n15_unauthenticated_mcp_request_does_not_write_chained_audit_
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="AUD-N17 open")
 async def test_aud_n17_same_tenant_other_user_cannot_read_artifact_by_uuid() -> None:
     cfg = Settings()
     alice = RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="alice-n17")

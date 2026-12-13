@@ -16,6 +16,7 @@ from langchain_core.runnables import RunnableConfig
 from opentelemetry import trace
 from pydantic import BaseModel
 
+from gdelt_intel.agent.checkpoint import highest_evidence_role
 from gdelt_intel.agent.compaction import maybe_compact_thread
 from gdelt_intel.agent.guardrails import verify_citations
 from gdelt_intel.agent.injection import (
@@ -1514,10 +1515,47 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
             ),
         }
 
-    recent_turns = list(state.get("recent_turns") or [])
+    recent_turns = [dict(t) for t in (state.get("recent_turns") or [])]
+    retrieved = list(state.get("retrieved") or [])
+    cited_chunk_ids = [
+        str(c.get("chunk_id", "")) for c in (answer.get("citations") or []) if c.get("chunk_id")
+    ]
+    retrieved_roles_by_id = {
+        str(it.get("chunk_id", "")): str(it.get("access_role") or "public")
+        for it in retrieved
+        if it.get("chunk_id")
+    }
+    if abstained:
+        turn_ev_role = "public"
+    elif cited_chunk_ids:
+        turn_ev_role = highest_evidence_role(
+            retrieved_roles_by_id.get(cid, "public") for cid in cited_chunk_ids
+        )
+    elif retrieved:
+        turn_ev_role = highest_evidence_role(
+            str(it.get("access_role") or "public") for it in retrieved
+        )
+    else:
+        turn_ev_role = "public"
+
+    if recent_turns and recent_turns[-1].get("role") == "user":
+        recent_turns[-1]["role_at_time"] = str(
+            recent_turns[-1].get("role_at_time") or deps.auth_ctx.role
+        )
+        recent_turns[-1]["max_evidence_role"] = turn_ev_role
+        recent_turns[-1]["cited_chunk_ids"] = list(cited_chunk_ids)
+
     rendered_final = str(answer.get("rendered_text", "")).strip()
     if rendered_final:
-        recent_turns.append({"role": "assistant", "content": rendered_final[:1000]})
+        recent_turns.append(
+            {
+                "role": "assistant",
+                "content": rendered_final[:1000],
+                "role_at_time": deps.auth_ctx.role,
+                "max_evidence_role": turn_ev_role,
+                "cited_chunk_ids": list(cited_chunk_ids),
+            }
+        )
 
     flags = dict(state.get("flags") or {})
     if abstained:
@@ -1531,7 +1569,6 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         else now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
     )
 
-    retrieved = list(state.get("retrieved") or [])
     stale_warning = False
     stale_reason: str | None = None
     newest_event_ts = (
