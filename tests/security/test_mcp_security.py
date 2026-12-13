@@ -407,7 +407,7 @@ async def test_sec_05_token_ttl_exceeding_mcp_max_rejected(mcp_env: dict[str, An
             httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://mcp.test")
         ],
     ) as client:
-        with pytest.raises(MCPAuthError, match="TTL"):
+        with pytest.raises(MCPAuthError, match="Unauthorized"):
             await client.discover()
 
 

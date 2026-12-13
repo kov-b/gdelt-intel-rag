@@ -51,7 +51,14 @@ async def run_retention_sweep(
                 artifacts_deleted = int(row[0]) if row else 0
 
                 await cur.execute(
-                    "SELECT COUNT(DISTINCT thread_id) FROM checkpoints WHERE created_at < %s",
+                    """
+                    SELECT COUNT(*) FROM (
+                        SELECT thread_id
+                        FROM checkpoints
+                        GROUP BY thread_id
+                        HAVING MAX(created_at) < %s
+                    ) AS expired_threads
+                    """,
                     (ckpt_cutoff,),
                 )
                 row = await cur.fetchone()
@@ -83,7 +90,12 @@ async def run_retention_sweep(
                 artifacts_deleted = cur.rowcount or 0
 
                 await cur.execute(
-                    "SELECT DISTINCT thread_id FROM checkpoints WHERE created_at < %s",
+                    """
+                    SELECT thread_id
+                    FROM checkpoints
+                    GROUP BY thread_id
+                    HAVING MAX(created_at) < %s
+                    """,
                     (ckpt_cutoff,),
                 )
                 old_threads = [str(r[0]) for r in await cur.fetchall()]
@@ -101,6 +113,10 @@ async def run_retention_sweep(
                         (old_threads,),
                     )
                     ckpt_threads_deleted = cur.rowcount or len(old_threads)
+                    await cur.execute(
+                        "DELETE FROM threads WHERE thread_id::text = ANY(%s)",
+                        (old_threads,),
+                    )
 
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 await cur.execute(

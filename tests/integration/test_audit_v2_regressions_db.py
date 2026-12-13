@@ -38,7 +38,6 @@ class _StubEmbedder:
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="AUD-N15 open")
 async def test_aud_n15_unauthenticated_mcp_request_does_not_write_chained_audit_row(
     tmp_path: Any,
 ) -> None:
@@ -53,8 +52,10 @@ async def test_aud_n15_unauthenticated_mcp_request_does_not_write_chained_audit_
     await pools.open()
     redis_client = aioredis.from_url(cfg.redis_url.get_secret_value())
     try:
-        async with pools.reader.connection() as rconn:
-            async with rconn.cursor() as cur:
+        async with await psycopg.AsyncConnection.connect(
+            cfg.database_url_auditor.get_secret_value()
+        ) as aconn:
+            async with aconn.cursor() as cur:
                 await cur.execute("SELECT COUNT(*) FROM audit_log")
                 row = await cur.fetchone()
                 before_count = int(row[0]) if row else 0
@@ -79,8 +80,10 @@ async def test_aud_n15_unauthenticated_mcp_request_does_not_write_chained_audit_
             )
         assert resp.status_code == 401
 
-        async with pools.reader.connection() as rconn:
-            async with rconn.cursor() as cur:
+        async with await psycopg.AsyncConnection.connect(
+            cfg.database_url_auditor.get_secret_value()
+        ) as aconn:
+            async with aconn.cursor() as cur:
                 await cur.execute("SELECT COUNT(*) FROM audit_log")
                 row = await cur.fetchone()
                 after_count = int(row[0]) if row else 0
@@ -131,7 +134,6 @@ async def test_aud_n17_same_tenant_other_user_cannot_read_artifact_by_uuid() -> 
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="AUD-N18 open")
 async def test_aud_n18_retention_preserves_thread_with_recent_checkpoint() -> None:
     cfg = Settings()
     thread_id = f"acme_corp:u_n18:{uuid.uuid4().hex[:8]}"
@@ -183,7 +185,6 @@ async def test_aud_n18_retention_preserves_thread_with_recent_checkpoint() -> No
 
 
 @pytest.mark.integration
-@pytest.mark.xfail(strict=True, reason="AUD-N19 open")
 async def test_aud_n19_tenant_offboarding_does_not_delete_underscore_wildcard_sibling() -> None:
     cfg = Settings()
     suffix = uuid.uuid4().hex[:6]

@@ -314,7 +314,6 @@ def test_aud_n12_hybrid_search_top_k_capped_at_mcp_max_top_k() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N14 open")
 def test_aud_n14_token_verifier_hot_reloads_jwks_on_unknown_kid(tmp_path: Path) -> None:
     priv1 = tmp_path / "k1.pem"
     jwks_path = tmp_path / "jwks.json"
@@ -343,7 +342,6 @@ def test_aud_n14_token_verifier_hot_reloads_jwks_on_unknown_kid(tmp_path: Path) 
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N16 open")
 async def test_aud_n16_internal_error_text_not_leaked_to_clients() -> None:
     req = MagicMock()
 

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import time
 import uuid
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
@@ -23,8 +25,14 @@ from gdelt_intel.auth.tokens import AuthError, TokenVerifier, VerifiedTokenClaim
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
+from gdelt_intel.logging import get_logger
 from gdelt_intel.mcp_server.artifact_store import maybe_offload_payload, read_artifact
-from gdelt_intel.mcp_server.audit import hash_canonical_args, hash_user_id, write_audit_entry
+from gdelt_intel.mcp_server.audit import (
+    hash_canonical_args,
+    hash_user_id,
+    write_audit_entry,
+    write_auth_failure,
+)
 from gdelt_intel.mcp_server.policy import (
     PolicyViolation,
     TenantRateLimiter,
@@ -89,6 +97,54 @@ def _bearer_token(auth_header: str | None) -> str:
     if len(parts) != 2 or parts[0].lower() != "bearer":
         return ""
     return parts[1].strip()
+
+
+_logger = get_logger("gdelt_intel.mcp_server")
+
+
+class _AuthFailureLimiter:
+    """Bounded per-source token bucket preventing unauthenticated DB floods (N15)."""
+
+    def __init__(self, *, max_writes_per_min: int = 10, window_sec: float = 60.0) -> None:
+        self._max_writes = max(1, int(max_writes_per_min))
+        self._window_sec = float(window_sec)
+        self._events: dict[str, deque[float]] = {}
+
+    def allow(self, source_hash: str) -> bool:
+        now = time.monotonic()
+        cutoff = now - self._window_sec
+        q = self._events.get(source_hash)
+        if q is None:
+            q = deque()
+            self._events[source_hash] = q
+        while q and q[0] <= cutoff:
+            q.popleft()
+        if len(q) >= self._max_writes:
+            return False
+        q.append(now)
+        return True
+
+
+def _source_hash(request: Request, *, salt: str) -> str:
+    host = request.client.host if request.client is not None else "unknown"
+    return hashlib.sha256(f"{salt}:{host}".encode()).hexdigest()
+
+
+async def _record_auth_failure(
+    writer_pool: Any,
+    *,
+    source_hash: str,
+    reason: str,
+) -> None:
+    if writer_pool is None:
+        return
+    async with writer_pool.connection() as wconn:
+        await write_auth_failure(
+            wconn,
+            source_hash=source_hash,
+            reason=reason,
+            count=1,
+        )
 
 
 async def _record_audit(
@@ -172,6 +228,7 @@ def create_mcp_app(
     )
     manifest = manifest_override or build_tool_manifest(cfg.allowed_mcp_tools)
     audit_salt = _audit_salt(cfg)
+    auth_failure_limiter = _AuthFailureLimiter(max_writes_per_min=10)
 
     @asynccontextmanager
     async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -291,17 +348,43 @@ def create_mcp_app(
             return JSONResponse(status_code=status_code, content=payload, headers=headers)
 
         with contextlib.ExitStack() as span_stack:
+            src_hash = _source_hash(request, salt=audit_salt)
+
+            async def _auth_fail_reply(
+                *,
+                status_code: int,
+                payload: dict[str, Any],
+                reason: str,
+                count_rbac: bool = False,
+            ) -> Response:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                record_mcp_server_duration(
+                    method=body_method or (mcp_method or ""),
+                    tool_name="",
+                    decision="deny",
+                    duration_sec=elapsed_ms / 1000.0,
+                )
+                if count_rbac:
+                    record_rbac_denial("mcp")
+                if auth_failure_limiter.allow(src_hash):
+                    with contextlib.suppress(Exception):
+                        await _record_auth_failure(
+                            active_pools.writer,
+                            source_hash=src_hash,
+                            reason=reason,
+                        )
+                return JSONResponse(status_code=status_code, content=payload)
+
             # 1. Parse JSON-RPC body safely
             try:
                 parsed_raw = json.loads(raw_body)
                 rpc = JsonRpcRequest.model_validate(parsed_raw)
             except (json.JSONDecodeError, UnicodeDecodeError, ValidationError):
-                return await _audit_and_reply(
+                return await _auth_fail_reply(
                     status_code=400,
                     payload=jsonrpc_error(
                         None, code=JSONRPC_PARSE_ERROR, message="Invalid JSON-RPC payload"
                     ),
-                    decision="deny",
                     reason="invalid_jsonrpc",
                 )
 
@@ -326,11 +409,19 @@ def create_mcp_app(
             try:
                 claims = verifier.verify_with_claims(token_str, max_ttl_sec=cfg.mcp_token_ttl_sec)
             except AuthError as exc:
-                return await _audit_and_reply(
+                _logger.info(
+                    "mcp_auth_rejected",
+                    trace_id=trace_id,
+                    method=body_method,
+                    detail=str(exc),
+                )
+                return await _auth_fail_reply(
                     status_code=401,
-                    payload=jsonrpc_error(req_id, code=JSONRPC_UNAUTHORIZED, message=str(exc)),
-                    decision="deny",
+                    payload=jsonrpc_error(
+                        req_id, code=JSONRPC_UNAUTHORIZED, message="Unauthorized"
+                    ),
                     reason="unauthorized",
+                    count_rbac=True,
                 )
 
             tenant_id = claims.auth_ctx.tenant_id
@@ -587,9 +678,19 @@ def create_mcp_app(
                     action="tools_call",
                 )
             except Exception as exc:
+                _logger.exception(
+                    "mcp_tool_execution_failed",
+                    trace_id=trace_id,
+                    tool=tool_name or "",
+                    error=str(exc),
+                )
                 return await _audit_and_reply(
                     status_code=500,
-                    payload=jsonrpc_error(req_id, code=JSONRPC_INTERNAL_ERROR, message=str(exc)),
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=JSONRPC_INTERNAL_ERROR,
+                        message=f"Internal server error (trace_id={trace_id})",
+                    ),
                     decision="deny",
                     reason="execution_error",
                     action="tools_call",
