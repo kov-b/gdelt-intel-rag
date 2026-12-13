@@ -38,6 +38,7 @@ from gdelt_intel.agent import (
     open_checkpointer,
     verify_citations,
 )
+from gdelt_intel.agent.guardrails import is_chunk_authorized
 from gdelt_intel.agent.nodes import (
     call_mcp_tools_node,
     finalize_node,
@@ -1272,3 +1273,214 @@ async def test_ag_28_query_rejects_missing_or_mcp_audience_token(
             )
     assert r_missing.status_code == 401
     assert r_aud.status_code == 401
+
+
+@pytest.mark.security
+async def test_ag_29_same_tenant_other_user_thread_resume_returns_404_no_oracle(
+    agent_env: dict[str, Any],
+) -> None:
+    app = agent_env["build_api_app"]()
+    alice_tok = agent_env["mint_api"](tenant_id="acme_corp", role="analyst", user_id="alice-z1")
+    bob_tok = agent_env["mint_api"](tenant_id="acme_corp", role="analyst", user_id="bob-z1")
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api.test"
+        ) as client:
+            r1 = await client.post(
+                "/query",
+                json={"question": "Germany maritime disruption"},
+                headers={"Authorization": f"Bearer {alice_tok}"},
+            )
+            assert r1.status_code == 200
+            alice_tid = agent_env["track_thread"](r1.json()["thread_id"])
+            assert uuid.UUID(alice_tid).version == 4
+
+            r_other = await client.post(
+                "/query",
+                json={"question": "Repeat prior answer", "thread_id": alice_tid},
+                headers={"Authorization": f"Bearer {bob_tok}"},
+            )
+            r_missing = await client.post(
+                "/query",
+                json={"question": "Repeat prior answer", "thread_id": str(uuid.uuid4())},
+                headers={"Authorization": f"Bearer {bob_tok}"},
+            )
+    assert r_other.status_code == 404
+    assert r_missing.status_code == 404
+    assert r_other.json() == r_missing.json() == {"detail": "Thread not found"}
+
+
+@pytest.mark.security
+async def test_ag_30_role_downgrade_restricted_to_public_filters_prior_turns(
+    agent_env: dict[str, Any],
+) -> None:
+    app = agent_env["build_api_app"]()
+    tok_restricted = agent_env["mint_api"](
+        tenant_id="acme_corp", role="restricted", user_id="downgrade-u"
+    )
+    tok_public = agent_env["mint_api"](tenant_id="acme_corp", role="public", user_id="downgrade-u")
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api.test"
+        ) as client:
+            r1 = await client.post(
+                "/query",
+                json={"question": agent_env["acme_fact"]},
+                headers={"Authorization": f"Bearer {tok_restricted}"},
+            )
+            assert r1.status_code == 200
+            tid = agent_env["track_thread"](r1.json()["thread_id"])
+
+            async with open_checkpointer(agent_env["cfg"]) as saver:
+                from gdelt_intel.agent.checkpoint import filter_turns_for_role
+
+                snap = await saver.aget_tuple({"configurable": {"thread_id": tid}})
+                assert snap is not None
+                raw_turns = list((snap.checkpoint.get("channel_values") or {})["recent_turns"])
+                assert any(t.get("max_evidence_role") == "restricted" for t in raw_turns)
+                assert filter_turns_for_role(raw_turns, "public") == []
+
+            r2 = await client.post(
+                "/query",
+                json={"question": "What happened in Hamburg port?", "thread_id": tid},
+                headers={"Authorization": f"Bearer {tok_public}"},
+            )
+            assert r2.status_code == 200
+            assert agent_env["acme_canary"] not in json.dumps(r2.json())
+
+
+@pytest.mark.security
+async def test_ag_31_soft_delete_purges_citing_checkpoint_turns(
+    agent_env: dict[str, Any],
+) -> None:
+    from gdelt_intel.agent.checkpoint import create_thread
+    from gdelt_intel.governance.lifecycle import soft_delete_document, upload_tenant_document
+    from gdelt_intel.ingestion.chunker import WhitespaceFallbackTokenizer
+
+    class _UploadEmbedder(_FakeEmbedder):
+        def get_tokenizer(self) -> Any:
+            return WhitespaceFallbackTokenizer()
+
+    cfg = agent_env["cfg"]
+    ctx = RequestAuthContext(tenant_id="acme_corp", role="restricted", user_id="purge-u")
+    user_hash = hashlib.sha256(f"{ctx.tenant_id}:{ctx.user_id}".encode()).hexdigest()
+
+    async with agent_env["pools"].writer.connection() as wconn:
+        up = await upload_tenant_document(
+            wconn,
+            auth_ctx=ctx,
+            user_hash=user_hash,
+            title="Ephemeral Cobalt Memo",
+            content="Cobalt backup dock opens in Kiel when channel swells above 4m.",
+            access_role="restricted",
+            embedder=_UploadEmbedder(),
+        )
+        doc_uuid = uuid.UUID(up["doc_id"])
+        chunk_id = up["chunk_ids"][0]
+        tid = agent_env["track_thread"](await create_thread(wconn, ctx))
+
+    try:
+        async with open_checkpointer(cfg) as saver:
+            await saver.aput(
+                {"configurable": {"thread_id": tid, "checkpoint_ns": ""}},
+                {
+                    "v": 1,
+                    "id": str(uuid.uuid4()),
+                    "ts": dt.datetime.now(dt.UTC).isoformat(),
+                    "channel_values": {
+                        "recent_turns": [
+                            {
+                                "role": "user",
+                                "content": "Where does cobalt dock open?",
+                                "role_at_time": "restricted",
+                                "max_evidence_role": "restricted",
+                                "cited_chunk_ids": [chunk_id],
+                            },
+                            {
+                                "role": "assistant",
+                                "content": "In Kiel [1].",
+                                "role_at_time": "restricted",
+                                "max_evidence_role": "restricted",
+                                "cited_chunk_ids": [chunk_id],
+                            },
+                        ]
+                    },
+                    "channel_versions": {"recent_turns": "0001"},
+                    "versions_seen": {},
+                },
+                {"source": "test", "step": 1, "parents": {}},
+                {"recent_turns": "0001"},
+            )
+
+        async with agent_env["pools"].writer.connection() as wconn:
+            res = await soft_delete_document(
+                wconn,
+                doc_id=doc_uuid,
+                auth_ctx=ctx,
+                user_hash=user_hash,
+                redis_client=agent_env["redis"],
+                checkpoint_settings=cfg,
+            )
+        assert res["soft_deleted"] is True
+        assert res["checkpoint_turns_purged"] == 2
+
+        async with open_checkpointer(cfg) as saver:
+            snap_after = await saver.aget_tuple({"configurable": {"thread_id": tid}})
+            if snap_after is not None:
+                after_turns = (snap_after.checkpoint.get("channel_values") or {}).get(
+                    "recent_turns", []
+                )
+                assert after_turns == []
+    finally:
+        async with await psycopg.AsyncConnection.connect(
+            cfg.database_url_maint.get_secret_value()
+        ) as mconn:
+            async with mconn.transaction():
+                async with mconn.cursor() as cur:
+                    await cur.execute("DELETE FROM chunks WHERE doc_id = %s", (doc_uuid,))
+                    await cur.execute("DELETE FROM documents WHERE doc_id = %s", (doc_uuid,))
+
+
+@pytest.mark.security
+def test_ag_32_is_chunk_authorized_fails_closed_on_missing_metadata() -> None:
+    ctx = RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="u-1")
+    assert is_chunk_authorized({}, ctx) is False
+    assert is_chunk_authorized({"tenant_id": "acme_corp"}, ctx) is False
+    assert is_chunk_authorized({"access_role": "public"}, ctx) is False
+    assert is_chunk_authorized({"tenant_id": "", "access_role": "public"}, ctx) is False
+    assert (
+        is_chunk_authorized({"tenant_id": "global_public", "access_role": "restricted"}, ctx)
+        is False
+    )
+    assert is_chunk_authorized({"tenant_id": "beta_bank", "access_role": "public"}, ctx) is False
+    assert (
+        is_chunk_authorized({"tenant_id": "acme_corp", "access_role": "restricted"}, ctx) is False
+    )
+    assert is_chunk_authorized({"tenant_id": "acme_corp", "access_role": "public"}, ctx) is True
+    assert is_chunk_authorized({"tenant_id": "acme_corp", "access_role": "analyst"}, ctx) is True
+    assert is_chunk_authorized({"tenant_id": "global_public", "access_role": "public"}, ctx) is True
+
+
+@pytest.mark.security
+async def test_ag_33_agui_stream_redacts_internal_exception_and_includes_run_id() -> None:
+    class _FakeReq:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    async def _boom(_sink: Any) -> AgentState:
+        raise RuntimeError("PG_DSN=postgres://secret:pw@10.0.0.1/db")
+
+    frames = [
+        chunk
+        async for chunk in stream_agent_run(
+            request=_FakeReq(),  # type: ignore[arg-type]
+            thread_id=str(uuid.uuid4()),
+            run_id="run_ag33",
+            run_coro_factory=_boom,
+            release_slot=lambda: None,
+        )
+    ]
+    joined = "".join(frames)
+    assert "postgres://" not in joined
+    assert "secret:pw" not in joined
+    assert "Internal server error (run_id=run_ag33)" in joined

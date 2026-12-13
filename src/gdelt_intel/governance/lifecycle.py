@@ -224,11 +224,17 @@ async def purge_deleted_chunks_from_checkpoints(
             if hasattr(saver, "adelete_thread"):
                 await saver.adelete_thread(tid)
             if kept_turns or summary:
+                versions = {k: v for k, v in dict(ckpt.get("channel_versions") or {}).items()}
+                if kept_turns and "recent_turns" not in versions:
+                    versions["recent_turns"] = "purge-1"
+                if summary and not summary_dirty and "history_summary" not in versions:
+                    versions["history_summary"] = "purge-1"
+                ckpt["channel_versions"] = versions
                 await saver.aput(
                     {"configurable": {"thread_id": tid, "checkpoint_ns": ""}},
                     ckpt,
                     dict(snap.metadata or {"source": "purge", "step": 0, "parents": {}}),
-                    {},
+                    versions,
                 )
     return purged_total
 
