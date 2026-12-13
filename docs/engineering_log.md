@@ -465,3 +465,17 @@ Turn `gdelt-intel-rag` from static RAG over historical dumps into an observable 
 - Human daily use and external reviewer are recorded transparently under `DEV-005`; remaining improvements scheduled cleanly include separate timeline/lookup structured schemas, regex-based multi-turn metrics intent matching, and optional CAMEO `root_code` filtering on `hybrid_search`.
 - **Next (Phase 10 `release`):** Staff-ready `README.md` with rendered architecture diagram (`docs/architecture.png`), `docs/release_gate.md`, verified `docs/resume_bullets.md` + `docs/interview_defense.md`, and final `v1.1.0` release tag.
 
+---
+
+## Entry #11 — Phase 10 Retrospective & Final Release Packaging (`v1.1.0`)
+- **Date:** `2026-12-13` · **Branch:** `phase-10-packaging-release` -> `main` (`tags phase-10-done`, `v1.1.0`) · **Audit:** [release_gate.md](docs/release_gate.md)
+
+### 1. Summary of Release Packaging
+Phase 10 transformed the repository into a clean 3-minute Staff engineering evaluation package: added `make demo` to `Makefile`, rendered the `200 DPI` four-trust-boundary diagram at `docs/architecture.png`, replaced the Phase 0 stub `README.md` with full benchmarks/security/protocol/quickstart documentation, completed `BENCHMARKS.md` (§15–§17), built the `8`-war-story & `15`-question [docs/interview_defense.md](docs/interview_defense.md), generated [docs/resume_bullets.md](docs/resume_bullets.md) + stripped [docs/resume_bullets_clean.md](docs/resume_bullets_clean.md), and closed the 15-item Diamond checklist in [docs/release_gate.md](docs/release_gate.md).
+
+### 2. Project-Wide Engineering Retrospective (`v0.0.1` -> `v1.1.0`)
+1. **Measurement Instrumentation Before Optimization:** Calibrating `faithfulness_v2` on held-out DEV labels (`TPR =` 1.000[src:reports/judge_validation/faithfulness_v1.json#held_out.tpr] / `TNR =` 1.000[src:reports/judge_validation/faithfulness_v1.json#held_out.tnr]) and freezing `snap_20261209` prevented wasted tuning cycles and revealed real retrieval/generalization regressions (`v0.2b` vs `v0.2c` `Recall@5` 0.504[src:evals/results/v0.2b_hybrid_rerank__2026-12-09T22-18-02Z.json#metrics.recall_at_5] vs 0.450[src:evals/results/v0.2c_tuned_rag__2026-12-10T00-08-40Z.json#metrics.recall_at_5]) without overfitting TEST.
+2. **Real-Use Traces & Chaos Drills Catch Bugs Static Suites Miss:** Static unit/golden checks missed (a) `mcp_down` `GraphRecursionError`, (b) CI multi-turn checkpoint abstention carryover, (c) polymorphic `CitationResponse` JSON truncation (`23/105` L3 traces fixed to 0 / 23[src:evals/results/v1.1_fix_delta__20261213T084958Z.json#l3_truncated_subset.n_retested]), and (d) the `audit_log` hash-chain concurrency race (`0009_audit_chain_lock_fix.sql`).
+3. **Final Verification State:** 248[src:reports/env/phase9_test_summary.json#tests_passed] passing tests (86.14%[src:reports/env/phase9_test_summary.json#coverage_percent] coverage), 0[src:evals/results/ci_smoke_baseline.json#rbac_leak_count] RBAC leaks across 1,080[src:reports/security/phase3_canary_probes.json#total_probes] canary probes, `0` HIGH/CRITICAL Terraform/Trivy issues, and clean `claims.py verify`/`lint` + `gitleaks` gates across all documentation.
+
+
