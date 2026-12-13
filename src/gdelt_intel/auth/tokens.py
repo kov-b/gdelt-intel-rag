@@ -28,6 +28,7 @@ class VerifiedTokenClaims(BaseModel):
 
     auth_ctx: RequestAuthContext
     scopes: frozenset[str] = frozenset()
+    is_admin: bool = False
     iat: int
     exp: int
 
@@ -98,6 +99,7 @@ def mint_token(
     ttl_sec: int = 900,
     nbf_offset_sec: int = 0,
     scopes: list[str] | None = None,
+    admin: bool = False,
     now: dt.datetime | None = None,
 ) -> str:
     """Mint a signed ES256 JWT with kid header and standard identity claims."""
@@ -119,6 +121,8 @@ def mint_token(
     }
     if scopes is not None:
         payload["scope"] = " ".join(scopes)
+    if admin:
+        payload["admin"] = True
 
     return jwt.encode(payload, private_pem, algorithm="ES256", headers={"kid": kid})
 
@@ -242,6 +246,7 @@ class TokenVerifier:
         return VerifiedTokenClaims(
             auth_ctx=auth_ctx,
             scopes=scopes,
+            is_admin=claims.get("admin") is True,
             iat=iat_val,
             exp=exp_val,
         )

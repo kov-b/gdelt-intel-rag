@@ -45,3 +45,19 @@ An agentic RAG system falls into the lethal trifecta when **all three** legs co-
 | **MCP Server -> PostgreSQL (`chunks`, `events`, `artifacts`)** | **T**ampering (SQLi), **I**nformation Disclosure (oracle on `artifact://`) | Static parameterized SQL (`dense.py`, `sparse.py`, `tools.py`), `tenant_tx` RLS (`app_reader`), identical `Artifact not found or unauthorized` errors | `test_sec_17`, `test_sec_18`, `test_sec_26_to_29`, `test_sec_34` |
 | **Corpus -> LangGraph State / Checkpointer (`app_checkpoint`)** | **I**nformation Disclosure (`S9` full text in DB), **T**ampering (checkpoint RCE / cross-tenant hijack) | State stores metadata + `snippet_hash` only; re-hydration under `tenant_tx`; `thread_id` tenant prefix check (`403`); `JsonPlusSerializer(allowed_msgpack_modules=None)` (`LANGGRAPH_STRICT_MSGPACK=true`) | `test_ag_14`, `test_ag_15`, `test_ag_16`, `test_ag_17` |
 | **Generator -> User (`/stream` SSE, `/ui`)** | **I**nformation Disclosure (markdown image / canary exfil), **R**epudiation, **D**oS | Verify-then-stream gate (`TEXT_MESSAGE_*` strictly after `verify_citations` + `sanitize_output`), `audit_log` append-only (`app_writer`), Redis + local fallback rate limits, concurrency `429` + `Retry-After`, round/wall/token caps | `test_sec_23`–`25`, `test_sec_31`–`32`, `test_ag_03`–`13`, `test_ag_23`–`27` |
+
+---
+
+## Data Inventory & Lifecycle Controls (`Phase 7`)
+
+| Asset | Primary Store | Sensitivity / PII | Retention | Deletion & Propagation Path |
+|---|---|---|---|---|
+| **GDELT Event Cards (`documents`, `chunks`)** | PostgreSQL (`gdelt_rag_live`) | Public news (`untrusted_text=true`), `384`-d / optional `768`-d vectors + `tsv` | `RETENTION_DAYS` (`30 d`) | `run_retention_sweep` deletes aged `gdelt_event` docs + cascading `chunks` |
+| **Tenant Documents & Briefings (`documents`, `chunks`)** | PostgreSQL (`gdelt_rag_live`) | Confidential / `restricted` tenant docs; ingestion PII scan (`flag`/`redact`/`reject`) | Tenant-managed until delete/offboard | `DELETE /admin/documents/{doc_id}` -> `deleted_at` (invisible immediately via RLS) -> `tenants.cache_epoch` bump + Redis `sc:v1:*` purge + derived `artifacts` purge -> `hard_delete_documents` + `offboard_tenant` |
+| **Structured GDELT Events (`events`)** | PostgreSQL (`gdelt_rag_live`) | Public structured event aggregates (no PII) | Retained beyond `30 d` for historical trend metrics | Explicit `app_maint` archive/purge window only |
+| **MCP Tool Offload Envelopes (`artifacts`)** | PostgreSQL (`gdelt_rag_live`, `FORCE RLS`) | Tenant- & role-bound query snippets (`ttl = 3600 s`) | `expires_at` (`1 h`) | Purged immediately on parent doc soft delete, `run_retention_sweep`, or `offboard_tenant` |
+| **Semantic Cache Entries (`sc:v1:*`)** | Redis (`redis://...`) | Normalized query, `float16` embedding, verified answer + cited `chunk_ids` | `SEMANTIC_CACHE_TTL_SEC` (`900 s`) | Partition-keyed by `tenant_epoch`; bumped/flushed on upload/delete/offboard + live RLS re-check auto-eviction (`outcome="evict"`) |
+| **Agent Conversation Checkpoints (`checkpoints*`)** | PostgreSQL (`app_checkpoint`) | Primitive state & `snippet_hash` only (`S9`, zero raw document text) | `CHECKPOINT_TTL_HOURS` (`168 h`) | `run_retention_sweep` deletes expired threads; `hard_delete_documents` verifies `0` surviving doc text |
+| **Security & Governance Audit Trail (`audit_log`)** | PostgreSQL (`app_writer` append-only, `app_auditor` read) | Salted `user_hash`, `args_sha256`, `action`, `decision`, `prev_hash` / `row_hash` | Immutable operational audit window | Never mutated/deleted by app roles; integrity verified via `scripts/verify_audit_chain.py` |
+| **Signing Keys & JWKS (`.secrets/`)** | Local `.secrets/` / Cloud Secret Manager (Phase 8) | ES256 private signing key (`0600`) + public JWKS | Rotated on schedule or incident | Overlap `kid` window via `rotate_signing_key` followed by `retire_signing_keys` |
+

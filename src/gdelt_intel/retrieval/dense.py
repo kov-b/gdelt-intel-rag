@@ -16,7 +16,7 @@ from gdelt_intel.auth.context import RequestAuthContext, allowed_roles
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.retrieval.query_parser import QueryFilters
 
-_ALLOWED_EMBED_COLUMNS = frozenset({"embedding", "embedding_ctx"})
+_ALLOWED_EMBED_COLUMNS = frozenset({"embedding", "embedding_ctx", "embedding_v2"})
 
 
 class RetrievedChunk(BaseModel):

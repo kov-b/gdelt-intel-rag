@@ -147,11 +147,21 @@ def create_mcp_app(
         expected_issuer=cfg.auth_issuer,
         expected_audience=cfg.auth_audience_mcp,
     )
-    active_embedder: EmbedderProtocol = embedder or FastEmbedder(
-        model_name=cfg.embedding_model,
-        cache_dir=cfg.fastembed_cache_dir,
-        dim=cfg.embedding_dim,
-    )
+    active_embed_column = "embedding_v2" if cfg.embedding_index_version == "v2" else "embedding"
+    if embedder is not None:
+        active_embedder: EmbedderProtocol = embedder
+    elif cfg.embedding_index_version == "v2":
+        active_embedder = FastEmbedder(
+            model_name=cfg.embedding_model_v2,
+            cache_dir=cfg.fastembed_cache_dir,
+            dim=cfg.embedding_dim_v2,
+        )
+    else:
+        active_embedder = FastEmbedder(
+            model_name=cfg.embedding_model,
+            cache_dir=cfg.fastembed_cache_dir,
+            dim=cfg.embedding_dim,
+        )
     owned_pools = pools is None
     active_pools = pools or DatabasePools(cfg)
     owned_redis = redis_client is None
@@ -531,6 +541,19 @@ def create_mcp_app(
                     action="tools_call",
                 )
 
+            if rpc.method == "tools/call" and cfg.kill_switch_disable_cache_and_tools:
+                return await _audit_and_reply(
+                    status_code=503,
+                    payload=jsonrpc_error(
+                        req_id,
+                        code=-32053,
+                        message="Service in incident containment mode (kill switch active)",
+                    ),
+                    decision="deny",
+                    reason="kill_switch_active",
+                    action="tools_call",
+                )
+
             try:
                 async with asyncio.timeout(cfg.mcp_tool_timeout_sec):
                     async with active_pools.reader.connection() as rconn:
@@ -545,6 +568,7 @@ def create_mcp_app(
                                 auth_ctx=claims.auth_ctx,
                                 embedder=active_embedder,
                                 reranker=reranker,
+                                embed_column=active_embed_column,
                             )
                         else:
                             raw_result = await execute_query_event_metrics(
