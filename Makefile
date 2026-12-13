@@ -32,6 +32,10 @@ check:
 	uv run ruff format --check .
 	uv run mypy --strict src evals
 	uv run pytest --cov=gdelt_intel --cov-fail-under=85 -q
+	# Phase Z0.3 lints (non-blocking until Z2.1 / Z8)
+	uv run python scripts/provenance_lint.py --warn-only
+	uv run python scripts/date_literal_lint.py --warn-only
+	uv run python scripts/claims.py lint --counterweights --warn-only README.md BENCHMARKS.md docs/resume_bullets.md
 
 gate:
 	bash scripts/gates/phase_$(P).sh

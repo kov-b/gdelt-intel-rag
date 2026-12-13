@@ -11,6 +11,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 # Matches <display>[src:<expr>] with optional single space before [src:...]; supports [i] indices
 CLAIM_RE = re.compile(
     r"(?P<display>"
@@ -269,6 +271,99 @@ def lint_file(md_path: Path) -> list[str]:
     return errors
 
 
+def _extract_markdown_blocks(masked_text: str) -> list[tuple[int, str]]:
+    """Split masked Markdown into logical blocks (tables vs paragraphs/list items)."""
+    blocks: list[tuple[int, list[str]]] = []
+    current_start = 1
+    current_lines: list[str] = []
+    in_table = False
+
+    def _flush() -> None:
+        nonlocal current_lines
+        if any(line.strip() for line in current_lines):
+            blocks.append((current_start, current_lines))
+        current_lines = []
+
+    for line_no, raw_line in enumerate(masked_text.splitlines(), 1):
+        stripped = raw_line.strip()
+        is_table_line = stripped.startswith("|") and "|" in stripped[1:]
+        if not stripped:
+            _flush()
+            in_table = False
+            continue
+        if is_table_line:
+            if not in_table:
+                _flush()
+                current_start = line_no
+                in_table = True
+            current_lines.append(raw_line)
+            continue
+        if in_table:
+            _flush()
+            in_table = False
+        if not current_lines:
+            current_start = line_no
+        current_lines.append(raw_line)
+    _flush()
+
+    return [(start, "\n".join(lines)) for start, lines in blocks]
+
+
+def lint_counterweights(md_path: Path, config_path: Path) -> list[str]:
+    """Enforce spec §1.3 M1 metric counterweight pairing from YAML rules."""
+    if not config_path.is_file():
+        return [f"{config_path}: counterweights config not found"]
+    raw_cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    rules = raw_cfg.get("rules", []) if isinstance(raw_cfg, dict) else []
+
+    text = md_path.read_text(encoding="utf-8")
+    # Unmask inline `code` spans when checking metric names/counterweights, while still ignoring
+    # fenced blocks and <!-- claims:ignore --> blocks.
+    raw_lines = text.splitlines()
+    masked = strip_ignored_regions(text)
+    masked_lines = masked.splitlines()
+    hybrid_lines: list[str] = []
+    for raw_line, m_line in zip(raw_lines, masked_lines, strict=False):
+        if m_line.strip():
+            hybrid_lines.append(raw_line)
+        else:
+            hybrid_lines.append(m_line)
+    hybrid_text = "\n".join(hybrid_lines)
+
+    errors: list[str] = []
+    for start_line, block_text in _extract_markdown_blocks(hybrid_text):
+        has_metric_number = bool(
+            CLAIM_RE.search(block_text)
+            or LINT_RE.search(block_text)
+            or re.search(r"\b\d+(?:\.\d+)?%?\b", block_text)
+        )
+        if not has_metric_number:
+            continue
+
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            rule_id = str(rule.get("id", "unknown"))
+            desc = str(rule.get("description", rule_id))
+            triggers = [re.compile(str(pat), re.IGNORECASE) for pat in (rule.get("triggers") or [])]
+            if not any(tr.search(block_text) for tr in triggers):
+                continue
+
+            req_any = [
+                re.compile(str(pat), re.IGNORECASE) for pat in (rule.get("require_any") or [])
+            ]
+            if req_any and not any(rx.search(block_text) for rx in req_any):
+                errors.append(f"{md_path}:{start_line}: counterweight missing ({rule_id}): {desc}")
+
+            req_all = [
+                re.compile(str(pat), re.IGNORECASE) for pat in (rule.get("require_all") or [])
+            ]
+            if req_all and not all(rx.search(block_text) for rx in req_all):
+                errors.append(f"{md_path}:{start_line}: counterweight missing ({rule_id}): {desc}")
+
+    return errors
+
+
 def strip_file(root: Path, md_path: Path) -> str:
     """Verify claims in md_path and return text with [src:...] tags removed."""
     errors = verify_file(root, md_path)
@@ -292,6 +387,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=["verify", "lint", "strip"])
     parser.add_argument("files", nargs="+", help="Markdown file paths")
     parser.add_argument("--root", type=Path, default=Path("."), help="Repository root for paths")
+    parser.add_argument(
+        "--counterweights",
+        action="store_true",
+        help="Enforce spec §1.3 M1 metric counterweight pairing during lint",
+    )
+    parser.add_argument(
+        "--counterweights-config",
+        type=Path,
+        default=Path("config/counterweights.yaml"),
+        help="Path to counterweights YAML rules",
+    )
+    parser.add_argument(
+        "--warn-only",
+        action="store_true",
+        help="Report lint violations as warnings and exit 0 (non-blocking Z0 mode)",
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -313,12 +424,18 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "lint":
         all_errors = []
+        cw_cfg = args.counterweights_config
+        if not cw_cfg.is_absolute():
+            cw_cfg = root / cw_cfg
         for path in files:
             all_errors.extend(lint_file(path))
+            if args.counterweights:
+                all_errors.extend(lint_counterweights(path, cw_cfg))
         if all_errors:
+            prefix = "WARNING: " if args.warn_only else ""
             for err in all_errors:
-                print(err, file=sys.stderr)
-            return 1
+                print(f"{prefix}{err}", file=sys.stderr)
+            return 0 if args.warn_only else 1
         print(f"claims lint passed ({len(files)} file(s)).")
         return 0
 

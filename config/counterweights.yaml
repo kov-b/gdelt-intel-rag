@@ -1,0 +1,55 @@
+# Counterweight lint rules implementing docs/PROJECT_SPEC_V2.md §1.3 (M1).
+# Checked per Markdown table or paragraph/bullet block containing numeric claims.
+rules:
+  - id: faithfulness_counterweight
+    description: "Faithfulness must be paired with coverage or false-abstention rate (M1)."
+    triggers:
+      - "\\bfaithfulness\\b"
+    require_any:
+      - "\\bcoverage\\b"
+      - "\\bfalse[-_ ]?abstain\\b"
+      - "\\bfalse[-_ ]?abstention(?:_rate)?\\b"
+
+  - id: abstention_counterweight
+    description: "Abstention accuracy must be paired with false-abstention rate or coverage (M1)."
+    triggers:
+      - "\\babstention\\s+accuracy\\b"
+      - "\\babstain\\s+acc\\b"
+      - "\\babstention_accuracy\\b"
+    require_any:
+      - "\\bfalse[-_ ]?abstain(?:tion)?\\b"
+      - "\\bfalse[-_ ]?abstention(?:_rate)?\\b"
+      - "\\bcoverage\\b"
+
+  - id: timeline_order_counterweight
+    description: "Timeline order/date metrics (Kendall tau, date accuracy) must be paired with event recall (M1)."
+    triggers:
+      - "\\bkendall\\s+tau\\b"
+      - "\\bkendall_tau\\b"
+      - "\\bdate_accuracy\\b"
+      - "\\bdate\\s+accuracy\\b"
+    require_any:
+      - "\\bevent[_ ]recall(?:@n)?\\b"
+      - "\\btimeline\\s+recall\\b"
+      - "\\bcited_event_recall\\b"
+
+  - id: cache_hit_latency_counterweight
+    description: "Cache-hit latency claims must be paired with miss-path / no-cache latency (M1)."
+    triggers:
+      - "\\bcache[- ]hit\\b"
+    require_any:
+      - "\\bcache[- ]miss\\b"
+      - "\\bmiss[- ]path\\b"
+      - "\\bmiss\\s+latency\\b"
+      - "\\bno[- ]?cache\\b"
+      - "\\bnocache\\b"
+      - "\\bcold\\b"
+
+  - id: beats_comparison_counterweight
+    description: "Comparative 'beats'/'outperforms' claims must include sample size n and confidence interval / p-value (M1)."
+    triggers:
+      - "\\bbeats\\b"
+      - "\\boutperforms\\b"
+    require_all:
+      - "\\bn\\s*=\\s*\\d+|\\b\\d+[- ]?(?:query|item|probe|timeline)"
+      - "(?:95%\\s*CI|\\bCI\\b|\\bp\\s*=|\\bMcNemar\\b)"
