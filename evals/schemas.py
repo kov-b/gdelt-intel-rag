@@ -163,6 +163,8 @@ class EvalRunReport(BaseModel):
     dataset: dict[str, Any]
     corpus: dict[str, Any]
     trace_level: str = "L1-generated"
+    config_hash: str = ""
+    config_summary: dict[str, Any] = Field(default_factory=dict)
     config: dict[str, Any]
     environment: dict[str, Any]
     metrics: EvalMetricsSummary

@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
 from gdelt_intel.agent.compaction import maybe_compact_thread
 from gdelt_intel.agent.nodes import plan_tools_node
 from gdelt_intel.agent.state import AgentDeps, AgentState
+from gdelt_intel.api.main import create_app
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.clock import FixedClock, SystemClock, build_eval_clock
 from gdelt_intel.config import Settings
+from gdelt_intel.config_hash import (
+    build_canonical_config,
+    compute_config_hash,
+    diff_canonical_configs,
+)
 from gdelt_intel.retrieval.query_parser import parse_query_filters
 
 
@@ -116,3 +125,131 @@ def test_date_literal_lint_blocking_on_repo() -> None:
 
     repo_root = Path(__file__).resolve().parents[2]
     assert lint_date_literals(repo_root) == []
+
+
+@pytest.mark.unit
+def test_config_hash_stability_sensitivity_and_secret_exclusion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cfg_eval = Settings(
+        _env_file=None,
+        app_env="ci",
+        gemini_api_key=SecretStr("AIzaFakeSecretKey1234567890"),
+        postgres_password=SecretStr("eval_super_secret"),
+        database_url=SecretStr("postgresql://app_reader:pw@127.0.0.1:5432/gdelt_rag_eval"),
+        eval_reference_date=dt.date(2026, 12, 9),
+        reranker_model="Xenova/ms-marco-MiniLM-L-6-v2",
+        abstain_rerank_threshold=0.002,
+    )
+    cfg_prod = Settings(
+        _env_file=None,
+        app_env="prod",
+        gemini_api_key=SecretStr("AIzaDifferentProdSecret0000"),
+        postgres_password=SecretStr("prod_super_secret"),
+        database_url=SecretStr("postgresql://app_reader:other@10.0.0.5:5432/gdelt_rag_live"),
+        eval_reference_date=None,
+        reranker_model="Xenova/ms-marco-MiniLM-L-6-v2",
+        abstain_rerank_threshold=0.002,
+    )
+    assert compute_config_hash(cfg_eval) == compute_config_hash(cfg_prod)
+
+    canonical_json = json.dumps(build_canonical_config(cfg_eval))
+    assert "AIzaFakeSecretKey" not in canonical_json
+    assert "eval_super_secret" not in canonical_json
+    assert "eval_reference_date" not in canonical_json
+    assert "gdelt_rag_eval" not in canonical_json
+
+    cfg_drift = cfg_prod.model_copy(update={"abstain_rerank_threshold": 0.05})
+    assert compute_config_hash(cfg_drift) != compute_config_hash(cfg_prod)
+
+    import gdelt_intel.config_hash as ch_mod
+
+    baseline_hash = compute_config_hash(cfg_eval)
+    monkeypatch.setattr(ch_mod, "_SYSTEM_CITED_ANSWER", "Changed prompt text.")
+    assert compute_config_hash(cfg_prod) != baseline_hash
+
+
+@pytest.mark.unit
+def test_version_endpoint_and_parity_check(tmp_path: Path) -> None:
+    import asyncio
+
+    from scripts.parity_check import main as parity_main
+    from scripts.parity_check import run_parity_check
+
+    cfg = Settings(
+        _env_file=None,
+        app_env="ci",
+        reranker_model="Xenova/ms-marco-MiniLM-L-6-v2",
+        abstain_rerank_threshold=0.002,
+    )
+    app = create_app(cfg)
+
+    async def _fetch_ver() -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://version-test.local",
+        ) as client:
+            resp = await client.get("/version")
+            assert resp.status_code == 200
+            return dict(resp.json())
+
+    body = asyncio.run(_fetch_ver())
+
+    expected_hash = compute_config_hash(cfg)
+    assert body["config_hash"] == expected_hash
+    assert body["config_summary"] == build_canonical_config(cfg)
+    assert body.get("git_sha")
+
+    results_ok = tmp_path / "eval_ok.json"
+    results_ok.write_text(
+        json.dumps({"config_hash": expected_hash, "config_summary": build_canonical_config(cfg)}),
+        encoding="utf-8",
+    )
+    rep_ok, _ = run_parity_check(
+        results_path=results_ok,
+        local_asgi=True,
+        out_dir=tmp_path / "parity",
+        settings=cfg,
+    )
+    assert rep_ok["kind"] == "parity_check"
+    assert rep_ok["status"] == "PASS"
+    assert rep_ok["diffs"] == {}
+
+    drifted_cfg = cfg.model_copy(update={"llm_temperature": 0.5})
+    results_bad = tmp_path / "eval_bad.json"
+    results_bad.write_text(
+        json.dumps(
+            {
+                "config_hash": compute_config_hash(drifted_cfg),
+                "config_summary": build_canonical_config(drifted_cfg),
+            }
+        ),
+        encoding="utf-8",
+    )
+    rep_bad, _ = run_parity_check(
+        results_path=results_bad,
+        local_asgi=True,
+        out_dir=tmp_path / "parity",
+        settings=cfg,
+    )
+    assert rep_bad["status"] == "FAIL"
+    assert any(d["key"] == "llm_temperature" for d in rep_bad["diffs"]["eval_vs_local"])
+    assert (
+        diff_canonical_configs(
+            build_canonical_config(drifted_cfg),
+            build_canonical_config(cfg),
+        )[0]["key"]
+        == "llm_temperature"
+    )
+    assert (
+        parity_main(
+            [
+                "--results",
+                str(results_bad),
+                "--local-asgi",
+                "--out-dir",
+                str(tmp_path / "parity2"),
+            ]
+        )
+        == 1
+    )

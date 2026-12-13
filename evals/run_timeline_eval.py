@@ -26,6 +26,7 @@ from gdelt_intel.auth.exchange import MCP_SUPPORTED_SCOPES, exchange_api_to_mcp_
 from gdelt_intel.auth.tokens import ensure_keypair, mint_token
 from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
+from gdelt_intel.config_hash import build_canonical_config, compute_config_hash
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import FastEmbedder
 from gdelt_intel.llm import LLMUsage, PricingCatalog, build_llm_client
@@ -396,6 +397,8 @@ async def _run_split(
         "run_id": f"v1.1_timeline_{split}_{ts}",
         "version": "1.1.0",
         "git_sha": _git_sha(),
+        "config_hash": compute_config_hash(eval_cfg),
+        "config_summary": build_canonical_config(eval_cfg),
         "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "dataset": {
             "name": "timeline",

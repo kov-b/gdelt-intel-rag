@@ -56,6 +56,7 @@ from evals.stats import (
 from gdelt_intel.auth.context import RequestAuthContext
 from gdelt_intel.clock import FixedClock, build_eval_clock
 from gdelt_intel.config import Settings
+from gdelt_intel.config_hash import build_canonical_config, compute_config_hash, get_git_sha
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
 from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
 from gdelt_intel.pipelines.hybrid_rag import HybridRAGPipeline
@@ -284,7 +285,9 @@ def _compute_report(
     return EvalRunReport(
         run_id=run_id,
         version=pipeline_version,
-        git_sha=_git_sha_short(),
+        git_sha=get_git_sha(),
+        config_hash=compute_config_hash(settings),
+        config_summary=build_canonical_config(settings),
         dataset={
             "name": "golden",
             "version": "1.0.0",

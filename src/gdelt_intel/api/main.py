@@ -38,6 +38,7 @@ from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mi
 from gdelt_intel.cache.semantic_cache import SemanticCache
 from gdelt_intel.clock import FixedClock, SystemClock
 from gdelt_intel.config import Settings
+from gdelt_intel.config_hash import build_canonical_config, compute_config_hash, get_git_sha
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
 from gdelt_intel.llm import build_llm_client
@@ -76,6 +77,15 @@ class WhoAmIResponse(BaseModel):
     tenant_id: str
     role: Role
     user_id: str
+
+
+class VersionResponse(BaseModel):
+    """Public build and canonical config parity metadata returned by GET /version."""
+
+    version: str
+    git_sha: str
+    config_hash: str
+    config_summary: dict[str, Any]
 
 
 class QueryRequest(BaseModel):
@@ -528,6 +538,15 @@ def create_app(
             tenant_id=ctx.tenant_id,
             role=ctx.role,
             user_id=ctx.user_id,
+        )
+
+    @app.get("/version", response_model=VersionResponse)
+    async def version_info() -> VersionResponse:
+        return VersionResponse(
+            version=app.version,
+            git_sha=get_git_sha(),
+            config_hash=compute_config_hash(cfg),
+            config_summary=build_canonical_config(cfg),
         )
 
     @app.post("/query", response_model=QueryResponse)

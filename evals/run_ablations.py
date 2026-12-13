@@ -34,6 +34,7 @@ from evals.stats import bootstrap_mean_ci, exact_mcnemar_p, paired_bootstrap_del
 from gdelt_intel.auth.context import RequestAuthContext, allowed_roles
 from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
+from gdelt_intel.config_hash import build_canonical_config, compute_config_hash
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.ingestion.embedder import FastEmbedder
 from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
@@ -945,6 +946,8 @@ async def run_all(args: argparse.Namespace) -> None:
         "schema_version": "1.0",
         "kind": "ablation_arm",
         "git_sha": _git_sha(),
+        "config_hash": compute_config_hash(settings),
+        "config_summary": build_canonical_config(settings),
         "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "dataset_split": "dev_answerable",
         "n_answerable": len(answerable),
