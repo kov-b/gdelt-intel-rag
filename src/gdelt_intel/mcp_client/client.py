@@ -6,9 +6,10 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from opentelemetry import trace
@@ -81,6 +82,8 @@ class MCPClient:
         client_version: str = "0.3.0",
         timeout_sec: float = 10.0,
         max_retries: int = 1,
+        use_google_id_token: bool = False,
+        id_token_fetcher: Callable[[str], Awaitable[str]] | None = None,
     ) -> None:
         self._token = bearer_token
         self._base_url = base_url.rstrip("/")
@@ -89,6 +92,10 @@ class MCPClient:
         self._client_version = client_version
         self._timeout_sec = timeout_sec
         self._max_retries = max(0, max_retries)
+        self._use_google_id_token = use_google_id_token
+        self._id_token_fetcher = id_token_fetcher
+        self._cached_id_token: str | None = None
+        self._id_token_expires_at: float = 0.0
         self._round_robin_idx = 0
 
         if clients is not None:
@@ -146,6 +153,50 @@ class MCPClient:
             return MCPValidationError(message, code=code)
         return MCPError(message, code=code)
 
+    async def _fetch_metadata_id_token(self, audience: str) -> str:
+        url = (
+            "http://metadata.google.internal/computeMetadata/v1/"
+            f"instance/service-accounts/default/identity?audience={quote(audience, safe='')}"
+            "&format=full"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as meta_client:
+                resp = await meta_client.get(url, headers={"Metadata-Flavor": "Google"})
+        except httpx.HTTPError as exc:
+            raise MCPAuthError(
+                f"Failed to fetch Google ID token for MCP service: {exc}",
+                code=JSONRPC_UNAUTHORIZED,
+            ) from exc
+        if resp.status_code != 200 or not resp.text.strip():
+            raise MCPAuthError(
+                f"Failed to fetch Google ID token for MCP service (status={resp.status_code})",
+                code=JSONRPC_UNAUTHORIZED,
+            )
+        return resp.text.strip()
+
+    async def _get_google_id_token(self) -> str:
+        now = time.monotonic()
+        if self._cached_id_token and now < self._id_token_expires_at:
+            return self._cached_id_token
+        fetcher = self._id_token_fetcher or self._fetch_metadata_id_token
+        try:
+            token = (await fetcher(self._base_url)).strip()
+        except MCPAuthError:
+            raise
+        except Exception as exc:
+            raise MCPAuthError(
+                f"Failed to fetch Google ID token for MCP service: {exc}",
+                code=JSONRPC_UNAUTHORIZED,
+            ) from exc
+        if not token:
+            raise MCPAuthError(
+                "Received empty Google ID token for MCP service",
+                code=JSONRPC_UNAUTHORIZED,
+            )
+        self._cached_id_token = token
+        self._id_token_expires_at = now + 300.0
+        return token
+
     async def _rpc(
         self,
         *,
@@ -179,6 +230,9 @@ class MCPClient:
             }
             if tool_name is not None:
                 headers["Mcp-Name"] = tool_name
+            if self._use_google_id_token:
+                id_token = await self._get_google_id_token()
+                headers["X-Serverless-Authorization"] = f"Bearer {id_token}"
             if extra_headers:
                 headers.update(extra_headers)
 
