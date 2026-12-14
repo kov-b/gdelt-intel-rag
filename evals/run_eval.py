@@ -374,10 +374,13 @@ def compute_paired_comparison(
     ]
     b_hit = [(b.hit_at_5 or 0.0) >= 1.0 for b, _ in matched_pairs]
     c_hit = [(c.hit_at_5 or 0.0) >= 1.0 for _, c in matched_pairs]
+    b_fa = [1.0 if b.abstained else 0.0 for b, _ in matched_pairs]
+    c_fa = [1.0 if c.abstained else 0.0 for _, c in matched_pairs]
 
     d_r5, r5_lo, r5_hi = paired_bootstrap_delta_ci(b_r5, c_r5)
     d_mrr, mrr_lo, mrr_hi = paired_bootstrap_delta_ci(b_mrr, c_mrr)
     d_corr, corr_lo, corr_hi = paired_bootstrap_delta_ci(b_corr, c_corr)
+    d_fa, fa_lo, fa_hi = paired_bootstrap_delta_ci(b_fa, c_fa)
     mcnemar_hit5_p = exact_mcnemar_p(b_hit, c_hit)
 
     fail_to_pass = [
@@ -396,6 +399,9 @@ def compute_paired_comparison(
         "mrr_at_10_ci95": [mrr_lo, mrr_hi],
         "answer_correctness_delta": d_corr,
         "answer_correctness_ci95": [corr_lo, corr_hi],
+        "false_abstention_rate_delta": d_fa,
+        "false_abstention_rate_ci95": [fa_lo, fa_hi],
+        "coverage_delta": round(-d_fa, 6),
         "hit_at_5_mcnemar_p": mcnemar_hit5_p,
         "hit_at_5_fail_to_pass_count": len(fail_to_pass),
         "hit_at_5_pass_to_fail_count": len(pass_to_fail),

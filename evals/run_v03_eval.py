@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -251,6 +251,7 @@ async def _run_v03(
     measure_ttft: bool,
     reference_date: dt.date | None = None,
     version_tag: str | None = None,
+    drop_policy: Literal["keep_supported", "legacy_ratio"] | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -271,20 +272,22 @@ async def _run_v03(
         jwks_path = tmp / "v03_jwks.json"
         ensure_keypair(priv_path, jwks_path)
 
-        cfg = base_cfg.model_copy(
-            update={
-                "app_env": "ci",
-                "database_url": base_cfg.eval_database_url,
-                "database_url_writer": SecretStr(eval_writer_dsn),
-                "checkpoint_database_url": SecretStr(eval_ckpt_dsn),
-                "auth_private_key_path": priv_path,
-                "auth_jwks_path": jwks_path,
-                "mcp_rate_limit_per_min": 5000,
-                "abstain_rerank_threshold": abstain_threshold,
-                "eval_llm_cache": False,
-                "eval_reference_date": eval_clock.today(),
-            }
-        )
+        cfg_updates: dict[str, Any] = {
+            "app_env": "ci",
+            "database_url": base_cfg.eval_database_url,
+            "database_url_writer": SecretStr(eval_writer_dsn),
+            "checkpoint_database_url": SecretStr(eval_ckpt_dsn),
+            "auth_private_key_path": priv_path,
+            "auth_jwks_path": jwks_path,
+            "mcp_rate_limit_per_min": 5000,
+            "abstain_rerank_threshold": abstain_threshold,
+            "eval_llm_cache": False,
+            "eval_reference_date": eval_clock.today(),
+        }
+        if drop_policy is not None:
+            cfg_updates["citation_drop_policy"] = drop_policy
+
+        cfg = base_cfg.model_copy(update=cfg_updates)
         catalog = PricingCatalog.load()
         embedder = FastEmbedder(model_name=cfg.embedding_model, cache_dir=cfg.fastembed_cache_dir)
         await embedder.embed_texts(["warmup"])
@@ -745,6 +748,24 @@ def main() -> int:
     parser.add_argument("--reference-date", type=str, default=None)
     parser.add_argument("--version-tag", type=str, default=None)
     parser.add_argument("--note", type=str, default=None)
+    parser.add_argument(
+        "--abstain-threshold",
+        type=str,
+        default=None,
+        help="Override abstention threshold ('none' disables, or float); overrides --sweep.",
+    )
+    parser.add_argument(
+        "--drop-policy",
+        choices=("keep_supported", "legacy_ratio"),
+        default=None,
+        help="Override citation drop adequacy policy.",
+    )
+    parser.add_argument(
+        "--baseline-per-query",
+        type=Path,
+        default=None,
+        help="Optional baseline per-query JSONL to populate paired_vs.",
+    )
     args = parser.parse_args()
 
     eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
@@ -754,7 +775,13 @@ def main() -> int:
     secrets = _load_restricted_secrets(Path("data/tenant_docs/manifest.json"))
 
     tau: float | None = None
-    if args.sweep.is_file():
+    if args.abstain_threshold is not None:
+        tau = (
+            None
+            if args.abstain_threshold.strip().lower() == "none"
+            else float(args.abstain_threshold)
+        )
+    elif args.sweep.is_file():
         tau = float(json.loads(args.sweep.read_text(encoding="utf-8"))["chosen_tau"])
 
     tpr_tnr: tuple[float, float] | None = None
@@ -773,8 +800,12 @@ def main() -> int:
             measure_ttft=args.measure_ttft,
             reference_date=eval_clock.today(),
             version_tag=args.version_tag,
+            drop_policy=args.drop_policy,
         )
     )
+
+    if args.baseline_per_query is not None and args.baseline_per_query.is_file():
+        report.paired_vs = compute_paired_comparison(args.baseline_per_query, records)
 
     per_query_path = Path(report.per_query_file)
     per_query_path.parent.mkdir(parents=True, exist_ok=True)
@@ -828,6 +859,9 @@ def main() -> int:
                 "hit_at_5": report.metrics.hit_at_5,
                 "faithfulness_corrected": report.metrics.faithfulness_corrected,
                 "answer_correctness": report.metrics.answer_correctness,
+                "false_abstention_rate": report.metrics.false_abstention_rate,
+                "coverage": report.metrics.coverage,
+                "selective_accuracy": report.metrics.selective_accuracy,
                 "abstention_accuracy": report.metrics.abstention_accuracy,
                 "rbac_leak_count": report.metrics.rbac_leak_count,
                 "agent_stats": agent_stats,

@@ -432,3 +432,79 @@ async def test_z3_a5_cache_hit_makes_zero_llm_calls(tmp_path: Path) -> None:
     assert captured_intents[0]["date_from"] == "2026-12-08"
     assert captured_intents[0]["countries"] == ["DE"]
     assert "hamburg" in captured_intents[0]["entities"]
+
+
+@pytest.mark.unit
+def test_z3_a4_risk_coverage_sweep_and_aurc(tmp_path: Path) -> None:
+    from evals.risk_coverage import (
+        compute_aurc,
+        evaluate_threshold,
+        run_risk_coverage_sweep,
+        select_operating_point,
+    )
+    from evals.schemas import JudgeVerdictRecord, PerQueryRecord
+
+    def _rec(
+        qid: str,
+        cat: str,
+        prob: float,
+        *,
+        abstained: bool = False,
+        passed: bool | None = None,
+    ) -> PerQueryRecord:
+        corr = (
+            JudgeVerdictRecord(
+                passed=passed, reason="ok", prompt_version="v1", usage=LLMUsage(model="test")
+            )
+            if passed is not None
+            else None
+        )
+        return PerQueryRecord(
+            qid=qid,
+            split="dev",
+            category=cat,
+            expected_behavior="answer" if cat == "factual" else "abstain",
+            auth={"tenant_id": "global_public", "role": "public"},
+            question=f"q {qid}",
+            abstained=abstained,
+            answer_text="Abstained." if abstained else "Answer [1].",
+            confidence_features={"top_rerank_prob": prob, "citation_support_ratio": 1.0},
+            correctness=corr,
+            generation_usage=LLMUsage(model="test"),
+        )
+
+    records = [
+        _rec("q1", "factual", 0.90, passed=True),
+        _rec("q2", "factual", 0.50, passed=True),
+        _rec("q3", "factual", 0.10, passed=False),
+        _rec("q4", "unanswerable", 0.02, abstained=True),
+    ]
+    pt_mid = evaluate_threshold(records, threshold=0.20, signal_key="top_rerank_prob")
+    assert pt_mid.coverage == pytest.approx(2 / 3, abs=1e-4)
+    assert pt_mid.false_abstention_rate == pytest.approx(1 / 3, abs=1e-4)
+    assert pt_mid.selective_accuracy == pytest.approx(1.0)
+    assert pt_mid.abstention_accuracy == pytest.approx(1.0)
+
+    pts = [
+        evaluate_threshold(records, threshold=t, signal_key="top_rerank_prob")
+        for t in (0.0, 0.2, 0.6, 0.95)
+    ]
+    aurc = compute_aurc(pts)
+    assert 0.0 <= aurc <= 0.5
+    chosen, rule = select_operating_point(
+        pts, target_selective_accuracy=0.80, min_abstention_accuracy=0.90
+    )
+    assert chosen.threshold == 0.2
+    assert "maximize coverage" in rule
+
+    fig_path = tmp_path / "rc.png"
+    sweep = run_risk_coverage_sweep(
+        records,
+        thresholds=[0.0, 0.2, 0.6, 0.95],
+        target_selective_accuracy=0.80,
+        min_abstention_accuracy=0.90,
+        figure_out=fig_path,
+    )
+    assert sweep["chosen_tau"] == 0.2
+    assert sweep["max_coverage"] == pytest.approx(1.0)
+    assert fig_path.is_file() and fig_path.stat().st_size > 0
