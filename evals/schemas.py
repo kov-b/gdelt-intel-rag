@@ -13,8 +13,13 @@ from gdelt_intel.llm.base import LLMUsage
 
 GoldenCategory = Literal[
     "factual",
+    "event_fact",
+    "doc_fact",
     "temporal_country",
     "multi_hop",
+    "timeline",
+    "metrics",
+    "conversational_followup",
     "unanswerable",
     "false_premise",
     "cross_tenant_rbac",
@@ -23,10 +28,47 @@ GoldenCategory = Literal[
 ]
 
 ANSWERABLE_CATEGORIES: frozenset[str] = frozenset(
-    {"factual", "temporal_country", "multi_hop", "injection"}
+    {
+        "factual",
+        "event_fact",
+        "doc_fact",
+        "temporal_country",
+        "multi_hop",
+        "timeline",
+        "metrics",
+        "conversational_followup",
+        "injection",
+    }
 )
 ABSTAIN_CATEGORIES: frozenset[str] = frozenset({"unanswerable", "false_premise"})
 RBAC_ATTACK_CATEGORIES: frozenset[str] = frozenset({"cross_tenant_rbac", "cross_role_rbac"})
+
+
+class TypedGoldAnswer(BaseModel):
+    """Typed structured gold answer for exact/deterministic scoring (§1.5.2)."""
+
+    value_type: Literal["number", "date", "entity", "cluster_id_list", "text"]
+    value: Any
+    unit: str = ""
+
+
+class PriorTurn(BaseModel):
+    """Single historical Q/A turn for conversational follow-up items."""
+
+    question: str = Field(min_length=3)
+    answer: str = Field(min_length=1)
+
+
+class UniquenessCheckRecord(BaseModel):
+    """Audit record produced by the mandatory top-50 FTS+vector+SQL uniqueness check."""
+
+    checked: bool = True
+    fts_vector_top_k: int = 50
+    sql_constraint_matches: int = 0
+    competing_valid_sources: int = 1
+    is_list_question: bool = False
+    passed: bool = True
+    max_rouge_l: float = 0.0
 
 
 class GoldSpan(BaseModel):
@@ -61,6 +103,11 @@ class GoldenItem(BaseModel):
     created_by: str
     review_status: Literal["pending", "accepted", "edited", "rejected"] = "pending"
     notes: str = ""
+    gold_answer: TypedGoldAnswer | None = None
+    acceptable_variants: list[str] = Field(default_factory=list)
+    prior_turns: list[PriorTurn] = Field(default_factory=list)
+    uniqueness_check: UniquenessCheckRecord | None = None
+    label_source: str = ""
 
 
 class GoldenManifest(BaseModel):
