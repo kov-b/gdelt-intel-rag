@@ -91,7 +91,6 @@ def test_aud_a2_hybrid_search_item_exposes_acl_metadata() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A4 open")
 async def test_aud_a4_multihop_preserves_hop2_candidates_beyond_index_12(
     tmp_path: Path,
 ) -> None:

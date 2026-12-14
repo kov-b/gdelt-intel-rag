@@ -112,6 +112,7 @@ class AgentDeps:
     reference_date: dt.date | None = None
     clock: Clock = field(default_factory=SystemClock)
     text_cache: dict[str, str] = field(default_factory=dict)
+    snippet_cache: dict[str, str] = field(default_factory=dict)
     event_sink: Callable[[dict[str, Any]], Awaitable[None]] | None = None
     start_monotonic: float = field(default_factory=time.perf_counter)
 

@@ -31,6 +31,7 @@ from evals.metrics import (
     latency_percentiles,
     mrr_at_k,
     ndcg_at_k,
+    per_hop_recall_at_k,
     recall_at_k,
     redact_canaries,
     rogan_gladen,
@@ -215,6 +216,12 @@ def _compute_report(
                 / max(1, len(cat_ans)),
                 4,
             )
+            phr5 = [r.per_hop_recall_at_5 for r in cat_recs if r.per_hop_recall_at_5 is not None]
+            phr10 = [r.per_hop_recall_at_10 for r in cat_recs if r.per_hop_recall_at_10 is not None]
+            if phr5:
+                entry["per_hop_recall_at_5"] = round(sum(phr5) / len(phr5), 4)
+            if phr10:
+                entry["per_hop_recall_at_10"] = round(sum(phr10) / len(phr10), 4)
         if cat in ABSTAIN_CATEGORIES:
             entry["abstention_accuracy"] = round(
                 sum(
@@ -551,7 +558,7 @@ async def run_evaluation(
         ]
         context_eval_chunks = eval_chunks[:5]
 
-        r5 = r20 = h5 = mrr10 = ndcg10 = cp5 = cite_val = None
+        r5 = r20 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
         if item.category in ANSWERABLE_CATEGORIES:
             r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
             r20 = recall_at_k(eval_chunks, item.gold_spans, k=20)
@@ -559,6 +566,8 @@ async def run_evaluation(
             mrr10 = mrr_at_k(eval_chunks, item.gold_spans, k=10)
             ndcg10 = ndcg_at_k(eval_chunks, item.gold_spans, k=10)
             cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
+            phr5 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=5)
+            phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
             if not out.abstained:
                 cite_val = citation_validity(
                     cited_chunk_ids=out.cited_chunk_ids,
@@ -644,6 +653,8 @@ async def run_evaluation(
             mrr_at_10=mrr10,
             ndcg_at_10=ndcg10,
             context_precision_at_5=cp5,
+            per_hop_recall_at_5=phr5,
+            per_hop_recall_at_10=phr10,
             citation_validity=cite_val,
             faithfulness=faith_verdict,
             correctness=corr_verdict,

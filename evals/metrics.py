@@ -108,6 +108,20 @@ def recall_at_k(
     return len(covered) / len(gold_spans)
 
 
+def per_hop_recall_at_k(
+    retrieved: Sequence[RetrievedEvalChunk],
+    gold_spans: Sequence[GoldSpan],
+    *,
+    k: int,
+    threshold: float = 0.5,
+) -> float | None:
+    """For multi-hop items (`len(gold_spans) >= 2`), share of hop spans covered in top-k."""
+    if len(gold_spans) < 2:
+        return None
+    covered = _covered_span_indices(retrieved[:k], gold_spans, threshold=threshold)
+    return len(covered) / len(gold_spans)
+
+
 def hit_at_k(
     retrieved: Sequence[RetrievedEvalChunk],
     gold_spans: Sequence[GoldSpan],

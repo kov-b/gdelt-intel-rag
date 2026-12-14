@@ -111,6 +111,8 @@ class PerQueryRecord(BaseModel):
     mrr_at_10: float | None = None
     ndcg_at_10: float | None = None
     context_precision_at_5: float | None = None
+    per_hop_recall_at_5: float | None = None
+    per_hop_recall_at_10: float | None = None
     citation_validity: float | None = None
     faithfulness: JudgeVerdictRecord | None = None
     correctness: JudgeVerdictRecord | None = None

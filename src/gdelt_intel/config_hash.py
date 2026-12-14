@@ -10,8 +10,10 @@ from typing import Any
 
 from gdelt_intel.agent.nodes import (
     _SYSTEM_CITED_ANSWER,
+    _SYSTEM_MULTIHOP_ANSWER,
     _SYSTEM_PARSE_INTENT,
     _SYSTEM_TIMELINE_ANSWER,
+    PROMPT_VERSION,
 )
 from gdelt_intel.config import Settings
 from gdelt_intel.pipelines.naive import _SYSTEM_PROMPT as _SYSTEM_NAIVE_PROMPT
@@ -27,6 +29,7 @@ def build_prompt_hashes() -> dict[str, str]:
         "parse_intent": _sha256_text(_SYSTEM_PARSE_INTENT),
         "cited_answer": _sha256_text(_SYSTEM_CITED_ANSWER),
         "timeline_answer": _sha256_text(_SYSTEM_TIMELINE_ANSWER),
+        "multihop_answer": _sha256_text(_SYSTEM_MULTIHOP_ANSWER),
         "naive_rag": _sha256_text(_SYSTEM_NAIVE_PROMPT),
     }
 
@@ -61,6 +64,7 @@ def build_canonical_config(settings: Settings) -> dict[str, Any]:
         "mcp_max_window_days": settings.mcp_max_window_days,
         "freshness_slo_minutes": settings.freshness_slo_minutes,
         "timeline_date_lag_days": settings.timeline_date_lag_days,
+        "prompt_version": PROMPT_VERSION,
         "prompt_hashes": build_prompt_hashes(),
     }
 

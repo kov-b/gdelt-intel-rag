@@ -35,6 +35,7 @@ from evals.metrics import (
     latency_percentiles,
     mrr_at_k,
     ndcg_at_k,
+    per_hop_recall_at_k,
     recall_at_k,
     redact_canaries,
 )
@@ -444,13 +445,15 @@ async def _run_v03(
                     for c in hydrated
                 ]
 
-                r5 = h5 = mrr10 = ndcg10 = cp5 = cite_val = None
+                r5 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
                 if item.category in ANSWERABLE_CATEGORIES:
                     r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
                     h5 = hit_at_k(eval_chunks, item.gold_spans, k=5)
                     mrr10 = mrr_at_k(eval_chunks, item.gold_spans, k=10)
                     ndcg10 = ndcg_at_k(eval_chunks, item.gold_spans, k=10)
                     cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
+                    phr5 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=5)
+                    phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
                     if not abstained:
                         cite_val = citation_validity(
                             cited_chunk_ids=cited_ids,
@@ -547,6 +550,8 @@ async def _run_v03(
                     mrr_at_10=mrr10,
                     ndcg_at_10=ndcg10,
                     context_precision_at_5=cp5,
+                    per_hop_recall_at_5=phr5,
+                    per_hop_recall_at_10=phr10,
                     citation_validity=cite_val,
                     faithfulness=faith_verdict,
                     correctness=corr_verdict,
