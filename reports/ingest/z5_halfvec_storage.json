@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.0",
+  "kind": "halfvec_storage_benchmark",
+  "phase": "Z5.4",
+  "measured_at": "2026-12-14T05:13:37Z",
+  "database": "gdelt_rag_v2",
+  "snapshot_id": "snap_v2",
+  "chunks_measured": 56825,
+  "vector384_column_total_bytes": 87510500,
+  "halfvec384_column_total_bytes": 43962760,
+  "vector384_avg_bytes_per_row": 1540.0,
+  "halfvec384_avg_bytes_per_row": 773.65,
+  "column_storage_reduction_ratio": 0.4976,
+  "hnsw_vector384_index_bytes": 116383744,
+  "hnsw_halfvec384_index_bytes": 66510848,
+  "hnsw_index_reduction_ratio": 0.4285,
+  "chunks_total_relation_bytes": 543440896,
+  "database_size_bytes": 610014911,
+  "database_size_mb": 610.01
+}

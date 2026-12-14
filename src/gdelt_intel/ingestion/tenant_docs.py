@@ -64,7 +64,7 @@ def load_tenant_document_records(
                 tenant_id=tenant_id,
                 access_role=access_role,
                 source_type="tenant_doc",
-                source_uri=md_path.as_posix(),
+                source_uri=str(meta.get("source_uri") or md_path.as_posix()),
                 title=title,
                 event_date=event_date,
                 country_iso2=country_iso2,
@@ -72,6 +72,9 @@ def load_tenant_document_records(
                 untrusted_text=untrusted,
                 is_adversarial=is_adv,
                 chunks=chunks,
+                source_licence=str(meta.get("licence", "")),
+                writer_model=str(meta.get("writer_model", "")),
+                training_eligible=bool(meta.get("training_eligible", True)),
             )
         )
     return records

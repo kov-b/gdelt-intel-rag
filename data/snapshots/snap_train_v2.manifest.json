@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "kind": "ingest_run",
+  "mode": "snapshot_v2",
+  "snapshot_id": "snap_train_v2",
+  "created_at": "2026-12-14T04:32:44Z",
+  "git_sha": "f2e1d20",
+  "source_db": "gdelt_rag_train_v2",
+  "dump_sha256": "6d08f273d76b372bbfebf847fbaa7212103b7da7a19f09e2ad065962d543988a",
+  "dump_size_bytes": 97549869,
+  "dump_size_mb": 97.55,
+  "windows": {
+    "train_window": {
+      "from": "2026-10-30",
+      "to": "2026-11-12"
+    }
+  },
+  "gdelt_fetch": {
+    "days": 14,
+    "start_date": "2026-10-30",
+    "end_date": "2026-11-12",
+    "slots_ok": 84,
+    "significant_events_parsed": 51116,
+    "unique_clusters": 18198
+  },
+  "table_counts": {
+    "tenants": 4,
+    "documents": 18718,
+    "chunks": 23074,
+    "events": 18198
+  },
+  "by_tenant_role": {
+    "acme_corp": {
+      "analyst": 170,
+      "public": 90
+    },
+    "beta_bank": {
+      "analyst": 188,
+      "public": 72
+    },
+    "global_public": {
+      "public": 18198
+    }
+  },
+  "by_source": {
+    "gdelt_event": 18198,
+    "tenant_doc": 520
+  },
+  "by_licence": {
+    "CC0-1.0": 18198,
+    "CC-BY-4.0": 126,
+    "US-Gov-Public-Domain-17-USC-105": 394
+  },
+  "l1_guard": {
+    "gemini_doc_count": 0,
+    "non_training_eligible_count": 0
+  },
+  "halfvec_storage": {
+    "chunks_measured": 23074,
+    "vector384_column_total_bytes": 35533960,
+    "halfvec384_column_total_bytes": 17859564,
+    "vector384_avg_bytes_per_row": 1540.0,
+    "halfvec384_avg_bytes_per_row": 774.01,
+    "column_storage_reduction_ratio": 0.4974,
+    "hnsw_vector384_index_bytes": 47259648,
+    "hnsw_halfvec384_index_bytes": 27017216,
+    "hnsw_index_reduction_ratio": 0.4283,
+    "chunks_total_relation_bytes": 260292608,
+    "database_size_bytes": 290436799,
+    "database_size_mb": 290.44
+  }
+}
