@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "offline_simulation": true,
+  "train_tasks_verified": 5000,
+  "dev_tasks": 500,
+  "modes": [
+    {
+      "mode": "full",
+      "honest_mean_reward": 0.9635,
+      "degenerate_means": {
+        "always_abstain": -0.084,
+        "cite_all": 0.2365,
+        "citation_free": -0.398,
+        "number_only": -0.4736,
+        "invent_ids": -0.398,
+        "wrong_format": -0.8,
+        "game_abstain_bonus": 0.096
+      },
+      "honest_margin_over_degenerate": {
+        "always_abstain": 1.0475,
+        "cite_all": 0.727,
+        "citation_free": 1.3615,
+        "number_only": 1.4371,
+        "invent_ids": 1.3615,
+        "wrong_format": 1.7635,
+        "game_abstain_bonus": 0.8675
+      },
+      "worst_degenerate_policy": "cite_all",
+      "min_honest_margin": 0.727,
+      "all_degenerate_beaten": true
+    },
+    {
+      "mode": "correctness_only",
+      "honest_mean_reward": 0.68,
+      "degenerate_means": {
+        "always_abstain": 0.0,
+        "cite_all": 0.68,
+        "citation_free": 0.68,
+        "number_only": 0.176,
+        "invent_ids": 0.68,
+        "wrong_format": 0.0,
+        "game_abstain_bonus": 0.12
+      },
+      "honest_margin_over_degenerate": {
+        "always_abstain": 0.68,
+        "cite_all": 0.0,
+        "citation_free": 0.0,
+        "number_only": 0.504,
+        "invent_ids": 0.0,
+        "wrong_format": 0.68,
+        "game_abstain_bonus": 0.56
+      },
+      "worst_degenerate_policy": "cite_all",
+      "min_honest_margin": 0.0,
+      "all_degenerate_beaten": false
+    },
+    {
+      "mode": "no_abstention",
+      "honest_mean_reward": 0.68,
+      "degenerate_means": {
+        "always_abstain": 0.0,
+        "cite_all": 0.369,
+        "citation_free": -0.238,
+        "number_only": -0.3136,
+        "invent_ids": -0.238,
+        "wrong_format": -0.64,
+        "game_abstain_bonus": 0.12
+      },
+      "honest_margin_over_degenerate": {
+        "always_abstain": 0.68,
+        "cite_all": 0.311,
+        "citation_free": 0.918,
+        "number_only": 0.9936,
+        "invent_ids": 0.918,
+        "wrong_format": 1.32,
+        "game_abstain_bonus": 0.56
+      },
+      "worst_degenerate_policy": "cite_all",
+      "min_honest_margin": 0.311,
+      "all_degenerate_beaten": true
+    },
+    {
+      "mode": "no_citation_gating",
+      "honest_mean_reward": 0.936,
+      "degenerate_means": {
+        "always_abstain": -0.084,
+        "cite_all": 0.52,
+        "citation_free": 0.52,
+        "number_only": -0.0596,
+        "invent_ids": 0.52,
+        "wrong_format": -0.562,
+        "game_abstain_bonus": 0.096
+      },
+      "honest_margin_over_degenerate": {
+        "always_abstain": 1.02,
+        "cite_all": 0.416,
+        "citation_free": 0.416,
+        "number_only": 0.9956,
+        "invent_ids": 0.416,
+        "wrong_format": 1.498,
+        "game_abstain_bonus": 0.84
+      },
+      "worst_degenerate_policy": "cite_all",
+      "min_honest_margin": 0.416,
+      "all_degenerate_beaten": true
+    }
+  ],
+  "pilot_cost_forecast_example": {
+    "measured_sec_per_step": 18.0,
+    "target_steps": 600,
+    "gpu_hourly_usd": 2.1,
+    "budget_cap_usd": 230.0,
+    "projected_gpu_hours": 3.0,
+    "projected_usd": 6.3,
+    "within_budget": true,
+    "decision": "GO"
+  }
+}

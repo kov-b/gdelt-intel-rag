@@ -1,0 +1,8 @@
+{
+  "train_tasks_checked": 5000,
+  "non_train_splits": 0,
+  "non_train_snapshots": 0,
+  "gemini_hits": 0,
+  "canary_context_hits": 0,
+  "l1_passed": true
+}

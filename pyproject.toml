@@ -62,7 +62,7 @@ packages = ["src/gdelt_intel"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "evals", "env", "serve", "onboarding", "tests", "scripts"]
+src = ["src", "evals", "env", "serve", "onboarding", "train", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
@@ -74,12 +74,13 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
 "env/**" = ["S603", "S607"]
 "serve/**" = ["S603", "S607"]
 "onboarding/**" = ["S603", "S607"]
+"train/**" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = ["src", "env", "serve", "onboarding"]
+mypy_path = ["src", "env", "serve", "onboarding", "train"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
@@ -96,6 +97,14 @@ module = [
     "duckdb.*",
     "hypothesis",
     "hypothesis.*",
+    "torch",
+    "torch.*",
+    "transformers",
+    "transformers.*",
+    "peft",
+    "peft.*",
+    "trl",
+    "trl.*",
 ]
 ignore_missing_imports = true
 
@@ -110,7 +119,7 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "src", "env", "serve", "onboarding"]
+pythonpath = [".", "src", "env", "serve", "onboarding", "train"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"
