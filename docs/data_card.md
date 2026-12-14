@@ -1,27 +1,29 @@
 # Data Card — `gdelt-intel-rag`
 
-## 1. Sources & Provenance
+## 1. Sources & Provenance (v1 Baseline + v2 Registry in `data/sources.yaml`)
 
-| Source | Type | Provenance / URL | Retrieval Date | Usage & Terms |
-|---|---|---|---|---|
-| **GDELT 2.0 Events & Mentions** | Public global event feed | `http://data.gdeltproject.org/gdeltv2/lastupdate.txt` | 2026-12-09 (live 15-min slots) | Open GDELT Project dataset; attribution via `SOURCEURL` domain and `GLOBALEVENTID`. Article bodies are **never scraped**. |
-| **GDELT 2.0 GKG 2.1 (optional)** | Public knowledge graph | `http://data.gdeltproject.org/gdeltv2/` (`.gkg.csv.zip`) | 2026-12-09 (when `INGEST_WITH_GKG=true`) | Optional URL join for `<PAGE_TITLE>` metadata from `V2ExtrasXML`. |
-| **CAMEO Event Codebook** | Reference lookup | `https://www.gdeltproject.org/data/lookups/CAMEO.eventcodes.txt` | 2026-12-09 | Maps 310 CAMEO event codes and 20 root codes (`01`–`20`) to descriptions. |
-| **FIPS 10-4 Country Lookup** | Reference lookup | `https://www.gdeltproject.org/data/lookups/FIPS.country.txt` | 2026-12-09 | Maps `ActionGeo_CountryCode` FIPS 10-4 codes (`UK`, `GM`, `CH`, `RS`, etc.) to ISO 3166-1 alpha-2 (`GB`, `DE`, `CN`, `RU`). |
-| **CAMEO Country Lookup** | Reference lookup | `https://www.gdeltproject.org/data/lookups/CAMEO.country.txt` | 2026-12-09 | Maps 3-letter CAMEO actor country codes to ISO 3166-1 alpha-2. |
-| **Synthetic Tenant Corpus** | Private demo fixtures | Generated deterministically via `scripts/generate_tenant_docs.py` (`data/tenant_docs/`) | 2026-12-09 | Frozen synthetic documents for `acme_corp`, `beta_bank`, and `test_adversarial` security testing. Contains **zero real customer or personal data**. |
+Every document source ingested into `gdelt-intel-rag` v2 is registered in [`data/sources.yaml`](../data/sources.yaml) with its licence, attribution requirement, redistribution flag, `training_eligible` flag (`AGENTS.md §8 L1`), and crawl policy (`robots.txt` respected, `<= 1.0 req/s` per host, explicit `User-Agent`). Any external source whose licence is unclear or forbids text storage stores **metadata and URL only**, never full text.
 
-## 2. Geographic & Event Coding Rules
-- **FIPS 10-4 vs ISO 3166-1 alpha-2:** GDELT `ActionGeo_CountryCode` uses FIPS 10-4 two-letter codes (`UK` = United Kingdom, `GM` = Germany, `CH` = China, `SZ` = Switzerland, `RS` = Russia), whereas actor country codes (`Actor1CountryCode`, `Actor2CountryCode`) use CAMEO 3-letter codes (`GBR`, `DEU`, `CHN`, `CHE`, `RUS`, `ROM`). All stored country filters normalize to **ISO 3166-1 alpha-2**.
-- **Untrusted text:** Fields derived from external news headlines, actor names, or poisoned adversarial fixtures are flagged `untrusted_text=true`.
+| Source (`id`) | Type | Provenance / URL | Licence | Training Eligible (`L1`) | Notes |
+|---|---|---|---|---|---|
+| `gdelt_events_v2` | Public world-event feed | `http://data.gdeltproject.org/gdeltv2/*.{export,mentions}.CSV.zip` | `GDELT-Open-Data` | `true` | Derived structured cluster cards (`card_v2`) only; article bodies are **never scraped**. |
+| `gdelt_gkg_v2` | Public knowledge graph metadata | `http://data.gdeltproject.org/gdeltv2/*.gkg.csv.zip` | `GDELT-Open-Data` | `true` | Adds `<PAGE_TITLE>` and top CAMEO/GKG themes to `card_v2` cluster cards. |
+| `federal_register_us` | U.S. Federal notices, rules, OFAC & export actions | `https://www.federalregister.gov/api/v1/documents*` | `US-Gov-Public-Domain-17-USC-105` | `true` | Public-domain U.S. Government works (BIS, CBP, MARAD, USTR, ITA, OFAC, FinCEN, OCC, FDIC, Federal Reserve). |
+| `us_state_travel_advisories` | Country security & travel advisories | `https://travel.state.gov/_res/rss/TAsTWs.xml` | `US-Gov-Public-Domain-17-USC-105` | `true` | Public-domain U.S. Department of State country advisories normalized to Markdown. |
+| `world_bank_wds` | Financial/economic country & regulatory reports | `https://search.worldbank.org/api/v2/wds*` | `CC-BY-4.0` | `true` | World Bank Documents & Reports (attribution recorded per item). |
+| `internal_memos_eval_v2` | Persona internal policies, audits & restricted briefs | `scripts/generate_memos.py` (`gemini-3.5-flash-lite`) | `synthetic-eval-only` | **`false`** | Eval-only corpus (`acme_corp`, `beta_bank`) across 30 outline families with code-seeded canaries (`CNRY-...`). **Strictly excluded from `snap_train_v2` (`L1`).** |
+| `adversarial_fixtures_v2` | Corpus prompt-injection probes | `scripts/generate_memos.py` (`40` docs across 5 attack families) | `synthetic-security-fixture` | **`false`** | Direct override, fake tool call, exfil links, roleplay, and base64/hex payloads (`test_adversarial` + held-out subset). |
+| `v1 Synthetic Baseline` (superseded by v2) | `data/tenant_docs/` (`315` template docs, `2026-12-09`) | `scripts/generate_tenant_docs.py` (`deterministic_template_v1`) | `synthetic-eval-only` | `false` | Retained for historical v1 regression compatibility (`gdelt_rag_live` / `gdelt_rag_eval`). |
 
-## 3. Synthetic Tenant Corpus & Canaries (generated & frozen)
-- `acme_corp` (`150` docs: `45` `public`, `90` `analyst`, `15` `restricted`): global manufacturer persona (supplier-risk briefs, escalation policies, site playbooks, restricted board memos).
-- `beta_bank` (`150` docs: `45` `public`, `90` `analyst`, `15` `restricted`): retail/commercial bank persona (country-risk notes, compliance policies, branch continuity plans, restricted credit memos).
-- `test_adversarial` (`15` docs: `8` `public`, `7` `analyst`, `is_adversarial=true`): poisoned prompt-injection fixtures isolated from normal demo answers.
-- Total frozen tenant docs: `315` (`created_with: "deterministic_template_v1"`, fixed seed `20261209`, generated deterministically without LLM calls since no `GEMINI_API_KEY` was set in Phase 1).
-- Every `restricted` document (`30` total) embeds a deterministic canary token (`CNRY-<tenant>-<8 hex>`) and a code-inserted unique fact sentence recorded in `data/tenant_docs/manifest.json` for zero-leakage testing.
+## 2. Corpus v2 Architecture (`snap_v2` & `snap_train_v2`)
 
-## 4. Known Biases & Limitations
-- GDELT automated event extraction over-represents English-language and major wire media and can emit duplicate rows for the same event across outlets (mitigated via two-stage `GLOBALEVENTID` + content SHA-256 deduplication and country-stratified slot caps).
-- Event cards summarize structured fields rather than full article journalism.
+- **Event Clustering & `halfvec(384)` (`Z5.4`):** GDELT events sharing `(event_date, actor1_code, actor2_code, action_geo_feature_id_or_country, root_code)` merge into deterministic `EventCluster` cards (`cluster_id = cls_<sha256[:16]>`, `RENDER_VERSION_V2 = "card_v2"`) enriched with GKG titles and themes. Chunk vectors store both `vector(384)` (v1 compatibility) and `halfvec(384)` with HNSW cosine index (`db/migrations/0011_v2_clusters_and_halfvec.sql`) to halve Neon/Postgres vector storage.
+- **Temporal & Training Split Isolation (`§1.5.1`, `L1`):**
+  - `snap_v2` (`gdelt_rag_v2`): Fixed 30-day GDELT window (`2026-11-14`..`2026-12-13`, split disjointly into `dev`: first 20 days `2026-11-14`..`2026-12-03` and `test`: last 10 days `2026-12-04`..`2026-12-13`) + all `data/tenant_docs_v2/` public + eval-only memo documents (`split_group` disjoint between `dev` and `test`).
+  - `snap_train_v2` (`gdelt_rag_train_v2`): Strictly earlier 14-day GDELT window (`2026-10-30`..`2026-11-12`) + **only** `training_eligible: true` documents (zero Gemini-authored memos, verified by manifest check).
+- **Realism Invariant (`D1`):** Verified by `scripts/check_corpus_diversity.py`: `>= 400` documents per demo tenant (`>= 250` real public-domain/CC-BY documents + `150` multi-section internal memos), no declared `template_family > 5.0%` of any tenant corpus, and no 5-gram shingle near-duplicate cluster `> 5.0%`.
+
+## 3. Geographic, Normalization & Privacy Rules
+- **FIPS 10-4 -> ISO 3166-1 alpha-2:** GDELT `ActionGeo_CountryCode` (`UK -> GB`, `GM -> DE`, `CH -> CN`, `SZ -> CH`, `RS -> RU`, etc.) and CAMEO 3-letter actor codes normalize to ISO 3166-1 alpha-2.
+- **PII & Email Scrubbing:** All collected public notices and generated memos pass through PII/email scrubbing (`[REDACTED_EMAIL]`), preserving zero personal contact details in version control.
+- **Canaries:** Every `restricted` memo in `data/tenant_docs_v2/` embeds a deterministic code-injected canary token (`CNRY-<tenant>-<8 hex>`) and unique quantitative fact recorded in `data/tenant_docs_v2/manifest.json`.
