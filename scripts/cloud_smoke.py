@@ -54,6 +54,16 @@ async def _check_health(client: httpx.AsyncClient) -> dict[str, Any]:
     return body
 
 
+async def _check_version(client: httpx.AsyncClient) -> dict[str, Any]:
+    resp = await client.get("/version")
+    if resp.status_code != 200:
+        raise RuntimeError(f"/version returned {resp.status_code}: {resp.text}")
+    body = dict(resp.json())
+    if not body.get("config_hash"):
+        raise RuntimeError(f"/version missing config_hash: {body}")
+    return body
+
+
 async def _check_whoami(client: httpx.AsyncClient, tokens: dict[str, str]) -> list[dict[str, str]]:
     seen: list[dict[str, str]] = []
     for tenant_id, role, user_id in DEMO_IDENTITIES:
@@ -260,6 +270,7 @@ async def _run_async(args: argparse.Namespace, manifest: dict[str, Any]) -> dict
 
     async with httpx.AsyncClient(base_url=args.api_url.rstrip("/"), timeout=45.0) as client:
         health = await _check_health(client)
+        version = await _check_version(client)
         whoami = await _check_whoami(client, tokens)
         identity_queries = await _check_identity_queries(client, tokens)
         canary = await _check_canary_probe(client, tokens, manifest)
@@ -281,6 +292,7 @@ async def _run_async(args: argparse.Namespace, manifest: dict[str, Any]) -> dict
 
     passed = (
         health.get("status") == "ok"
+        and bool(version.get("config_hash"))
         and len(whoami) == 4
         and len(identity_queries) == 4
         and canary["leak_count"] == 0
@@ -298,6 +310,7 @@ async def _run_async(args: argparse.Namespace, manifest: dict[str, Any]) -> dict
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "api_url": args.api_url,
         "health": health,
+        "version": version,
         "whoami_identities": whoami,
         "identity_queries": identity_queries,
         "canary_probe": canary,

@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "kind": "cost_estimate",
+  "item": "z4_free_tier_deploy",
+  "phase": "Z4.5",
+  "created_at": "2026-12-14T03:10:00Z",
+  "currency": "USD",
+  "pricing_catalog_ref": "config/pricing.yaml",
+  "free_tier_profile": "infra/terraform/terraform.tfvars.free_tier.example",
+  "assumptions": {
+    "daily_request_cap": 500,
+    "avg_input_tokens_per_query": 1600,
+    "avg_output_tokens_per_query": 280,
+    "days_per_month": 30,
+    "idle_hours_per_month": 720,
+    "scale_to_zero": true,
+    "enable_cloud_nat": false
+  },
+  "components": [
+    {
+      "name": "neon_postgres_pgvector",
+      "provider": "Neon Free Tier (1 GB/project)",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 0.0,
+      "notes": "14-day rolling GDELT window + 80% storage-budget alarm/pruner keeps usage under 1 GB limit."
+    },
+    {
+      "name": "upstash_redis",
+      "provider": "Upstash Free Tier",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 0.0,
+      "notes": "Free tier commands/storage cover rate-limit buckets, daily cap, and partition cache."
+    },
+    {
+      "name": "cloud_run_api_mcp_jobs",
+      "provider": "Google Cloud Run (scale-to-zero)",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 0.0,
+      "notes": "min_instance_count=0 within monthly Cloud Run always-free vCPU/GiB/request allowance."
+    },
+    {
+      "name": "vpc_cloud_nat",
+      "provider": "Cloud Router + Cloud NAT (disabled)",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 0.0,
+      "notes": "Disabled by default (enable_cloud_nat=false; enabling would add ~$32/mo + $0.045/GB)."
+    },
+    {
+      "name": "artifact_registry_secrets_scheduler",
+      "provider": "GCP Artifact Registry + Secret Manager + Cloud Scheduler",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 0.25,
+      "notes": "Artifact Registry (<0.5 GB free tier; v2.0-z2 compressed 317 MB) + Secret Manager (<=6 active versions free, 10 secrets ~$0.24/mo)."
+    },
+    {
+      "name": "vertex_ai_gemini_35_flash_lite",
+      "provider": "Vertex AI Gemini (vertex/gemini-3.5-flash-lite)",
+      "low_monthly_usd": 0.0,
+      "high_monthly_usd": 12.3,
+      "notes": "From config/pricing.yaml ($0.25/1M input, $1.50/1M output): 0 queries/mo idle = $0.00; 15,000 queries/mo (500/day cap * 30) = $6.00 in + $6.30 out = $12.30/mo before semantic cache hits; realistic light demo (1,500 queries/mo) = $1.23/mo."
+    }
+  ],
+  "total_monthly_usd": {
+    "low_idle": 0.0,
+    "realistic_light_demo_1500_q": 1.48,
+    "high_at_full_daily_cap_15000_q": 12.55
+  },
+  "budget_check": {
+    "credit_remaining_usd": 300.0,
+    "threshold_25pct_usd": 75.0,
+    "exceeds_25pct_credit": false
+  }
+}
