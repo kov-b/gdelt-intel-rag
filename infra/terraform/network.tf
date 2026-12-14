@@ -1,5 +1,5 @@
 locals {
-  use_vpc = var.enable_direct_vpc_egress || var.db_provider == "cloudsql" || var.cache_provider == "memorystore"
+  use_vpc = var.enable_direct_vpc_egress || var.db_provider == "cloudsql" || var.cache_provider == "memorystore" || var.enable_cloud_nat
 }
 
 resource "google_compute_network" "main" {
@@ -40,4 +40,27 @@ resource "google_service_networking_connection" "private_vpc_connection" {
   network                 = google_compute_network.main[0].id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.private_service_range[0].name]
+}
+
+resource "google_compute_router" "nat" {
+  count   = (var.enable_cloud_nat && local.use_vpc) ? 1 : 0
+  project = var.project_id
+  name    = "${var.name_prefix}-router"
+  region  = var.region
+  network = google_compute_network.main[0].id
+}
+
+resource "google_compute_router_nat" "nat" {
+  count                              = (var.enable_cloud_nat && local.use_vpc) ? 1 : 0
+  project                            = var.project_id
+  name                               = "${var.name_prefix}-nat"
+  router                             = google_compute_router.nat[0].name
+  region                             = var.region
+  nat_ip_allocate_option             = "AUTO_ONLY"
+  source_subnetwork_ip_ranges_to_nat = "LIST_OF_SUBNETWORKS"
+
+  subnetwork {
+    name                    = google_compute_subnetwork.run[0].id
+    source_ip_ranges_to_nat = ["ALL_IP_RANGES"]
+  }
 }

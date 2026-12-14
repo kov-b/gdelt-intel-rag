@@ -60,6 +60,23 @@ variable "enable_direct_vpc_egress" {
   default     = true
 }
 
+variable "llm_provider" {
+  description = "Primary LLM backend provider ('vertex' for GCP credit-eligible ADC, or 'gemini' for AI Studio key)."
+  type        = string
+  default     = "vertex"
+
+  validation {
+    condition     = contains(["vertex", "gemini"], var.llm_provider)
+    error_message = "llm_provider must be 'vertex' or 'gemini'."
+  }
+}
+
+variable "vertex_location" {
+  description = "Vertex AI regional endpoint location (defaults to us-central1)."
+  type        = string
+  default     = "us-central1"
+}
+
 variable "llm_model" {
   description = "Primary Gemini generation model ID."
   type        = string
@@ -67,9 +84,57 @@ variable "llm_model" {
 }
 
 variable "abstain_rerank_threshold" {
-  description = "Deterministic cross-encoder abstention probability threshold from Phase 5 tuning."
+  description = "Deterministic cross-encoder abstention probability threshold (calibrated for MiniLM-L-12-v2 in Z3.4)."
   type        = string
-  default     = "0.002"
+  default     = "0.000254"
+}
+
+variable "citation_drop_policy" {
+  description = "Citation adequacy drop policy ('keep_supported' or 'legacy_ratio')."
+  type        = string
+  default     = "keep_supported"
+}
+
+variable "enable_cloud_nat" {
+  description = "Provision Cloud Router + Cloud NAT (~$32/mo + $0.045/GB) so ALL_TRAFFIC Direct VPC egress can reach public endpoints; keep false ($0/mo) with PRIVATE_RANGES_ONLY."
+  type        = bool
+  default     = false
+}
+
+variable "api_daily_request_cap" {
+  description = "Public demo global daily request cap (0 = disabled)."
+  type        = number
+  default     = 500
+}
+
+variable "api_tenant_rate_limit_per_min" {
+  description = "Per-tenant request rate limit per minute on public API."
+  type        = number
+  default     = 30
+}
+
+variable "demo_identities_only" {
+  description = "Restrict /query and /stream to built-in demo tenants only."
+  type        = bool
+  default     = true
+}
+
+variable "retention_days" {
+  description = "GDELT event-card rolling retention window in days (14 days fits Neon 1 GB free tier)."
+  type        = number
+  default     = 14
+}
+
+variable "db_storage_limit_mb" {
+  description = "PostgreSQL storage ceiling in MB before pruning oldest GDELT cards (1024 MB for Neon free tier)."
+  type        = number
+  default     = 1024
+}
+
+variable "db_storage_alarm_pct" {
+  description = "Percentage of db_storage_limit_mb that triggers warning log & oldest GDELT card pruning."
+  type        = number
+  default     = 80
 }
 
 variable "semantic_cache_threshold" {

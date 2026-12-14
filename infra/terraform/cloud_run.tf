@@ -2,7 +2,7 @@ resource "google_cloud_run_v2_service" "mcp" {
   project             = var.project_id
   name                = "${var.name_prefix}-mcp"
   location            = var.region
-  ingress             = "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  ingress             = (var.enable_direct_vpc_egress || var.enable_cloud_nat) ? "INGRESS_TRAFFIC_INTERNAL_ONLY" : "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
 
   template {
@@ -151,13 +151,13 @@ resource "google_cloud_run_v2_service" "api" {
     }
 
     dynamic "vpc_access" {
-      for_each = var.enable_direct_vpc_egress ? [1] : []
+      for_each = (var.enable_direct_vpc_egress || var.db_provider == "cloudsql" || var.cache_provider == "memorystore") ? [1] : []
       content {
         network_interfaces {
           network    = google_compute_network.main[0].name
           subnetwork = google_compute_subnetwork.run[0].name
         }
-        egress = "ALL_TRAFFIC"
+        egress = var.enable_cloud_nat ? "ALL_TRAFFIC" : "PRIVATE_RANGES_ONLY"
       }
     }
 
@@ -251,7 +251,15 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "LLM_PROVIDER"
-        value = "gemini"
+        value = var.llm_provider
+      }
+      env {
+        name  = "VERTEX_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "VERTEX_LOCATION"
+        value = var.vertex_location
       }
       env {
         name  = "LLM_MODEL"
@@ -260,6 +268,22 @@ resource "google_cloud_run_v2_service" "api" {
       env {
         name  = "ABSTAIN_RERANK_THRESHOLD"
         value = var.abstain_rerank_threshold
+      }
+      env {
+        name  = "CITATION_DROP_POLICY"
+        value = var.citation_drop_policy
+      }
+      env {
+        name  = "API_DAILY_REQUEST_CAP"
+        value = tostring(var.api_daily_request_cap)
+      }
+      env {
+        name  = "API_TENANT_RATE_LIMIT_PER_MIN"
+        value = tostring(var.api_tenant_rate_limit_per_min)
+      }
+      env {
+        name  = "DEMO_IDENTITIES_ONLY"
+        value = tostring(var.demo_identities_only)
       }
       env {
         name  = "SEMANTIC_CACHE_ENABLED"
@@ -277,12 +301,15 @@ resource "google_cloud_run_v2_service" "api" {
         name  = "AUTH_JWKS_PATH"
         value = "/app/.secrets/jwks/jwks.json"
       }
-      env {
-        name = "GEMINI_API_KEY"
-        value_source {
-          secret_key_ref {
-            secret  = google_secret_manager_secret.app["gemini-api-key"].secret_id
-            version = "latest"
+      dynamic "env" {
+        for_each = var.llm_provider == "gemini" ? [1] : []
+        content {
+          name = "GEMINI_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.app["gemini-api-key"].secret_id
+              version = "latest"
+            }
           }
         }
       }
@@ -338,9 +365,20 @@ resource "google_cloud_run_v2_job" "ingest" {
       timeout         = "600s"
       max_retries     = 1
 
+      dynamic "vpc_access" {
+        for_each = var.db_provider == "cloudsql" ? [1] : []
+        content {
+          network_interfaces {
+            network    = google_compute_network.main[0].name
+            subnetwork = google_compute_subnetwork.run[0].name
+          }
+          egress = "PRIVATE_RANGES_ONLY"
+        }
+      }
+
       containers {
         image = var.image_uri
-        args  = ["ingest", "run-once"]
+        args  = ["ingest", "live"]
 
         resources {
           limits = {
@@ -352,6 +390,18 @@ resource "google_cloud_run_v2_job" "ingest" {
         env {
           name  = "APP_ENV"
           value = "prod"
+        }
+        env {
+          name  = "RETENTION_DAYS"
+          value = tostring(var.retention_days)
+        }
+        env {
+          name  = "DB_STORAGE_LIMIT_MB"
+          value = tostring(var.db_storage_limit_mb)
+        }
+        env {
+          name  = "DB_STORAGE_ALARM_PCT"
+          value = tostring(var.db_storage_alarm_pct)
         }
         env {
           name  = "FASTEMBED_CACHE_DIR"
@@ -414,6 +464,17 @@ resource "google_cloud_run_v2_job" "migrate" {
       timeout         = "300s"
       max_retries     = 0
 
+      dynamic "vpc_access" {
+        for_each = var.db_provider == "cloudsql" ? [1] : []
+        content {
+          network_interfaces {
+            network    = google_compute_network.main[0].name
+            subnetwork = google_compute_subnetwork.run[0].name
+          }
+          egress = "PRIVATE_RANGES_ONLY"
+        }
+      }
+
       containers {
         image = var.image_uri
         args  = ["migrate", "--target", "live"]
@@ -443,6 +504,96 @@ resource "google_cloud_run_v2_job" "migrate" {
   }
 }
 
+resource "google_cloud_run_v2_job" "seed" {
+  project             = var.project_id
+  name                = "${var.name_prefix}-seed"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    template {
+      service_account = google_service_account.ingest.email
+      timeout         = "600s"
+      max_retries     = 0
+
+      dynamic "vpc_access" {
+        for_each = var.db_provider == "cloudsql" ? [1] : []
+        content {
+          network_interfaces {
+            network    = google_compute_network.main[0].name
+            subnetwork = google_compute_subnetwork.run[0].name
+          }
+          egress = "PRIVATE_RANGES_ONLY"
+        }
+      }
+
+      containers {
+        image = var.image_uri
+        args  = ["ingest", "seed-demo"]
+
+        resources {
+          limits = {
+            cpu    = "1"
+            memory = "2Gi"
+          }
+        }
+
+        env {
+          name  = "APP_ENV"
+          value = "prod"
+        }
+        env {
+          name  = "FASTEMBED_CACHE_DIR"
+          value = "/opt/fastembed_cache"
+        }
+        env {
+          name  = "HF_HUB_OFFLINE"
+          value = "1"
+        }
+        env {
+          name  = "RETENTION_DAYS"
+          value = tostring(var.retention_days)
+        }
+        env {
+          name  = "DB_STORAGE_LIMIT_MB"
+          value = tostring(var.db_storage_limit_mb)
+        }
+        env {
+          name  = "DB_STORAGE_ALARM_PCT"
+          value = tostring(var.db_storage_alarm_pct)
+        }
+        env {
+          name = "DATABASE_URL"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.app["database-url-reader"].secret_id
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name = "DATABASE_URL_WRITER"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.app["database-url-writer"].secret_id
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name = "DATABASE_URL_MAINT"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.app["database-url-maint"].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 # Resource-level deployment permissions on Cloud Run services & jobs only (no roles/owner/editor).
 resource "google_cloud_run_v2_service_iam_member" "deployer_services" {
   for_each = {
@@ -460,6 +611,7 @@ resource "google_cloud_run_v2_job_iam_member" "deployer_jobs" {
   for_each = {
     ingest  = google_cloud_run_v2_job.ingest.name
     migrate = google_cloud_run_v2_job.migrate.name
+    seed    = google_cloud_run_v2_job.seed.name
   }
   project  = var.project_id
   location = var.region

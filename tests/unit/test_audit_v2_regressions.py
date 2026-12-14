@@ -151,7 +151,6 @@ async def test_aud_a4_multihop_preserves_hop2_candidates_beyond_index_12(
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A6 open")
 def test_aud_a6_terraform_ingest_job_subcommand_exists_in_cli() -> None:
     tf_text = (REPO_ROOT / "infra" / "terraform" / "cloud_run.tf").read_text(encoding="utf-8")
     match = re.search(
@@ -182,7 +181,6 @@ def test_aud_a6_terraform_ingest_job_subcommand_exists_in_cli() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A7 open")
 def test_aud_a7_terraform_api_egress_has_nat_or_private_ranges_only() -> None:
     tf_dir = REPO_ROOT / "infra" / "terraform"
     tf_combined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(tf_dir.glob("*.tf")))
@@ -192,7 +190,6 @@ def test_aud_a7_terraform_api_egress_has_nat_or_private_ranges_only() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-A8 open")
 def test_aud_a8_terraform_jobs_configure_vpc_access_for_cloudsql() -> None:
     cloud_run_tf = (REPO_ROOT / "infra" / "terraform" / "cloud_run.tf").read_text(encoding="utf-8")
     for job_name in ("ingest", "migrate"):

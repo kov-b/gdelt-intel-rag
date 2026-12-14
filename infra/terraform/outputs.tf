@@ -3,6 +3,16 @@ output "api_service_url" {
   value       = google_cloud_run_v2_service.api.uri
 }
 
+output "api_health_url" {
+  description = "Health check endpoint URL for deployed gdelt-intel API."
+  value       = "${google_cloud_run_v2_service.api.uri}/health"
+}
+
+output "api_version_url" {
+  description = "Parity verification /version endpoint URL for deployed gdelt-intel API."
+  value       = "${google_cloud_run_v2_service.api.uri}/version"
+}
+
 output "mcp_internal_url" {
   description = "Internal-only Cloud Run URL for gdelt-intel MCP server (IAM + internal ingress)."
   value       = google_cloud_run_v2_service.mcp.uri
