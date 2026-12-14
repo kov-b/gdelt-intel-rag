@@ -75,6 +75,7 @@ def metric_category_for_deny_reason(reason: str) -> Literal["rbac", "rate_limit"
 TOOL_REQUIRED_SCOPES: dict[str, str] = {
     "hybrid_search": "tools:hybrid_search",
     "query_event_metrics": "tools:query_event_metrics",
+    "run_sandbox": "tools:run_sandbox",
 }
 RESOURCE_READ_ALLOWED_SCOPES: frozenset[str] = frozenset(
     {"resources:read", "tools:hybrid_search", "tools:query_event_metrics"}

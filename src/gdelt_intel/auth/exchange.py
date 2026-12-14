@@ -12,6 +12,7 @@ from gdelt_intel.config import Settings
 MCP_SUPPORTED_SCOPES: tuple[str, ...] = (
     "tools:hybrid_search",
     "tools:query_event_metrics",
+    "tools:run_sandbox",
     "resources:read",
 )
 _SUPPORTED_SCOPE_SET = frozenset(MCP_SUPPORTED_SCOPES)

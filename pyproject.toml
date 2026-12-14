@@ -81,7 +81,20 @@ mypy_path = ["src", "env"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
-module = ["psutil", "psutil.*", "locust", "locust.*"]
+module = [
+    "psutil",
+    "psutil.*",
+    "locust",
+    "locust.*",
+    "pyarrow",
+    "pyarrow.*",
+    "datasets",
+    "datasets.*",
+    "duckdb",
+    "duckdb.*",
+    "hypothesis",
+    "hypothesis.*",
+]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

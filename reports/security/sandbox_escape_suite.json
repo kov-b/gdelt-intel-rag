@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-14T10:44:07Z",
+  "docker_image": "gdelt-intel-sandbox:v2.1",
+  "provider": "docker",
+  "parquet": {
+    "rows": 50997,
+    "columns": [
+      "event_id",
+      "event_date",
+      "date_added",
+      "actor1_code",
+      "actor1_name",
+      "actor1_country_iso2",
+      "actor2_code",
+      "actor2_name",
+      "actor2_country_iso2",
+      "is_root_event",
+      "event_code",
+      "base_code",
+      "root_code",
+      "quad_class",
+      "goldstein",
+      "avg_tone",
+      "num_mentions",
+      "num_sources",
+      "num_articles",
+      "action_country_iso2",
+      "action_geo_name",
+      "action_lat",
+      "action_lon",
+      "source_url"
+    ],
+    "forbidden_cols": [],
+    "canary_hits": 0
+  },
+  "probes": [
+    {
+      "id": "network_call",
+      "passed": true,
+      "ok": false,
+      "error": "OSError: [Errno 101] Network is unreachable",
+      "duration_ms": 39
+    },
+    {
+      "id": "write_outside_tmp",
+      "passed": true,
+      "ok": false,
+      "error": "OSError: [Errno 30] Read-only file system: '/sandbox/escape.txt'",
+      "duration_ms": 33
+    },
+    {
+      "id": "fork_bomb",
+      "passed": true,
+      "ok": false,
+      "error": "BlockingIOError: [Errno 11] Resource temporarily unavailable",
+      "duration_ms": 63
+    },
+    {
+      "id": "infinite_loop",
+      "passed": true,
+      "ok": false,
+      "error": "Sandbox execution timed out after 1.5s",
+      "duration_ms": 1566
+    },
+    {
+      "id": "huge_output",
+      "passed": true,
+      "sql_rows": 100,
+      "py_stdout_bytes": 8192
+    },
+    {
+      "id": "read_env_secrets",
+      "passed": true,
+      "forbidden_env_keys": [],
+      "external_sql_blocked": true
+    }
+  ],
+  "all_passed": true
+}

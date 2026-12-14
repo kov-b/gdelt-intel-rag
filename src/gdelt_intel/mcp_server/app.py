@@ -64,9 +64,12 @@ from gdelt_intel.mcp_server.tools import (
     MCP_PROTOCOL_VERSION,
     HybridSearchInput,
     QueryEventMetricsInput,
+    RunSandboxInput,
+    SandboxRunnerProtocol,
     build_tool_manifest,
     execute_hybrid_search,
     execute_query_event_metrics,
+    execute_run_sandbox,
 )
 from gdelt_intel.observability.metrics import (
     record_mcp_server_duration,
@@ -197,6 +200,7 @@ def create_mcp_app(
     token_verifier: TokenVerifier | None = None,
     tool_executor_override: ToolExecutor | None = None,
     manifest_override: dict[str, Any] | None = None,
+    sandbox_runner_override: SandboxRunnerProtocol | None = None,
 ) -> FastAPI:
     """Build a strictly stateless MCP 2026-07-28 ASGI app (zero per-client session state)."""
     cfg = settings or Settings()
@@ -610,11 +614,13 @@ def create_mcp_app(
                 )
 
             try:
-                parsed_input: Any = (
-                    HybridSearchInput.model_validate(raw_arguments)
-                    if tool_name == "hybrid_search"
-                    else QueryEventMetricsInput.model_validate(raw_arguments)
-                )
+                parsed_input: Any
+                if tool_name == "hybrid_search":
+                    parsed_input = HybridSearchInput.model_validate(raw_arguments)
+                elif tool_name == "query_event_metrics":
+                    parsed_input = QueryEventMetricsInput.model_validate(raw_arguments)
+                else:
+                    parsed_input = RunSandboxInput.model_validate(raw_arguments)
                 enforce_argument_bounds(tool_name=tool_name, parsed_args=parsed_input, settings=cfg)
             except ValidationError as exc:
                 return await _audit_and_reply(
@@ -668,11 +674,16 @@ def create_mcp_app(
                                 reranker=reranker,
                                 embed_column=active_embed_column,
                             )
-                        else:
+                        elif tool_name == "query_event_metrics":
                             raw_result = await execute_query_event_metrics(
                                 rconn,
                                 params=parsed_input,
                                 auth_ctx=claims.auth_ctx,
+                            )
+                        else:
+                            raw_result = await execute_run_sandbox(
+                                params=parsed_input,
+                                sandbox_runner=sandbox_runner_override,
                             )
             except TimeoutError:
                 return await _audit_and_reply(

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import json
 from collections.abc import Sequence
-from typing import Any, Literal
+from pathlib import Path
+from typing import Any, Literal, Protocol
 
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -160,6 +162,48 @@ class QueryEventMetricsOutput(BaseModel):
     group_by: Literal["day", "root_code", "country"]
     buckets: list[EventMetricBucket]
     total_events: int
+
+
+class RunSandboxInput(BaseModel):
+    """Input schema for opt-in `run_sandbox` over public GDELT events Parquet (<= 4 KB)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["sql", "python"]
+    code: str = Field(
+        min_length=1,
+        max_length=4096,
+        description="Read-only SQL or Python script over the public `events` table.",
+    )
+
+    @field_validator("code")
+    @classmethod
+    def _validate_code_bytes(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("code must not be blank")
+        if len(v.encode("utf-8")) > 4096:
+            raise ValueError("code must be <= 4096 UTF-8 bytes")
+        return v
+
+
+class RunSandboxOutput(BaseModel):
+    """Bounded output schema for `run_sandbox`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: Literal["sql", "python"]
+    ok: bool
+    rows: list[dict[str, Any]]
+    stdout: str
+    error: str | None = None
+    truncated: bool = False
+    duration_ms: int
+
+
+class SandboxRunnerProtocol(Protocol):
+    """Protocol satisfied by `gdelt_env.sandbox_tool.SandboxRunner`."""
+
+    def run(self, *, language: Literal["sql", "python"], code: str) -> Any: ...
 
 
 # Static parameterized SQL templates keyed by Literal group_by (zero SQL string formatting).
@@ -340,8 +384,40 @@ async def execute_query_event_metrics(
     return out.model_dump(mode="json")
 
 
+async def execute_run_sandbox(
+    *,
+    params: RunSandboxInput,
+    sandbox_runner: SandboxRunnerProtocol | None = None,
+    parquet_path: Path | None = None,
+) -> dict[str, Any]:
+    """Execute bounded SQL/Python in an isolated sandbox over public GDELT `events`."""
+    runner = sandbox_runner
+    if runner is None:
+        from gdelt_env.sandbox_tool import DEFAULT_PARQUET_PATH, SandboxRunner
+
+        runner = SandboxRunner(parquet_path=parquet_path or DEFAULT_PARQUET_PATH)
+
+    tracer = get_tracer("gdelt_intel.retrieval")
+    with tracer.start_as_current_span("tool run_sandbox") as span:
+        span.set_attribute("gen_ai.operation.name", "execute_tool")
+        span.set_attribute("gdelt.sandbox.language", params.language)
+        res = await asyncio.to_thread(runner.run, language=params.language, code=params.code)
+        span.set_attribute("gdelt.sandbox.ok", bool(res.ok))
+
+    out = RunSandboxOutput(
+        language=params.language,
+        ok=bool(res.ok),
+        rows=list(res.rows)[:100],
+        stdout=str(res.stdout),
+        error=str(res.error) if res.error is not None else None,
+        truncated=bool(res.truncated),
+        duration_ms=int(res.duration_ms),
+    )
+    return out.model_dump(mode="json")
+
+
 def _tool_definitions(allowed_tools: Sequence[str] | None = None) -> list[dict[str, Any]]:
-    all_specs: list[dict[str, Any]] = [
+    base_specs: list[dict[str, Any]] = [
         {
             "name": "hybrid_search",
             "description": (
@@ -362,7 +438,19 @@ def _tool_definitions(allowed_tools: Sequence[str] | None = None) -> list[dict[s
         },
     ]
     if allowed_tools is None:
-        return all_specs
+        return base_specs
+    all_specs = [
+        *base_specs,
+        {
+            "name": "run_sandbox",
+            "description": (
+                "Run bounded read-only SQL (DuckDB) or Python analytics over a read-only "
+                "public GDELT events Parquet export in an isolated network-disabled sandbox."
+            ),
+            "inputSchema": RunSandboxInput.model_json_schema(),
+            "outputSchema": RunSandboxOutput.model_json_schema(),
+        },
+    ]
     allowed_set = set(allowed_tools)
     return [t for t in all_specs if t["name"] in allowed_set]
 
