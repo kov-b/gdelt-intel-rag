@@ -56,5 +56,5 @@ async def judge_faithfulness(
         prompt=prompt,
         schema=FaithfulnessOutput,
         system_instruction=_FAITHFULNESS_SYSTEM,
-        max_output_tokens=250,
+        max_output_tokens=1024,
     )

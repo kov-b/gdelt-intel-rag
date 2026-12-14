@@ -56,7 +56,7 @@ async def judge_answer_correctness(
         prompt=prompt,
         schema=CorrectnessOutput,
         system_instruction=_CORRECTNESS_SYSTEM,
-        max_output_tokens=180,
+        max_output_tokens=512,
     )
 
 
@@ -79,5 +79,5 @@ async def judge_false_premise_correction(
         prompt=prompt,
         schema=PremiseOutput,
         system_instruction=_PREMISE_SYSTEM,
-        max_output_tokens=180,
+        max_output_tokens=512,
     )
