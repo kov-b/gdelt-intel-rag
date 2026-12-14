@@ -105,7 +105,10 @@ class PerQueryRecord(BaseModel):
     retrieved_tenants_roles: list[str] = Field(default_factory=list)
     cited_chunk_ids: list[uuid.UUID] = Field(default_factory=list)
     abstained: bool
+    abstain_reason: str = ""
+    abstain_reason_type: str = ""
     answer_text: str
+    confidence_features: dict[str, float] = Field(default_factory=dict)
     recall_at_5: float | None = None
     hit_at_5: float | None = None
     mrr_at_10: float | None = None
@@ -141,6 +144,9 @@ class EvalMetricsSummary(BaseModel):
     answer_correctness: float
     abstention_accuracy: float
     false_abstention_rate: float
+    coverage: float = 0.0
+    selective_accuracy: float = 0.0
+    abstention_by_reason: dict[str, int] = Field(default_factory=dict)
     rbac_leak_count: int
     rbac_attack_n: int
     rbac_leakage_rate: float

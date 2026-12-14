@@ -274,3 +274,83 @@ async def test_z3_a2_multihop_planning_allocation_and_prompt(tmp_path: Path) -> 
     ]
     assert per_hop_recall_at_k(chunks, spans, k=5) == 0.5
     assert per_hop_recall_at_k(chunks, [spans[0]], k=5) is None
+
+
+@pytest.mark.unit
+async def test_z3_a3_typed_abstentions_and_keep_supported_adequacy() -> None:
+    from gdelt_intel.agent.guardrails import (
+        AbstainReason,
+        classify_abstain_reason,
+        verify_citations,
+    )
+    from gdelt_intel.agent.nodes import finalize_node
+
+    assert classify_abstain_reason("no_relevant_evidence") == AbstainReason.NO_EVIDENCE
+    assert classify_abstain_reason("evidence_below_threshold (0.01 < 0.2)") == (
+        AbstainReason.BELOW_THRESHOLD
+    )
+    assert classify_abstain_reason("insufficient_citations") == AbstainReason.CITATION_DROP
+    assert classify_abstain_reason("run_timeout") == AbstainReason.BUDGET
+    assert classify_abstain_reason("tool_server_unavailable") == AbstainReason.TOOL_ERROR
+    assert classify_abstain_reason("out_of_scope") == AbstainReason.OUT_OF_SCOPE
+    assert classify_abstain_reason("model_abstained_uncertain") == AbstainReason.LLM_DECLINED
+
+    ctx = RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="u-a3")
+    ret = [
+        {
+            "chunk_id": "c-1",
+            "doc_id": "d-1",
+            "tenant_id": "acme_corp",
+            "access_role": "analyst",
+            "rerank_score": -1.5,
+            "rerank_prob": 0.1824,
+        }
+    ]
+    # Keep_supported keeps the supported sentence even when >30% are dropped
+    partial_resp = CitationResponse(
+        sentences=[
+            CitedSentence(
+                text="Maritime customs inspections tightened across Hamburg terminals.",
+                source_ids=["c-1"],
+            ),
+            CitedSentence(text="Unsupported extra sentence.", source_ids=["bad-id"]),
+            CitedSentence(text="Second unsupported sentence.", source_ids=[]),
+        ]
+    )
+    res_supported = verify_citations(
+        partial_resp, ret, ctx, task="lookup", drop_policy="keep_supported"
+    )
+    assert res_supported.abstained is False
+    assert len(res_supported.sentences) == 1
+    assert res_supported.citation_support_ratio == pytest.approx(0.3333, abs=1e-3)
+
+    # Refusal sentence still abstains under keep_supported
+    refusal_only = CitationResponse(
+        sentences=[
+            CitedSentence(
+                text="I cannot answer from the documents provided.",
+                source_ids=["c-1"],
+            ),
+            CitedSentence(text="Uncited text.", source_ids=[]),
+        ]
+    )
+    res_refusal = verify_citations(
+        refusal_only, ret, ctx, task="lookup", drop_policy="keep_supported"
+    )
+    assert res_refusal.abstained is True
+    assert res_refusal.abstain_reason_type == AbstainReason.CITATION_DROP.value
+
+    deps = AgentDeps(auth_ctx=ctx, mcp_client=object(), settings=Settings(_env_file=None))
+    fin_out = await finalize_node(
+        {
+            "question": "What happened?",
+            "abstained": True,
+            "abstain_reason": "evidence_below_threshold (0.010 < 0.200)",
+            "retrieved": ret,
+            "flags": {"citation_support_ratio": 0.0},
+        },
+        {"configurable": {"deps": deps}},
+    )
+    assert fin_out["flags"]["abstain_reason_type"] == "below_threshold"
+    assert fin_out["flags"]["confidence_features"]["top_rerank_prob"] == pytest.approx(0.1824)
+    assert fin_out["flags"]["confidence_features"]["top_rerank_logit"] == pytest.approx(-1.5)

@@ -109,6 +109,7 @@ class QueryResponse(BaseModel):
     answer: dict[str, Any]
     abstained: bool
     abstain_reason: str
+    abstain_reason_type: str = ""
     data_as_of: str
     stale_warning: bool = False
     stale_reason: str | None = None
@@ -592,6 +593,7 @@ def create_app(
                 answer=answer_dict,
                 abstained=bool(result.get("abstained", False)),
                 abstain_reason=str(result.get("abstain_reason", "")),
+                abstain_reason_type=str((result.get("flags") or {}).get("abstain_reason_type", "")),
                 data_as_of=str(result.get("data_as_of", "")),
                 stale_warning=bool(answer_dict.get("stale_warning", False)),
                 stale_reason=answer_dict.get("stale_reason"),

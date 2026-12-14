@@ -544,7 +544,19 @@ async def _run_v03(
                     ],
                     cited_chunk_ids=cited_ids,
                     abstained=abstained,
+                    abstain_reason=str(payload.get("abstain_reason") or ""),
+                    abstain_reason_type=str(
+                        payload.get("abstain_reason_type")
+                        or (payload.get("flags") or {}).get("abstain_reason_type")
+                        or ""
+                    ),
                     answer_text=redact_canaries(answer_text),
+                    confidence_features={
+                        str(k): float(v)
+                        for k, v in (
+                            (payload.get("flags") or {}).get("confidence_features") or {}
+                        ).items()
+                    },
                     recall_at_5=r5,
                     hit_at_5=h5,
                     mrr_at_10=mrr10,

@@ -53,6 +53,7 @@ def build_canonical_config(settings: Settings) -> dict[str, Any]:
             if settings.abstain_rerank_threshold is not None
             else None
         ),
+        "citation_drop_policy": settings.citation_drop_policy,
         "semantic_cache_enabled": settings.semantic_cache_enabled,
         "semantic_cache_threshold": float(settings.semantic_cache_threshold),
         "harness_max_context_tokens": settings.harness_max_context_tokens,

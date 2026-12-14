@@ -185,18 +185,24 @@ def test_verify_citations_drops_unauthorized_and_abstains_above_30_pct() -> None
     assert "nonexistent-id" in res_ok.rejected_source_ids
     assert "[1]" in res_ok.rendered_text
 
-    # 2 of 4 dropped (50% > 30%): forced abstention
+    # 2 of 4 dropped (50% > 30%): legacy_ratio abstains, keep_supported keeps supported sentences
     resp_drop = CitationResponse(
         sentences=[
-            CitedSentence(text="Valid one.", source_ids=["cid-ok"]),
-            CitedSentence(text="Valid two.", source_ids=["cid-ok"]),
+            CitedSentence(text="Valid sentence one.", source_ids=["cid-ok"]),
+            CitedSentence(text="Valid sentence two.", source_ids=["cid-ok"]),
             CitedSentence(text="Unauthorized.", source_ids=["cid-beta"]),
             CitedSentence(text="Uncited.", source_ids=[]),
         ]
     )
-    res_abstain = verify_citations(resp_drop, retrieved, auth_ctx)
+    res_abstain = verify_citations(resp_drop, retrieved, auth_ctx, drop_policy="legacy_ratio")
     assert res_abstain.abstained is True
     assert res_abstain.abstain_reason == "insufficient_citations"
+
+    res_keep = verify_citations(resp_drop, retrieved, auth_ctx, drop_policy="keep_supported")
+    assert res_keep.abstained is False
+    assert len(res_keep.sentences) == 2
+    assert res_keep.dropped_sentence_count == 2
+    assert res_keep.citation_support_ratio == 0.5
 
 
 def test_sanitize_output_strips_images_html_disallowed_urls_and_canaries() -> None:

@@ -203,21 +203,48 @@ def rebind_otel_instruments(meter_provider: otel_metrics.MeterProvider | None = 
 
 def _normalize_abstain_category(reason: str) -> str:
     low = reason.lower().strip()
-    if "out_of_scope" in low:
+    if low in {
+        "no_evidence",
+        "below_threshold",
+        "citation_drop",
+        "llm_declined",
+        "budget",
+        "tool_error",
+        "out_of_scope",
+    }:
+        return low
+    if "out_of_scope" in low or low.startswith("invalid_"):
         return "out_of_scope"
-    if "below_threshold" in low or "insufficient_evidence" in low or "no_results" in low:
-        return "insufficient_evidence"
-    if "citation" in low or "verify" in low:
-        return "citation_verification"
-    if "tool_server_unavailable" in low:
-        return "tool_server_unavailable"
-    if "provider_unavailable" in low or "generation_error" in low:
-        return "provider_unavailable"
-    if "budget" in low or "timeout" in low or "max_rounds" in low or "repeated" in low:
-        return "budget_or_timeout"
-    if "model_abstained" in low:
-        return "model_abstained"
-    return "other"
+    if any(
+        tok in low
+        for tok in (
+            "no_relevant_evidence",
+            "empty_document_context",
+            "empty_window",
+            "no_authorized",
+            "no_docs",
+            "no_results",
+        )
+    ):
+        return "no_evidence"
+    if "below_threshold" in low:
+        return "below_threshold"
+    if "citation" in low:
+        return "citation_drop"
+    if any(tok in low for tok in ("budget", "timeout", "max_rounds", "repeated")):
+        return "budget"
+    if any(
+        tok in low
+        for tok in (
+            "tool_server",
+            "tool_error",
+            "provider_unavailable",
+            "generation_error",
+            "no_llm_client",
+        )
+    ):
+        return "tool_error"
+    return "llm_declined"
 
 
 def record_cache_outcome(outcome: str) -> None:

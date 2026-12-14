@@ -19,7 +19,7 @@ from pydantic import BaseModel
 
 from gdelt_intel.agent.checkpoint import highest_evidence_role
 from gdelt_intel.agent.compaction import maybe_compact_thread
-from gdelt_intel.agent.guardrails import verify_citations
+from gdelt_intel.agent.guardrails import classify_abstain_reason, verify_citations
 from gdelt_intel.agent.injection import (
     detect_out_of_scope,
     scan_and_neutralize_chunks,
@@ -1565,12 +1565,17 @@ async def verify_citations_node(state: AgentState, config: RunnableConfig) -> di
         deps.auth_ctx,
         task=task,
         max_date_lag_days=deps.settings.timeline_date_lag_days,
+        drop_policy=deps.settings.citation_drop_policy,
+        question=str(state.get("question", "")),
     )
 
     flags = dict(state.get("flags") or {})
     flags["dropped_sentences"] = verified.dropped_sentence_count
     flags["dropped_timeline_entries"] = verified.dropped_timeline_entries
     flags["rejected_source_ids"] = verified.rejected_source_ids
+    flags["citation_support_ratio"] = verified.citation_support_ratio
+    if verified.abstained and verified.abstain_reason_type:
+        flags["abstain_reason_type"] = verified.abstain_reason_type
 
     await _emit(deps, "STEP_FINISHED", stepName="verify_citations")
     return {
@@ -1738,9 +1743,12 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
     answer = dict(state.get("answer") or {})
     abstained = bool(state.get("abstained", False))
     reason = str(state.get("abstain_reason") or "")
-    if reason in {"no_results_retry", "below_threshold_retry"}:
+    if reason == "no_results_retry":
         abstained = True
-        reason = "insufficient_evidence"
+        reason = "no_relevant_evidence"
+    elif reason == "below_threshold_retry":
+        abstained = True
+        reason = "evidence_below_threshold"
 
     if abstained:
         has_prior_evidence = bool(
@@ -1805,8 +1813,25 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         )
 
     flags = dict(state.get("flags") or {})
+    abstain_reason_type = classify_abstain_reason(reason).value if abstained else ""
+    flags["abstain_reason_type"] = abstain_reason_type
+    search_items_fin = [it for it in retrieved if it.get("source_type") != "gdelt_metrics"]
+    rerank_probs = [float(it.get("rerank_prob", 0.0)) for it in search_items_fin]
+    rerank_logits = [
+        float(it["rerank_score"]) for it in search_items_fin if it.get("rerank_score") is not None
+    ]
+    flags["confidence_features"] = {
+        "top_rerank_prob": round(max(rerank_probs), 6) if rerank_probs else 0.0,
+        "mean_rerank_prob": (
+            round(sum(rerank_probs) / len(rerank_probs), 6) if rerank_probs else 0.0
+        ),
+        "top_rerank_logit": round(max(rerank_logits), 6) if rerank_logits else -50.0,
+        "citation_support_ratio": float(flags.get("citation_support_ratio", 1.0)),
+        "retrieved_count": float(len(retrieved)),
+        "has_metrics": 1.0 if state.get("metrics_results") else 0.0,
+    }
     if abstained:
-        record_abstention(reason)
+        record_abstention(abstain_reason_type or reason)
 
     existing_as_of = str(state.get("data_as_of") or "").strip()
     now_utc = deps.clock.now()

@@ -140,6 +140,7 @@ class Settings(BaseSettings):
     harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
     harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)
     abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    citation_drop_policy: Literal["keep_supported", "legacy_ratio"] = "keep_supported"
     freshness_slo_minutes: int = Field(default=45, ge=1, le=10_080)
     timeline_date_lag_days: int = Field(default=1, ge=0, le=7)
     eval_reference_date: dt.date | None = None

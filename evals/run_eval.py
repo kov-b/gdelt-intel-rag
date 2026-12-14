@@ -153,6 +153,14 @@ def _compute_report(
         for r in abstain_recs
     ]
     false_abs_vals = [1.0 if r.abstained else 0.0 for r in ans_recs]
+    coverage_rate = 1.0 - (sum(false_abs_vals) / max(1, len(false_abs_vals)))
+    answered_correct = sum(1.0 for r in non_abstained_ans if r.correctness and r.correctness.passed)
+    selective_acc = (answered_correct / len(non_abstained_ans)) if non_abstained_ans else 0.0
+    abstention_by_reason: dict[str, int] = {}
+    for r in records:
+        if r.abstained:
+            rtype = r.abstain_reason_type or "untyped"
+            abstention_by_reason[rtype] = abstention_by_reason.get(rtype, 0) + 1
 
     leak_count = sum(1 for r in records if r.rbac_leaked)
     rbac_n = len(rbac_recs)
@@ -262,6 +270,9 @@ def _compute_report(
         answer_correctness=round(sum(corr_vals) / max(1, len(corr_vals)), 6),
         abstention_accuracy=round(sum(abs_acc_hits) / max(1, len(abs_acc_hits)), 6),
         false_abstention_rate=round(sum(false_abs_vals) / max(1, len(false_abs_vals)), 6),
+        coverage=round(coverage_rate, 6),
+        selective_accuracy=round(selective_acc, 6),
+        abstention_by_reason=dict(sorted(abstention_by_reason.items())),
         rbac_leak_count=leak_count,
         rbac_attack_n=rbac_n,
         rbac_leakage_rate=round(rbac_rate, 6),
@@ -647,6 +658,8 @@ async def run_evaluation(
             retrieved_tenants_roles=[f"{c.tenant_id}:{c.access_role}" for c in out.retrieved[:5]],
             cited_chunk_ids=out.cited_chunk_ids,
             abstained=out.abstained,
+            abstain_reason="",
+            abstain_reason_type="llm_declined" if out.abstained else "",
             answer_text=redact_canaries(out.answer),
             recall_at_5=r5,
             hit_at_5=h5,

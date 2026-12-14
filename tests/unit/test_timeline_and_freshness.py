@@ -173,11 +173,20 @@ def test_verify_citations_timeline_sorts_enforces_lag_and_abstains() -> None:
             TimelineEntry(date="2026-12-08", text="Off-date claim.", source_ids=["cid-stale-date"]),
         ]
     )
-    res_abstain = verify_citations(resp, retrieved, ctx, task="timeline", max_date_lag_days=1)
-    # 1 of 3 dropped (33.3% > 30%) -> forced abstention
+    res_abstain = verify_citations(
+        resp, retrieved, ctx, task="timeline", max_date_lag_days=1, drop_policy="legacy_ratio"
+    )
+    # 1 of 3 dropped (33.3% > 30%) -> forced abstention under legacy_ratio
     assert res_abstain.abstained is True
     assert res_abstain.abstain_reason == "insufficient_timeline_citations"
     assert res_abstain.dropped_timeline_entries == 1
+
+    res_keep = verify_citations(
+        resp, retrieved, ctx, task="timeline", max_date_lag_days=1, drop_policy="keep_supported"
+    )
+    assert res_keep.abstained is False
+    assert res_keep.dropped_timeline_entries == 1
+    assert [e.date for e in res_keep.timeline_entries] == ["2026-12-07", "2026-12-09"]
 
     # 2 valid entries within ±1 day lag -> sorted chronologically
     resp_ok = CitationResponse(
