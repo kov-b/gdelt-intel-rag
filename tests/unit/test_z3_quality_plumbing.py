@@ -354,3 +354,81 @@ async def test_z3_a3_typed_abstentions_and_keep_supported_adequacy() -> None:
     assert fin_out["flags"]["abstain_reason_type"] == "below_threshold"
     assert fin_out["flags"]["confidence_features"]["top_rerank_prob"] == pytest.approx(0.1824)
     assert fin_out["flags"]["confidence_features"]["top_rerank_logit"] == pytest.approx(-1.5)
+
+
+@pytest.mark.unit
+async def test_z3_a5_cache_hit_makes_zero_llm_calls(tmp_path: Path) -> None:
+    from gdelt_intel.agent.graph import build_agent_graph
+    from gdelt_intel.cache.semantic_cache import CacheLookupResult, SemanticCacheEntry
+
+    llm_calls = 0
+
+    class _ExplodingLLM:
+        model_name = "no-call-expected"
+
+        async def generate_structured(self, **kwargs: Any) -> tuple[Any, LLMUsage]:
+            nonlocal llm_calls
+            llm_calls += 1
+            raise AssertionError("LLM must never be invoked on cache hit")
+
+    captured_intents: list[dict[str, Any]] = []
+
+    class _FakeSemanticCache:
+        async def lookup(
+            self,
+            *,
+            question: str,
+            intent: dict[str, Any],
+            auth_ctx: RequestAuthContext,
+            pools: Any,
+        ) -> CacheLookupResult:
+            del question, auth_ctx, pools
+            captured_intents.append(dict(intent))
+            return CacheLookupResult(
+                hit=True,
+                partition_key="sc:v1:acme_corp:analyst:2026-12-08..2026-12-08:hash:1",
+                outcome="hit",
+                similarity=0.995,
+                entry=SemanticCacheEntry(
+                    entry_id="e1",
+                    normalized_query="Hamburg port inspections yesterday",
+                    embedding_f16_b64="",
+                    answer={
+                        "sentences": [{"text": "Port inspections active.", "source_ids": ["c1"]}],
+                        "citations": [{"index": 1, "chunk_id": "c1", "source_uri": ""}],
+                        "rendered_text": "Port inspections active. [1]",
+                    },
+                    evidence_chunk_ids=["c1"],
+                    retrieved=[
+                        {
+                            "chunk_id": "c1",
+                            "doc_id": "d1",
+                            "tenant_id": "acme_corp",
+                            "access_role": "analyst",
+                            "event_date": "2026-12-08",
+                        }
+                    ],
+                    data_as_of="2026-12-09T00:00:00Z",
+                    created_at=0.0,
+                ),
+            )
+
+    deps = AgentDeps(
+        auth_ctx=RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="u-hit"),
+        mcp_client=object(),
+        settings=Settings(_env_file=None, fastembed_cache_dir=tmp_path / "no_tok"),
+        pools=object(),
+        llm_client=_ExplodingLLM(),
+        semantic_cache=_FakeSemanticCache(),
+        clock=FixedClock(dt.date(2026, 12, 9)),
+    )
+    graph = build_agent_graph()
+    res = await graph.ainvoke(
+        {"question": "What happened at Hamburg port in Germany yesterday?"},
+        config={"configurable": {"deps": deps}},
+    )
+    assert llm_calls == 0
+    assert res["flags"]["cache_hit"] is True
+    assert captured_intents[0]["date_from"] == "2026-12-08"
+    assert captured_intents[0]["countries"] == ["DE"]
+    assert "hamburg" in captured_intents[0]["entities"]

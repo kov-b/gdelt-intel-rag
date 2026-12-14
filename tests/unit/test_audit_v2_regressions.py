@@ -225,7 +225,6 @@ def test_aud_n1_no_hardcoded_dec_2026_date_literals_in_src() -> None:
 
 
 @pytest.mark.unit
-@pytest.mark.xfail(strict=True, reason="AUD-N8 open")
 def test_aud_n8_cache_lookup_precedes_llm_parse_intent() -> None:
     graph = build_agent_graph()
     edges = {(e.source, e.target) for e in graph.get_graph().edges}

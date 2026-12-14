@@ -18,7 +18,7 @@ from opentelemetry import trace
 from pydantic import BaseModel
 
 from gdelt_intel.agent.checkpoint import highest_evidence_role
-from gdelt_intel.agent.compaction import maybe_compact_thread
+from gdelt_intel.agent.compaction import _extract_entities, maybe_compact_thread
 from gdelt_intel.agent.guardrails import classify_abstain_reason, verify_citations
 from gdelt_intel.agent.injection import (
     detect_out_of_scope,
@@ -450,13 +450,65 @@ def route_after_intent(state: AgentState) -> Literal["refuse", "plan_tools"]:
     return "plan_tools"
 
 
+_CACHE_ENTITY_DICT: tuple[str, ...] = (
+    "nato",
+    "opec",
+    "un",
+    "eu",
+    "imf",
+    "wto",
+    "ofac",
+    "gdelt",
+    "parliament",
+    "navy",
+)
+
+
+def _build_deterministic_cache_intent(
+    question: str,
+    *,
+    history_summary: dict[str, Any] | None = None,
+    recent_turns: list[dict[str, str]] | None = None,
+    reference_date: dt.date | None = None,
+) -> dict[str, Any]:
+    """Build deterministic partition key intent BEFORE LLM `parse_intent` (AUD-N8, Z3.5)."""
+    det = _deterministic_intent(
+        question,
+        history_summary=history_summary,
+        recent_turns=recent_turns,
+        reference_date=reference_date,
+    )
+    low = f" {question.lower()} "
+    entities = [e.lower() for e in _extract_entities(question)]
+    for term in _CACHE_ENTITY_DICT:
+        if f" {term} " in low and term not in entities:
+            entities.append(term)
+    payload = det.model_dump(mode="json")
+    payload["entities"] = sorted(set(entities))[:10]
+    return payload
+
+
 async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
-    """Check the partition-isolated semantic cache before planning MCP tool calls (S7)."""
+    """Check the partition-isolated semantic cache BEFORE `parse_intent` LLM calls (S7, N8)."""
     deps = extract_deps(config)
     await _emit(deps, "STEP_STARTED", stepName="cache_lookup")
     flags = dict(state.get("flags") or {})
 
-    if state.get("abstained") or deps.semantic_cache is None or deps.pools is None:
+    if state.get("abstained"):
+        flags["cache_hit"] = False
+        flags["cache_outcome"] = "bypass_abstained"
+        await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
+        return {"flags": flags}
+
+    cache_intent = _build_deterministic_cache_intent(
+        str(state.get("question", "")),
+        history_summary=state.get("history_summary") or {},
+        recent_turns=list(state.get("recent_turns") or []),
+        reference_date=_effective_ref_date(deps),
+    )
+    flags["cache_key_intent"] = cache_intent
+
+    if deps.semantic_cache is None or deps.pools is None:
         flags["cache_hit"] = False
         flags["cache_outcome"] = "disabled"
         await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
@@ -464,7 +516,7 @@ async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[s
 
     lookup_res = await deps.semantic_cache.lookup(
         question=str(state.get("question", "")),
-        intent=dict(state.get("intent") or {}),
+        intent=cache_intent,
         auth_ctx=deps.auth_ctx,
         pools=deps.pools,
     )
@@ -475,6 +527,7 @@ async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[s
         flags["cache_partition"] = lookup_res.partition_key
         await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
         return {
+            "intent": cache_intent,
             "answer": dict(lookup_res.entry.answer),
             "retrieved": list(lookup_res.entry.retrieved),
             "abstained": False,
@@ -488,8 +541,10 @@ async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[s
     return {"flags": flags}
 
 
-def route_after_cache(state: AgentState) -> Literal["cache_hit", "cache_miss"]:
-    """Route verified cache hits straight to finalize and misses to `plan_tools`."""
+def route_after_cache(state: AgentState) -> Literal["refuse", "cache_hit", "cache_miss"]:
+    """Route abstained requests to refuse, hits straight to finalize, and misses to parse_intent."""
+    if state.get("abstained"):
+        return "refuse"
     flags = state.get("flags") or {}
     if flags.get("cache_hit"):
         return "cache_hit"
@@ -1874,9 +1929,18 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         and not flags.get("cache_hit")
         and not flags.get("canary_redacted")
     ):
+        store_intent = dict(
+            flags.get("cache_key_intent")
+            or _build_deterministic_cache_intent(
+                str(state.get("question", "")),
+                history_summary=state.get("history_summary") or {},
+                recent_turns=list(state.get("recent_turns") or []),
+                reference_date=_effective_ref_date(deps),
+            )
+        )
         stored_partition = await deps.semantic_cache.store(
             question=str(state.get("question", "")),
-            intent=dict(state.get("intent") or {}),
+            intent=store_intent,
             auth_ctx=deps.auth_ctx,
             pools=deps.pools,
             answer=answer,
