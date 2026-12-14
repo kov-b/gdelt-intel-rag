@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import math
 import time
 from collections.abc import Callable
@@ -208,3 +209,44 @@ class TenantTokenBucket:
                 headers={"Retry-After": str(retry_after)},
             )
         return used_fallback
+
+
+class DailyRequestCap:
+    """Global UTC-day request cap backed by Redis `INCR` with in-memory fallback (Z4.3)."""
+
+    def __init__(
+        self,
+        *,
+        redis_client: aioredis.Redis,
+        limit_per_day: int = 0,
+        redis_timeout_sec: float = 0.5,
+    ) -> None:
+        self._redis = redis_client
+        self._limit_per_day = max(0, limit_per_day)
+        self._redis_timeout_sec = redis_timeout_sec
+        self._mem_counts: dict[str, int] = {}
+
+    async def consume(self) -> int:
+        """Consume 1 request against today's cap; returns count (`0` when disabled)."""
+        if self._limit_per_day <= 0:
+            return 0
+        day_key = dt.datetime.now(dt.UTC).date().isoformat()
+        redis_key = f"daily_cap:v1:{day_key}"
+        try:
+            async with asyncio.timeout(self._redis_timeout_sec):
+                count = int(await self._redis.incr(redis_key))
+                if count == 1:
+                    await self._redis.expire(redis_key, 90_000)
+        except (RedisError, TimeoutError, OSError, ValueError, TypeError) as exc:
+            _logger.warning("daily_cap_redis_fallback", error=str(exc))
+            count = self._mem_counts.get(day_key, 0) + 1
+            self._mem_counts[day_key] = count
+
+        if count > self._limit_per_day:
+            record_rate_limit_rejection("api_daily_cap")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Public demo daily request cap reached; retry tomorrow.",
+                headers={"Retry-After": "3600"},
+            )
+        return count

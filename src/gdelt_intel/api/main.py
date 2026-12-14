@@ -31,7 +31,7 @@ from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
 from gdelt_intel.api.admin import router as admin_router
 from gdelt_intel.api.agui_stream import stream_agent_run
-from gdelt_intel.api.rate_limit import ConcurrencyGate, TenantTokenBucket
+from gdelt_intel.api.rate_limit import ConcurrencyGate, DailyRequestCap, TenantTokenBucket
 from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.auth.exchange import exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mint_token
@@ -165,14 +165,27 @@ def get_auth_context(
     """Extract and verify the Bearer JWT exclusively from the Authorization header (S1)."""
     token = _extract_raw_bearer(authorization)
     verifier: TokenVerifier = request.app.state.token_verifier
+    ctx: RequestAuthContext
     try:
-        return verifier.verify(token)
+        ctx = verifier.verify(token)
     except AuthError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    app_cfg: Settings | None = getattr(request.app.state, "settings", None)
+    if (
+        app_cfg is not None
+        and app_cfg.demo_identities_only
+        and ctx.tenant_id not in app_cfg.allowed_demo_tenants
+    ):
+        record_rbac_denial("demo_tenant")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tenant is not enabled in public demo mode.",
+        )
+    return ctx
 
 
 def _write_trace_line(trace_path: Path, payload: dict[str, Any]) -> None:
@@ -354,6 +367,10 @@ def create_app(
             redis_client=redis_client,
             limit_per_min=resolved_tenant_rpm,
         )
+        application.state.daily_cap = DailyRequestCap(
+            redis_client=redis_client,
+            limit_per_day=cfg.api_daily_request_cap,
+        )
         application.state.keepalive_interval_sec = keepalive_interval_sec
         logger.info("api_started", app_env=cfg.app_env)
         try:
@@ -369,10 +386,13 @@ def create_app(
         version="1.1.0",
         lifespan=lifespan,
     )
+    app.state.settings = cfg
     app.state.active_checkpointer = checkpointer
     app.state.compiled_graph = build_agent_graph(checkpointer=checkpointer)
 
     async def _try_acquire_slot(ctx: RequestAuthContext) -> Callable[[], None]:
+        daily_cap: DailyRequestCap = app.state.daily_cap
+        await daily_cap.consume()
         bucket: TenantTokenBucket = app.state.tenant_bucket
         await bucket.consume(ctx.tenant_id)
         gate: ConcurrencyGate = app.state.concurrency_gate
