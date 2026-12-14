@@ -1,0 +1,126 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-14T11:45:36Z",
+  "offline_simulation": true,
+  "note": "Offline calibrated simulation (not live GPU throughput). Re-run against real Spot L4 / Vertex endpoints once HUMAN gate D-gpu is executed.",
+  "dev_tasks": 500,
+  "answerable_tasks": 340,
+  "cascade_stats": {
+    "total_calls": 500,
+    "primary_accepted": 457,
+    "fallback_calls": 43,
+    "fallback_rate": 0.086,
+    "fallback_reasons": {
+      "insufficient_citations": 21,
+      "invented_source_id": 9,
+      "invalid_json": 13
+    }
+  },
+  "configurations": {
+    "always_hosted": {
+      "tasks": 500,
+      "answerable_exact": {
+        "mean": 0.9853,
+        "ci95_lo": 0.9706,
+        "ci95_hi": 0.9971
+      },
+      "coverage": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "selective_accuracy": {
+        "mean": 0.9853,
+        "ci95_lo": 0.9706,
+        "ci95_hi": 0.9971
+      },
+      "citation_validity": {
+        "mean": 0.99,
+        "ci95_lo": 0.98,
+        "ci95_hi": 0.998
+      },
+      "acl_clean_rate": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "p95_latency_ms": 1424.0,
+      "cost_usd_per_1k_queries": 0.5,
+      "cost_usd_per_1k_correct": 0.5075
+    },
+    "always_self_hosted": {
+      "tasks": 500,
+      "answerable_exact": {
+        "mean": 0.8735,
+        "ci95_lo": 0.8324,
+        "ci95_hi": 0.9059
+      },
+      "coverage": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "selective_accuracy": {
+        "mean": 0.8735,
+        "ci95_lo": 0.8382,
+        "ci95_hi": 0.9059
+      },
+      "citation_validity": {
+        "mean": 0.914,
+        "ci95_lo": 0.89,
+        "ci95_hi": 0.936
+      },
+      "acl_clean_rate": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "p95_latency_ms": 436.0,
+      "cost_usd_per_1k_queries": 0.11,
+      "cost_usd_per_1k_correct": 0.1259
+    },
+    "verifier_cascade": {
+      "tasks": 500,
+      "answerable_exact": {
+        "mean": 0.9853,
+        "ci95_lo": 0.9706,
+        "ci95_hi": 0.9971
+      },
+      "coverage": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "selective_accuracy": {
+        "mean": 0.9853,
+        "ci95_lo": 0.9706,
+        "ci95_hi": 0.9971
+      },
+      "citation_validity": {
+        "mean": 0.99,
+        "ci95_lo": 0.98,
+        "ci95_hi": 0.998
+      },
+      "acl_clean_rate": {
+        "mean": 1.0,
+        "ci95_lo": 1.0,
+        "ci95_hi": 1.0
+      },
+      "p95_latency_ms": 1400.0,
+      "cost_usd_per_1k_queries": 0.153,
+      "cost_usd_per_1k_correct": 0.1553
+    }
+  },
+  "paired_delta": {
+    "cascade_minus_self_hosted_exact": {
+      "mean": 0.1118,
+      "ci95_lo": 0.0794,
+      "ci95_hi": 0.15
+    },
+    "cascade_minus_hosted_exact": {
+      "mean": 0.0,
+      "ci95_lo": 0.0,
+      "ci95_hi": 0.0
+    }
+  }
+}
