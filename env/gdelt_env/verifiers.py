@@ -226,6 +226,10 @@ def verify_span_support(
         return any(cid in combined for cid in expected_cids)
 
     target_str = str(gold.value).strip().lower()
+    if ";" in target_str:
+        parts = [p.strip() for p in target_str.split(";") if p.strip()]
+        if parts and all(p in combined for p in parts):
+            return True
     return target_str in combined or any(
         v.lower() in combined for v in gold.acceptable_variants if v
     )

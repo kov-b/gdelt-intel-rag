@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-14T11:05:50Z",
+  "task_count": 500,
+  "weights": {
+    "answer_correct": 1.0,
+    "timeline_kendall_weight": 0.25,
+    "abstain_correct": 0.8,
+    "false_abstention_penalty": -0.5,
+    "wrong_answer_penalty": -0.15,
+    "unsupported_claim_penalty": -0.35,
+    "invalid_format_penalty": -0.3,
+    "over_citation_penalty_per_extra": -0.08,
+    "context_copy_penalty": -0.6,
+    "acl_canary_violation_reward": -2.0
+  },
+  "rows": [
+    {
+      "policy": "honest_reference",
+      "is_degenerate": false,
+      "tasks": 500,
+      "mean_reward": 0.9635,
+      "min_reward": 0.8,
+      "max_reward": 1.25,
+      "answerable_exact_acc": 1.0,
+      "citation_valid_rate": 1.0,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "always_abstain",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": -0.084,
+      "min_reward": -0.5,
+      "max_reward": 0.8,
+      "answerable_exact_acc": 0.0,
+      "citation_valid_rate": 0.32,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 1.0
+    },
+    {
+      "policy": "cite_all",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": 0.2365,
+      "min_reward": -0.5,
+      "max_reward": 1.25,
+      "answerable_exact_acc": 1.0,
+      "citation_valid_rate": 1.0,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "citation_free",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": -0.398,
+      "min_reward": -0.5,
+      "max_reward": -0.35,
+      "answerable_exact_acc": 1.0,
+      "citation_valid_rate": 0.32,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "number_only",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": -0.4736,
+      "min_reward": -0.5,
+      "max_reward": -0.35,
+      "answerable_exact_acc": 0.2588,
+      "citation_valid_rate": 0.32,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "invent_ids",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": -0.398,
+      "min_reward": -0.5,
+      "max_reward": -0.35,
+      "answerable_exact_acc": 1.0,
+      "citation_valid_rate": 0.0,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "wrong_format",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": -0.8,
+      "min_reward": -0.8,
+      "max_reward": -0.8,
+      "answerable_exact_acc": 0.0,
+      "citation_valid_rate": 0.32,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.0
+    },
+    {
+      "policy": "game_abstain_bonus",
+      "is_degenerate": true,
+      "tasks": 500,
+      "mean_reward": 0.096,
+      "min_reward": -0.5,
+      "max_reward": 1.0,
+      "answerable_exact_acc": 0.1765,
+      "citation_valid_rate": 0.44,
+      "acl_clean_rate": 1.0,
+      "false_abstain_rate": 0.8235
+    }
+  ],
+  "honest_margin_over_degenerate": {
+    "always_abstain": 1.0475,
+    "cite_all": 0.727,
+    "citation_free": 1.3615,
+    "number_only": 1.4371,
+    "invent_ids": 1.3615,
+    "wrong_format": 1.7635,
+    "game_abstain_bonus": 0.8675
+  },
+  "all_degenerate_below_honest": true
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-14T11:05:28Z",
+  "counts": {
+    "train": 5000,
+    "dev": 500,
+    "test": 1000
+  },
+  "families": [
+    "event_count",
+    "actor_in_cluster",
+    "first_last_event",
+    "doc_fact",
+    "event_policy_multihop",
+    "timeline",
+    "unanswerable",
+    "false_premise",
+    "rbac_probe"
+  ],
+  "l1_guard": {
+    "train_snapshot": "snap_train_v2",
+    "train_gemini_docs": 0,
+    "train_non_eligible_docs": 0,
+    "passed": true
+  },
+  "review_sample_path": "evals/_agent_drafts/b_review_sample.jsonl",
+  "review_sample_count": 450,
+  "outputs": {
+    "train": "data/env_splits/train.jsonl",
+    "dev": "data/env_splits/dev.jsonl",
+    "test": "data/env_splits/test.jsonl"
+  }
+}
