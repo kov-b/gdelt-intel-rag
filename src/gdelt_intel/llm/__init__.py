@@ -2,13 +2,23 @@
 
 from gdelt_intel.llm.base import LLMClient, LLMUsage
 from gdelt_intel.llm.cache import EvalDiskCache
+from gdelt_intel.llm.cascade import (
+    CascadeDecision,
+    CascadePolicy,
+    CascadeStats,
+    VerifierCascadeLLMClient,
+)
 from gdelt_intel.llm.factory import build_llm_client
 from gdelt_intel.llm.fake import FakeLLM
 from gdelt_intel.llm.gemini import GeminiLLMClient
 from gdelt_intel.llm.ollama import OllamaLLMClient
+from gdelt_intel.llm.openai_compat import OpenAICompatLLMClient
 from gdelt_intel.llm.pricing import ModelPrice, PricingCatalog
 
 __all__ = [
+    "CascadeDecision",
+    "CascadePolicy",
+    "CascadeStats",
     "EvalDiskCache",
     "FakeLLM",
     "GeminiLLMClient",
@@ -16,6 +26,8 @@ __all__ = [
     "LLMUsage",
     "ModelPrice",
     "OllamaLLMClient",
+    "OpenAICompatLLMClient",
     "PricingCatalog",
+    "VerifierCascadeLLMClient",
     "build_llm_client",
 ]

@@ -99,6 +99,17 @@ class Settings(BaseSettings):
     eval_llm_cache: bool = False
     eval_llm_cache_dir: Path = Path(".cache/eval_llm")
 
+    # ---------- Self-Hosted OpenAI-Compat & Cascade Router (D3-D4) ----------
+    self_hosted_base_url: AnyHttpUrl | None = None
+    self_hosted_model: str | None = None
+    self_hosted_api_key: SecretStr | None = None
+    self_hosted_use_iam_id_token: bool = False
+    self_hosted_constrained_decoding: bool = True
+    cascade_fallback_provider: Literal["vertex", "gemini"] = "vertex"
+    cascade_fallback_on_abstain: bool = False
+    cascade_min_citations_when_answered: int = Field(default=1, ge=0, le=10)
+    cascade_max_primary_latency_ms: int = Field(default=4000, ge=100, le=60_000)
+
     # ---------- Retrieval models ----------
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = Field(default=384, ge=64, le=4096)
@@ -188,6 +199,9 @@ class Settings(BaseSettings):
         "gcp_project_id",
         "vertex_project",
         "query_trace_log_path",
+        "self_hosted_base_url",
+        "self_hosted_model",
+        "self_hosted_api_key",
         mode="before",
     )
     @classmethod

@@ -48,6 +48,12 @@ def build_canonical_config(settings: Settings) -> dict[str, Any]:
         "llm_provider": settings.llm_provider,
         "llm_model": settings.llm_model or "",
         "llm_temperature": float(settings.llm_temperature),
+        "self_hosted_model": settings.self_hosted_model or "",
+        "self_hosted_constrained_decoding": settings.self_hosted_constrained_decoding,
+        "cascade_fallback_provider": settings.cascade_fallback_provider,
+        "cascade_fallback_on_abstain": settings.cascade_fallback_on_abstain,
+        "cascade_min_citations_when_answered": settings.cascade_min_citations_when_answered,
+        "cascade_max_primary_latency_ms": settings.cascade_max_primary_latency_ms,
         "abstain_rerank_threshold": (
             float(settings.abstain_rerank_threshold)
             if settings.abstain_rerank_threshold is not None
