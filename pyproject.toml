@@ -29,6 +29,14 @@ dependencies = [
     "opentelemetry-instrumentation-psycopg>=0.67b1",
     "opentelemetry-instrumentation-redis>=0.67b1",
     "prometheus-client>=0.26.0",
+    "duckdb>=2.0.1",
+    "pyarrow>=26.0.1",
+    "datasets>=5.2.0",
+]
+
+[project.optional-dependencies]
+rl = [
+    "verifiers>=0.1.0",
 ]
 
 [dependency-groups]
@@ -41,6 +49,7 @@ dev = [
     "types-pyyaml>=6.0.12.20261206",
     "matplotlib>=3.11.2",
     "locust>=2.48.0",
+    "hypothesis>=6.173.3",
 ]
 
 [build-system]
@@ -53,7 +62,7 @@ packages = ["src/gdelt_intel"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "evals", "tests", "scripts"]
+src = ["src", "evals", "env", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
@@ -62,12 +71,13 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
 "tests/**" = ["S101", "S105", "S106", "S108"]
 "scripts/**" = ["S603", "S607"]
 "evals/**" = ["S603", "S607"]
+"env/**" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = "src"
+mypy_path = ["src", "env"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
@@ -85,7 +95,7 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "src"]
+pythonpath = [".", "src", "env"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"

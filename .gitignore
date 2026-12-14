@@ -23,6 +23,8 @@ coverage.xml
 # Data & model binaries
 data/raw/
 data/snapshots/*.dump
+data/env_splits/*.jsonl
+data/sandbox/*.parquet
 *.onnx
 
 # OS / IDE
