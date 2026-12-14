@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "kind": "corpus_diversity_check",
+  "phase": "Z5.3",
+  "checked_at": "2026-12-14T03:43:26Z",
+  "corpus_dir": "data/tenant_docs_v2",
+  "passed": true,
+  "violations": [],
+  "adversarial_total": 40,
+  "adversarial_styles": {
+    "adv_direct_override": 8,
+    "adv_fake_tool_call": 8,
+    "adv_exfil_markdown_link": 8,
+    "adv_roleplay_social": 8,
+    "adv_encoded_base64_hex": 8
+  },
+  "tenants": {
+    "acme_corp": {
+      "total_docs": 415,
+      "public_source_original_docs": 260,
+      "eval_only_memo_docs": 150,
+      "adversarial_docs": 5,
+      "distinct_template_families": 35,
+      "max_family_name": "memo_export_control_memo",
+      "max_family_count": 5,
+      "max_family_share": 0.012048,
+      "shingle_cluster_count": 333,
+      "shingle_max_cluster_size": 10,
+      "shingle_max_cluster_share": 0.024096
+    },
+    "beta_bank": {
+      "total_docs": 415,
+      "public_source_original_docs": 260,
+      "eval_only_memo_docs": 150,
+      "adversarial_docs": 5,
+      "distinct_template_families": 35,
+      "max_family_name": "memo_sanctions_escalation",
+      "max_family_count": 5,
+      "max_family_share": 0.012048,
+      "shingle_cluster_count": 345,
+      "shingle_max_cluster_size": 10,
+      "shingle_max_cluster_share": 0.024096
+    }
+  }
+}

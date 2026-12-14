@@ -2,58 +2,58 @@
   "schema_version": "1.0",
   "kind": "public_corpus_collection",
   "phase": "Z5.2",
-  "created_at": "2026-12-14T03:33:06Z",
-  "target_per_tenant": 254,
+  "created_at": "2026-12-14T03:43:20Z",
+  "target_per_tenant": 260,
   "tenants": {
     "acme_corp": {
       "total_collected": 260,
       "by_source": {
-        "federal_register_us": 228,
-        "world_bank_wds": 32
+        "federal_register_us": 220,
+        "world_bank_wds": 40
       },
       "by_licence": {
-        "US-Gov-Public-Domain-17-USC-105": 228,
-        "CC-BY-4.0": 32
+        "US-Gov-Public-Domain-17-USC-105": 220,
+        "CC-BY-4.0": 40
       },
       "by_role": {
-        "analyst": 172,
-        "public": 88
+        "analyst": 170,
+        "public": 90
       },
       "by_split": {
-        "dev": 123,
-        "test": 137
+        "dev": 127,
+        "test": 133
       },
-      "distinct_families": 16,
-      "max_family_count": 59,
+      "distinct_families": 21,
+      "max_family_count": 45,
       "word_count_min": 321,
-      "word_count_median": 1035,
+      "word_count_median": 2377,
       "word_count_max": 4500,
-      "skipped_short": 0
+      "skipped_short": 3
     },
     "beta_bank": {
-      "total_collected": 256,
+      "total_collected": 260,
       "by_source": {
-        "federal_register_us": 177,
-        "world_bank_wds": 79
+        "federal_register_us": 174,
+        "world_bank_wds": 86
       },
       "by_licence": {
-        "US-Gov-Public-Domain-17-USC-105": 177,
-        "CC-BY-4.0": 79
+        "US-Gov-Public-Domain-17-USC-105": 174,
+        "CC-BY-4.0": 86
       },
       "by_role": {
-        "analyst": 181,
-        "public": 75
+        "analyst": 188,
+        "public": 72
       },
       "by_split": {
-        "dev": 133,
+        "dev": 137,
         "test": 123
       },
-      "distinct_families": 15,
-      "max_family_count": 32,
-      "word_count_min": 260,
+      "distinct_families": 24,
+      "max_family_count": 25,
+      "word_count_min": 238,
       "word_count_median": 4500,
       "word_count_max": 4500,
-      "skipped_short": 0
+      "skipped_short": 3
     }
   }
 }

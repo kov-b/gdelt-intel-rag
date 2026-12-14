@@ -62,19 +62,27 @@ _EMAIL_SCRUB_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _WS_MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _WS_SPACE_RE = re.compile(r"[ \t]{2,}")
 
+_BOILERPLATE_TITLE_SUBSTRS: tuple[str, ...] = (
+    "agency information collection",
+    "use of foreign-built small passenger",
+    "commercial gauger",
+    "accreditation and approval of",
+    "notice of ofac sanctions action",
+)
+
 _TENANT_FR_AGENCIES: dict[str, tuple[str, ...]] = {
     "acme_corp": (
+        "commerce-department",
         "industry-and-security-bureau",
         "u-s-customs-and-border-protection",
-        "maritime-administration",
-        "trade-representative-office-of-united-states",
-        "international-trade-administration",
+        "transportation-department",
+        "energy-department",
     ),
     "beta_bank": (
-        "foreign-assets-control-office",
+        "treasury-department",
+        "securities-and-exchange-commission",
+        "commodity-futures-trading-commission",
         "financial-crimes-enforcement-network",
-        "comptroller-of-the-currency",
-        "federal-deposit-insurance-corporation",
         "federal-reserve-system",
     ),
 }
@@ -84,11 +92,17 @@ _TENANT_WB_QUERIES: dict[str, tuple[tuple[str, str], ...]] = {
         ("supply chain port maritime trade", "Policy Research Working Paper"),
         ("export controls tariffs logistics customs", "Policy Research Working Paper"),
         ("infrastructure corridor transport port", "Economic and Sector Work"),
+        ("semiconductor manufacturing industrial policy", "Policy Research Working Paper"),
+        ("freight rail container shipping emissions", "Policy Research Working Paper"),
+        ("critical minerals value chain trade", "Economic and Sector Work"),
     ),
     "beta_bank": (
         ("anti-money laundering banking sanctions", "Policy Research Working Paper"),
         ("sovereign debt financial stability bank", "Policy Research Working Paper"),
         ("financial sector assessment credit risk", "Economic and Sector Work"),
+        ("central bank digital currency payment systems", "Policy Research Working Paper"),
+        ("cross-border capital flows FX reserves", "Policy Research Working Paper"),
+        ("bank liquidity stress test systemic risk", "Economic and Sector Work"),
     ),
 }
 
@@ -304,6 +318,7 @@ async def _collect_federal_register_for_tenant(
             list_url = (
                 "https://www.federalregister.gov/api/v1/documents.json"
                 f"?per_page=40&page={page}&conditions%5Bagencies%5D%5B%5D={agency}"
+                "&conditions%5Btype%5D%5B%5D=RULE&conditions%5Btype%5D%5B%5D=PRORULE"
                 "&fields%5B%5D=document_number&fields%5B%5D=title"
                 "&fields%5B%5D=publication_date&fields%5B%5D=type"
                 "&fields%5B%5D=abstract&fields%5B%5D=body_html_url&fields%5B%5D=html_url"
@@ -321,6 +336,11 @@ async def _collect_federal_register_for_tenant(
                 body_url = str(item.get("body_html_url") or "").strip()
                 title = sanitize_public_text(str(item.get("title") or "").strip(), max_words=60)
                 if not doc_num or not body_url or not title:
+                    continue
+                if any(sub in title.lower() for sub in _BOILERPLATE_TITLE_SUBSTRS):
+                    continue
+                fname = f"fr_{agency[:12]}_{doc_num}.md"
+                if (out_dir / fname).is_file():
                     continue
                 body_resp = await throttler.get(body_url)
                 if body_resp is None or body_resp.status_code != 200:
@@ -408,6 +428,9 @@ async def _collect_world_bank_for_tenant(
             raw_title = " ".join(str(item.get("display_title") or "").split())
             title = sanitize_public_text(raw_title, max_words=50)
             if not wb_id or not txt_url or not title:
+                continue
+            fname = f"wb_{wb_id}.md"
+            if (out_dir / fname).is_file():
                 continue
             txt_url_https = (
                 txt_url.replace(
