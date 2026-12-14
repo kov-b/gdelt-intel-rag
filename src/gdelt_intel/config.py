@@ -167,8 +167,15 @@ class Settings(BaseSettings):
     api_max_concurrent_runs: int = Field(default=16, ge=1, le=256)
     api_max_queue_depth: int = Field(default=16, ge=0, le=512)
     api_tenant_rate_limit_per_min: int = Field(default=120, ge=1, le=10_000)
+    api_ip_rate_limit_per_min: int = Field(default=60, ge=1, le=10_000)
+    api_identity_rate_limit_per_min: int = Field(default=60, ge=1, le=10_000)
     api_queue_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
     api_daily_request_cap: int = Field(default=0, ge=0, le=1_000_000)
+    api_daily_spend_limit_usd: float = Field(default=0.0, ge=0.0, le=10_000.0)
+    api_demo_privacy_notice: str = (
+        "Demo environment: do not submit confidential personal data; "
+        "queries are rate-limited and logged in redacted form."
+    )
     demo_identities_only: bool = False
     demo_allowed_tenants: str = "global_public,acme_corp,beta_bank"
 

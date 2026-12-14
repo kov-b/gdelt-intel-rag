@@ -62,7 +62,7 @@ packages = ["src/gdelt_intel"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["src", "evals", "env", "serve", "tests", "scripts"]
+src = ["src", "evals", "env", "serve", "onboarding", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
@@ -73,12 +73,13 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC", "RUF"]
 "evals/**" = ["S603", "S607"]
 "env/**" = ["S603", "S607"]
 "serve/**" = ["S603", "S607"]
+"onboarding/**" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = ["src", "env", "serve"]
+mypy_path = ["src", "env", "serve", "onboarding"]
 warn_unreachable = true
 
 [[tool.mypy.overrides]]
@@ -109,7 +110,7 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "src", "env", "serve"]
+pythonpath = [".", "src", "env", "serve", "onboarding"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"

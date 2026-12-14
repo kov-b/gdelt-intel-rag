@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import html
 import json
 import re
 import uuid
@@ -31,7 +32,14 @@ from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
 from gdelt_intel.api.admin import router as admin_router
 from gdelt_intel.api.agui_stream import stream_agent_run
-from gdelt_intel.api.rate_limit import ConcurrencyGate, DailyRequestCap, TenantTokenBucket
+from gdelt_intel.api.rate_limit import (
+    ConcurrencyGate,
+    DailyRequestCap,
+    DailySpendKillSwitch,
+    ScopedTokenBucket,
+    TenantTokenBucket,
+    extract_client_ip,
+)
 from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.auth.exchange import exchange_api_to_mcp_token
 from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mint_token
@@ -88,6 +96,18 @@ class VersionResponse(BaseModel):
     git_sha: str
     config_hash: str
     config_summary: dict[str, Any]
+
+
+class StatusResponse(BaseModel):
+    """Operational uptime, spend kill-switch state, and user notices returned by GET /status."""
+
+    status: str
+    version: str
+    config_hash: str
+    dependencies: dict[str, str]
+    demo_identities_only: bool
+    spend_kill_switch: dict[str, Any]
+    notices: dict[str, str]
 
 
 class QueryRequest(BaseModel):
@@ -260,6 +280,9 @@ def create_app(
     max_queue_depth: int | None = None,
     queue_timeout_sec: float | None = None,
     tenant_rate_limit_per_min: int | None = None,
+    ip_rate_limit_per_min: int | None = None,
+    identity_rate_limit_per_min: int | None = None,
+    daily_spend_limit_usd: float | None = None,
     keepalive_interval_sec: float = 15.0,
     ui_path: Path | None = None,
 ) -> FastAPI:
@@ -356,6 +379,21 @@ def create_app(
             if tenant_rate_limit_per_min is not None
             else cfg.api_tenant_rate_limit_per_min
         )
+        resolved_ip_rpm = (
+            ip_rate_limit_per_min
+            if ip_rate_limit_per_min is not None
+            else cfg.api_ip_rate_limit_per_min
+        )
+        resolved_identity_rpm = (
+            identity_rate_limit_per_min
+            if identity_rate_limit_per_min is not None
+            else cfg.api_identity_rate_limit_per_min
+        )
+        resolved_daily_spend_usd = (
+            daily_spend_limit_usd
+            if daily_spend_limit_usd is not None
+            else cfg.api_daily_spend_limit_usd
+        )
         application.state.active_runs = 0
         application.state.max_concurrent_runs = resolved_concurrent
         application.state.concurrency_gate = ConcurrencyGate(
@@ -367,9 +405,27 @@ def create_app(
             redis_client=redis_client,
             limit_per_min=resolved_tenant_rpm,
         )
+        application.state.ip_bucket = ScopedTokenBucket(
+            redis_client=redis_client,
+            scope="api_ip",
+            key_prefix="tb_ip:v1",
+            detail="IP request rate limit exceeded.",
+            limit_per_min=resolved_ip_rpm,
+        )
+        application.state.identity_bucket = ScopedTokenBucket(
+            redis_client=redis_client,
+            scope="api_identity",
+            key_prefix="tb_id:v1",
+            detail="Identity request rate limit exceeded.",
+            limit_per_min=resolved_identity_rpm,
+        )
         application.state.daily_cap = DailyRequestCap(
             redis_client=redis_client,
             limit_per_day=cfg.api_daily_request_cap,
+        )
+        application.state.spend_kill_switch = DailySpendKillSwitch(
+            redis_client=redis_client,
+            limit_usd=resolved_daily_spend_usd,
         )
         application.state.keepalive_interval_sec = keepalive_interval_sec
         logger.info("api_started", app_env=cfg.app_env)
@@ -390,9 +446,19 @@ def create_app(
     app.state.active_checkpointer = checkpointer
     app.state.compiled_graph = build_agent_graph(checkpointer=checkpointer)
 
-    async def _try_acquire_slot(ctx: RequestAuthContext) -> Callable[[], None]:
+    async def _try_acquire_slot(
+        ctx: RequestAuthContext,
+        *,
+        client_ip: str = "unknown",
+    ) -> Callable[[], None]:
+        kill_switch: DailySpendKillSwitch = app.state.spend_kill_switch
+        await kill_switch.check_allowed()
         daily_cap: DailyRequestCap = app.state.daily_cap
         await daily_cap.consume()
+        ip_bucket: ScopedTokenBucket = app.state.ip_bucket
+        await ip_bucket.consume(client_ip)
+        identity_bucket: ScopedTokenBucket = app.state.identity_bucket
+        await identity_bucket.consume(f"{ctx.tenant_id}:{ctx.user_id}")
         bucket: TenantTokenBucket = app.state.tenant_bucket
         await bucket.consume(ctx.tenant_id)
         gate: ConcurrencyGate = app.state.concurrency_gate
@@ -538,6 +604,10 @@ def create_app(
                 question=req_body.question,
                 result=dict(result),  # type: ignore[arg-type]
             )
+            spent_usd = float((result.get("budgets") or {}).get("cost_usd", 0.0) or 0.0)
+            kill_switch: DailySpendKillSwitch | None = getattr(app.state, "spend_kill_switch", None)
+            if kill_switch is not None and spent_usd > 0.0:
+                await kill_switch.record_spend(spent_usd)
             return dict(result)  # type: ignore[return-value]
         except (psycopg.Error, psycopg_pool.PoolTimeout, OSError) as exc:
             raise HTTPException(
@@ -583,8 +653,83 @@ def create_app(
             config_summary=build_canonical_config(cfg),
         )
 
+    async def _build_status_payload(request: Request) -> tuple[StatusResponse, int]:
+        pools: DatabasePools = request.app.state.db_pools
+        redis_client: aioredis.Redis = request.app.state.redis
+        pg_status, redis_status = await asyncio.gather(
+            _check_postgres(pools),
+            _check_redis(redis_client),
+        )
+        kill_switch: DailySpendKillSwitch = request.app.state.spend_kill_switch
+        spent_today = await kill_switch.current_spend()
+        spend_snap = kill_switch.status_snapshot(spent_today)
+        deps_ok = pg_status == "ok" and redis_status == "ok"
+        if not deps_ok:
+            state_str = "degraded"
+            code = status.HTTP_503_SERVICE_UNAVAILABLE
+        elif spend_snap["tripped"]:
+            state_str = "spend_capped"
+            code = status.HTTP_503_SERVICE_UNAVAILABLE
+        else:
+            state_str = "ok"
+            code = status.HTTP_200_OK
+        payload = StatusResponse(
+            status=state_str,
+            version=app.version,
+            config_hash=compute_config_hash(cfg),
+            dependencies={"postgres": pg_status, "redis": redis_status},
+            demo_identities_only=cfg.demo_identities_only,
+            spend_kill_switch=spend_snap,
+            notices={
+                "privacy_notice": cfg.api_demo_privacy_notice,
+                "ai_generated_notice": (
+                    "AI-generated summary grounded in retrieved GDELT and authorized documents; "
+                    "verify cited sources before operational decisions."
+                ),
+            },
+        )
+        return payload, code
+
+    @app.get("/status", response_model=StatusResponse)
+    async def status_endpoint(request: Request) -> JSONResponse:
+        payload, code = await _build_status_payload(request)
+        return JSONResponse(status_code=code, content=payload.model_dump())
+
+    @app.get("/status/page", response_class=HTMLResponse)
+    async def status_page(request: Request) -> HTMLResponse:
+        payload, code = await _build_status_payload(request)
+        body = (
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'/>"
+            "<title>GDELT Intel RAG — Service Status</title>"
+            "<style>body{font-family:system-ui,sans-serif;background:#0b1220;color:#eef2ff;"
+            "max-width:760px;margin:40px auto;padding:0 20px;line-height:1.5}"
+            ".card{background:#131c31;border:1px solid #2c3d63;border-radius:10px;padding:18px}"
+            "code{background:#1a2640;padding:2px 6px;border-radius:4px}</style></head><body>"
+            "<h1>GDELT Intel RAG — Status</h1><div class='card'>"
+            f"<p><strong>Status:</strong> <code>{html.escape(payload.status)}</code></p>"
+            f"<p><strong>Version:</strong> <code>{html.escape(payload.version)}</code> "
+            f"(<code>{html.escape(payload.config_hash)}</code>)</p>"
+            f"<p><strong>Dependencies:</strong> PostgreSQL=<code>"
+            f"{html.escape(payload.dependencies['postgres'])}</code>, Redis=<code>"
+            f"{html.escape(payload.dependencies['redis'])}</code></p>"
+            f"<p><strong>Demo Identities Only:</strong> "
+            f"<code>{html.escape(str(payload.demo_identities_only))}</code></p>"
+            f"<p><strong>Spend Kill Switch:</strong> enabled="
+            f"<code>{html.escape(str(payload.spend_kill_switch['enabled']))}</code>, "
+            f"spent_today_usd=<code>{html.escape(str(payload.spend_kill_switch['spent_today_usd']))}"
+            f"</code> / limit=<code>{html.escape(str(payload.spend_kill_switch['limit_usd']))}"
+            "</code></p>"
+            f"<p><strong>Privacy Notice:</strong> "
+            f"{html.escape(payload.notices['privacy_notice'])}</p>"
+            f"<p><strong>AI Content Notice:</strong> "
+            f"{html.escape(payload.notices['ai_generated_notice'])}</p>"
+            "</div></body></html>"
+        )
+        return HTMLResponse(status_code=code, content=body)
+
     @app.post("/query", response_model=QueryResponse)
     async def query_endpoint(
+        request: Request,
         body: QueryRequest,
         ctx: Annotated[RequestAuthContext, Depends(get_auth_context)],
         authorization: Annotated[str | None, Header()] = None,
@@ -597,7 +742,7 @@ def create_app(
         raw_token = _extract_raw_bearer(authorization)
         thread_id = await _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        release = await _try_acquire_slot(ctx)
+        release = await _try_acquire_slot(ctx, client_ip=extract_client_ip(request))
         try:
             result = await _run_agent(
                 req_body=body,
@@ -640,7 +785,7 @@ def create_app(
         raw_token = _extract_raw_bearer(authorization)
         thread_id = await _resolve_thread_id(body, ctx)
         run_id = f"run_{uuid.uuid4().hex[:12]}"
-        release = await _try_acquire_slot(ctx)
+        release = await _try_acquire_slot(ctx, client_ip=extract_client_ip(request))
 
         def _factory(
             sink: Callable[[dict[str, Any]], Coroutine[Any, Any, None]],
