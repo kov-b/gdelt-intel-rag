@@ -500,19 +500,19 @@ async def cache_lookup_node(state: AgentState, config: RunnableConfig) -> dict[s
         await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
         return {"flags": flags}
 
+    if deps.semantic_cache is None or deps.pools is None:
+        flags["cache_hit"] = False
+        flags["cache_outcome"] = "disabled"
+        await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
+        return {"flags": flags}
+
     cache_intent = _build_deterministic_cache_intent(
         str(state.get("question", "")),
         history_summary=state.get("history_summary") or {},
         recent_turns=list(state.get("recent_turns") or []),
         reference_date=_effective_ref_date(deps),
     )
-    flags["cache_key_intent"] = cache_intent
-
-    if deps.semantic_cache is None or deps.pools is None:
-        flags["cache_hit"] = False
-        flags["cache_outcome"] = "disabled"
-        await _emit(deps, "STEP_FINISHED", stepName="cache_lookup")
-        return {"flags": flags}
+    deps.cache_key_intent = cache_intent
 
     lookup_res = await deps.semantic_cache.lookup(
         question=str(state.get("question", "")),
@@ -1930,7 +1930,7 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         and not flags.get("canary_redacted")
     ):
         store_intent = dict(
-            flags.get("cache_key_intent")
+            deps.cache_key_intent
             or _build_deterministic_cache_intent(
                 str(state.get("question", "")),
                 history_summary=state.get("history_summary") or {},
