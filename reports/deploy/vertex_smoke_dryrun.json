@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "kind": "vertex_smoke",
+  "mode": "dry_run_fake_vertex",
+  "checked_at": "2026-12-14T03:04:45Z",
+  "project": "dry-run-project",
+  "location": "us-central1",
+  "model": "gemini-3.5-flash-lite",
+  "response_text": "OK",
+  "input_tokens": 12,
+  "output_tokens": 2,
+  "latency_ms": 0.0,
+  "estimated_cost_usd": 6e-06,
+  "status": "PASS"
+}

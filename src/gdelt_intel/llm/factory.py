@@ -34,6 +34,19 @@ def build_llm_client(
             max_retries=settings.llm_max_retries,
             cache=cache,
         )
+    if provider == "vertex":
+        project = (settings.vertex_project or settings.gcp_project_id or "").strip()
+        location = (settings.vertex_location or settings.gcp_region or "us-central1").strip()
+        return GeminiLLMClient(
+            model=model,
+            temperature=settings.llm_temperature,
+            timeout_sec=settings.llm_timeout_sec,
+            max_retries=settings.llm_max_retries,
+            cache=cache,
+            vertexai=True,
+            project=project,
+            location=location,
+        )
     if provider == "ollama":
         return OllamaLLMClient(
             base_url=str(settings.ollama_base_url),

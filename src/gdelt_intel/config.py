@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     api_max_queue_depth: int = Field(default=16, ge=0, le=512)
     api_tenant_rate_limit_per_min: int = Field(default=120, ge=1, le=10_000)
     api_queue_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
+    api_daily_request_cap: int = Field(default=0, ge=0, le=1_000_000)
+    demo_identities_only: bool = False
+    demo_allowed_tenants: str = "global_public,acme_corp,beta_bank"
 
     # ---------- Telemetry ----------
     otel_service_name: str = "gdelt-intel-api"
@@ -170,6 +173,10 @@ class Settings(BaseSettings):
     enable_bigquery: bool = False
     gcp_project_id: str | None = None
     gcp_region: str = "us-central1"
+    vertex_project: str | None = None
+    vertex_location: str = "us-central1"
+    db_storage_limit_mb: int = Field(default=0, ge=0, le=1_000_000)
+    db_storage_alarm_pct: float = Field(default=80.0, gt=0.0, le=100.0)
     bq_dataset: str = "gdelt_intel"
     bq_max_bytes_billed: int = Field(default=1_000_000_000, ge=1)
 
@@ -179,6 +186,7 @@ class Settings(BaseSettings):
         "judge_model",
         "abstain_rerank_threshold",
         "gcp_project_id",
+        "vertex_project",
         "query_trace_log_path",
         mode="before",
     )
@@ -229,3 +237,8 @@ class Settings(BaseSettings):
     def allowed_mcp_tools(self) -> tuple[str, ...]:
         """Return parsed MCP tool names from comma-separated configuration."""
         return tuple(part.strip() for part in self.mcp_allowed_tools.split(",") if part.strip())
+
+    @property
+    def allowed_demo_tenants(self) -> tuple[str, ...]:
+        """Return allowed tenant IDs when `demo_identities_only` is enabled."""
+        return tuple(part.strip() for part in self.demo_allowed_tenants.split(",") if part.strip())

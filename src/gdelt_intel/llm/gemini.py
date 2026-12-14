@@ -23,30 +23,54 @@ _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
 
 
 class GeminiLLMClient:
-    """Async `google-genai` implementation of `LLMClient` with structured output and retries."""
+    """Async `google-genai` client supporting AI Studio (`gemini`) and Vertex AI (`vertex`)."""
 
     def __init__(
         self,
         *,
-        api_key: str,
+        api_key: str = "",
         model: str,
         temperature: float = 0.0,
         timeout_sec: int = 30,
         max_retries: int = 4,
         cache: EvalDiskCache | None = None,
         client: Any | None = None,
+        vertexai: bool = False,
+        project: str | None = None,
+        location: str | None = None,
     ) -> None:
-        if not api_key.strip():
-            raise ValueError("GEMINI_API_KEY must be non-empty when instantiating GeminiLLMClient")
         self._model = model
+        self._vertexai = vertexai
+        self._cache_model_key = f"vertex:{model}" if vertexai else model
         self._temperature = temperature
         self._timeout_ms = int(timeout_sec * 1000)
         self._max_retries = max_retries
         self._cache = cache or EvalDiskCache(enabled=False)
-        self._client = client or genai.Client(
-            api_key=api_key,
-            http_options=genai_types.HttpOptions(timeout=self._timeout_ms),
-        )
+        if client is not None:
+            self._client = client
+        elif vertexai:
+            proj = (project or "").strip()
+            loc = (location or "").strip()
+            if not proj or not loc:
+                raise ValueError(
+                    "VERTEX_PROJECT (or GCP_PROJECT_ID) and VERTEX_LOCATION must be non-empty "
+                    "when instantiating GeminiLLMClient in Vertex AI mode"
+                )
+            self._client = genai.Client(
+                vertexai=True,
+                project=proj,
+                location=loc,
+                http_options=genai_types.HttpOptions(timeout=self._timeout_ms),
+            )
+        else:
+            if not api_key.strip():
+                raise ValueError(
+                    "GEMINI_API_KEY must be non-empty when instantiating GeminiLLMClient"
+                )
+            self._client = genai.Client(
+                api_key=api_key,
+                http_options=genai_types.HttpOptions(timeout=self._timeout_ms),
+            )
 
     @property
     def model_name(self) -> str:
@@ -116,7 +140,7 @@ class GeminiLLMClient:
         """Generate plain text completion via Gemini async API."""
         temp = self._temperature if temperature is None else temperature
         key = self._cache.build_key(
-            model=self._model,
+            model=self._cache_model_key,
             temperature=temp,
             system_instruction=system_instruction,
             prompt=prompt,
@@ -150,7 +174,7 @@ class GeminiLLMClient:
         temp = self._temperature if temperature is None else temperature
         schema_sig = json.dumps(schema.model_json_schema(), sort_keys=True, separators=(",", ":"))
         key = self._cache.build_key(
-            model=self._model,
+            model=self._cache_model_key,
             temperature=temp,
             system_instruction=system_instruction,
             prompt=prompt,
