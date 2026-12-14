@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import json
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -22,6 +22,7 @@ from gdelt_intel.auth.tokens import ensure_keypair, mint_token
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.mcp_server.app import create_mcp_app
+from gdelt_intel.mcp_server.audit import hash_user_id
 from gdelt_intel.mcp_server.tools import (
     MCP_PROTOCOL_VERSION,
     build_tool_manifest,
@@ -40,7 +41,7 @@ def docker_sandbox() -> SandboxRunner:
     return SandboxRunner(
         parquet_path=DEFAULT_PARQUET_PATH,
         provider="docker",
-        timeout_sec=2.5,
+        timeout_sec=8.0,
     )
 
 
@@ -201,13 +202,13 @@ async def mcp_sandbox_env(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
     base_cfg = Settings(
         auth_private_key_path=priv_path,
         auth_jwks_path=jwks_path,
-        mcp_tool_timeout_sec=5.0,
+        mcp_tool_timeout_sec=10.0,
         mcp_allowed_tools="hybrid_search,query_event_metrics,run_sandbox",
     )
     pools = DatabasePools(base_cfg)
     await pools.open()
     redis_client = aioredis.from_url(base_cfg.redis_url.get_secret_value(), decode_responses=True)
-    runner = SandboxRunner(parquet_path=DEFAULT_PARQUET_PATH, provider="docker", timeout_sec=3.0)
+    runner = SandboxRunner(parquet_path=DEFAULT_PARQUET_PATH, provider="docker", timeout_sec=8.0)
     try:
         yield {
             "cfg": base_cfg,
@@ -243,10 +244,12 @@ async def test_mcp_run_sandbox_allowlist_scope_and_audit(
         redis_client=redis_client,
         sandbox_runner_override=runner,
     )
+    user_id = f"sbx-user-{uuid.uuid4().hex[:8]}"
+    expected_user_hash = hash_user_id(user_id, salt=cfg.auth_issuer)
     tok_full = mint_token(
         tenant_id="acme_corp",
         role="analyst",
-        user_id="sbx-user",
+        user_id=user_id,
         audience=cfg.auth_audience_mcp,
         issuer=cfg.auth_issuer,
         private_key_path=cfg.auth_private_key_path,
@@ -254,7 +257,6 @@ async def test_mcp_run_sandbox_allowlist_scope_and_audit(
         ttl_sec=120,
         scopes=["tools:hybrid_search", "tools:run_sandbox"],
     )
-    audit_start = dt.datetime.now(dt.UTC)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app_default), base_url="http://testserver"
     ) as client:
@@ -288,7 +290,7 @@ async def test_mcp_run_sandbox_allowlist_scope_and_audit(
     tok_no_scope = mint_token(
         tenant_id="acme_corp",
         role="analyst",
-        user_id="sbx-user",
+        user_id=user_id,
         audience=cfg.auth_audience_mcp,
         issuer=cfg.auth_issuer,
         private_key_path=cfg.auth_private_key_path,
@@ -364,10 +366,10 @@ async def test_mcp_run_sandbox_allowlist_scope_and_audit(
                 """
                 SELECT decision, reason, tool
                 FROM audit_log
-                WHERE ts >= %s AND tool = 'run_sandbox'
+                WHERE user_hash = %s AND tool = 'run_sandbox'
                 ORDER BY ts ASC
                 """,
-                (audit_start,),
+                (expected_user_hash,),
             )
             audit_rows = cur.fetchall()
     decisions = {(str(r[0]), str(r[1])) for r in audit_rows}

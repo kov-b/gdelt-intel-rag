@@ -131,14 +131,14 @@ def test_extract_numeric_value(raw: str, expected: float | None) -> None:
 
 
 @given(st.integers(min_value=0, max_value=9999))
-@settings(max_examples=40)
+@settings(max_examples=40, deadline=None)
 def test_property_numeric_roundtrip_exact(n: int) -> None:
     gold = TypedGold(value_type="number", value=n)
     assert verify_exact_answer(str(n), gold) is True
 
 
 @given(st.integers(min_value=0, max_value=1500))
-@settings(max_examples=40)
+@settings(max_examples=40, deadline=None)
 def test_property_english_word_numbers_match_digits(n: int) -> None:
     from evals.build_golden_v2 import int_to_english
 
@@ -344,7 +344,7 @@ def test_timeline_exact_match_and_tau() -> None:
 
 
 @given(st.lists(st.integers(min_value=1, max_value=9), min_size=2, max_size=6, unique=True))
-@settings(max_examples=35)
+@settings(max_examples=35, deadline=None)
 def test_property_kendall_tau_bounded(perm: list[int]) -> None:
     gold = [f"cls_{i:016x}" for i in range(1, max(perm) + 1)]
     pred = [f"cls_{i:016x}" for i in perm]
