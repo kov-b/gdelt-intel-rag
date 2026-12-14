@@ -32,3 +32,8 @@ output "deployer_service_account" {
   description = "Deployer service account email for GitHub Actions (`WIF_SERVICE_ACCOUNT`)."
   value       = google_service_account.deployer.email
 }
+
+output "gpu_serving_internal_url" {
+  description = "Internal-only Cloud Run L4 GPU vLLM URL (empty unless `enable_self_hosted_gpu = true`)."
+  value       = var.enable_self_hosted_gpu ? google_cloud_run_v2_service.gpu_serving[0].uri : ""
+}

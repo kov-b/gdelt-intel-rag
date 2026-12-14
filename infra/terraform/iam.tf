@@ -76,9 +76,9 @@ resource "google_service_account_iam_member" "ingest_self_user" {
   member             = "serviceAccount:${google_service_account.ingest.email}"
 }
 
-# Grant API runtime SA least-privilege Vertex AI inference access when LLM_PROVIDER="vertex".
+# Grant API runtime SA least-privilege Vertex AI inference access when LLM_PROVIDER uses Vertex.
 resource "google_project_iam_member" "api_vertex_user" {
-  count   = var.llm_provider == "vertex" ? 1 : 0
+  count   = contains(["vertex", "cascade"], var.llm_provider) ? 1 : 0
   project = var.project_id
   role    = "roles/aiplatform.user"
   member  = "serviceAccount:${google_service_account.api.email}"

@@ -61,13 +61,13 @@ variable "enable_direct_vpc_egress" {
 }
 
 variable "llm_provider" {
-  description = "Primary LLM backend provider ('vertex' for GCP credit-eligible ADC, or 'gemini' for AI Studio key)."
+  description = "Primary LLM backend provider ('vertex', 'gemini', 'self_hosted', or 'cascade')."
   type        = string
   default     = "vertex"
 
   validation {
-    condition     = contains(["vertex", "gemini"], var.llm_provider)
-    error_message = "llm_provider must be 'vertex' or 'gemini'."
+    condition     = contains(["vertex", "gemini", "self_hosted", "cascade"], var.llm_provider)
+    error_message = "llm_provider must be 'vertex', 'gemini', 'self_hosted', or 'cascade'."
   }
 }
 
@@ -165,4 +165,33 @@ variable "alert_notification_channels" {
   description = "List of Cloud Monitoring notification channel resource names."
   type        = list(string)
   default     = []
+}
+
+variable "enable_self_hosted_gpu" {
+  description = "Opt-in toggle to provision a scale-to-zero Cloud Run L4 GPU serving endpoint (§D3)."
+  type        = bool
+  default     = false
+}
+
+variable "gpu_image_uri" {
+  description = "Immutable container image URI for self-hosted vLLM/SGLang L4 GPU Cloud Run service."
+  type        = string
+  default     = ""
+}
+
+variable "gpu_model_id" {
+  description = "Open-weight model ID served by the self-hosted GPU endpoint."
+  type        = string
+  default     = "Qwen/Qwen3-8B"
+}
+
+variable "gpu_max_instances" {
+  description = "Maximum active Cloud Run L4 GPU instances (min_instance_count is pinned to 0)."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.gpu_max_instances >= 1 && var.gpu_max_instances <= 2
+    error_message = "gpu_max_instances must be between 1 and 2 to cap burst GPU spend."
+  }
 }

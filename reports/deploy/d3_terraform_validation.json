@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-14T11:49:00Z",
+  "scope": "infra/terraform (with gpu_serving.tf D3 scale-to-zero L4 GPU module)",
+  "checks": {
+    "terraform_fmt_check_recursive": {
+      "exit_code": 0
+    },
+    "terraform_validate_json": {
+      "valid": true,
+      "error_count": 0,
+      "warning_count": 0
+    },
+    "tflint": {
+      "exit_code": 0
+    }
+  },
+  "invariants_verified": {
+    "enable_self_hosted_gpu_default": false,
+    "min_instance_count": 0,
+    "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+    "accelerator": "nvidia-l4",
+    "unauthenticated_allUsers_bindings": 0
+  },
+  "passed": true
+}

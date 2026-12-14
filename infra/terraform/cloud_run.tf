@@ -254,6 +254,18 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.llm_provider
       }
       env {
+        name  = "SELF_HOSTED_BASE_URL"
+        value = var.enable_self_hosted_gpu ? google_cloud_run_v2_service.gpu_serving[0].uri : ""
+      }
+      env {
+        name  = "SELF_HOSTED_MODEL"
+        value = var.gpu_model_id
+      }
+      env {
+        name  = "SELF_HOSTED_USE_IAM_ID_TOKEN"
+        value = var.enable_self_hosted_gpu ? "true" : "false"
+      }
+      env {
         name  = "VERTEX_PROJECT"
         value = var.project_id
       }
