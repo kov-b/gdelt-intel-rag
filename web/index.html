@@ -163,7 +163,7 @@
       <div>
         <h1>GDELT Intelligence Agent Console</h1>
         <p class="subtitle">Local Dev UI · Stateless MCP 2026-07-28 + LangGraph Verify-Then-Stream AG-UI</p>
-        <p id="aiNotice" class="subtitle" role="note">AI-generated intelligence summary grounded in retrieved GDELT and authorized tenant sources. Verify citations before acting.</p>
+        <p id="aiNotice" class="subtitle" role="note">AI-generated intelligence summary grounded in retrieved GDELT and authorized tenant sources. Privacy notice: demo identities only; do not enter confidential PII. <a href="/status/page" style="color:var(--accent);">Service Status</a></p>
       </div>
       <span id="statusPill" class="status-pill" aria-live="polite">Idle</span>
     </header>
@@ -205,6 +205,21 @@
         <div id="abstainBanner" class="banner-abstain" role="status"></div>
         <div id="staleBanner" class="banner-abstain" role="status"></div>
         <div id="answerBox" class="answer-box">Submit a question to stream verified citations.</div>
+        <div id="feedbackBar" style="margin-top:12px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button id="thumbUpBtn" type="button" class="secondary" disabled>Thumbs Up</button>
+          <button id="thumbDownBtn" type="button" class="secondary" disabled>Thumbs Down</button>
+          <select id="feedbackReasonSelect" aria-label="Feedback reason category">
+            <option value="accurate">accurate</option>
+            <option value="wrong_fact">wrong_fact</option>
+            <option value="missing_citation">missing_citation</option>
+            <option value="wrong_abstention">wrong_abstention</option>
+            <option value="false_premise">false_premise</option>
+            <option value="acl_concern">acl_concern</option>
+            <option value="too_slow">too_slow</option>
+            <option value="other">other</option>
+          </select>
+          <span id="feedbackStatus" class="subtitle" aria-live="polite"></span>
+        </div>
         <ul id="verifiedTimelineList" class="citations-list" style="margin-top:12px;"></ul>
       </section>
 
@@ -251,6 +266,15 @@
       const rbacSection = document.getElementById("rbacSection");
       const rbacLeft = document.getElementById("rbacLeft");
       const rbacRight = document.getElementById("rbacRight");
+      const thumbUpBtn = document.getElementById("thumbUpBtn");
+      const thumbDownBtn = document.getElementById("thumbDownBtn");
+      const feedbackReasonSelect = document.getElementById("feedbackReasonSelect");
+      const feedbackStatus = document.getElementById("feedbackStatus");
+
+      let activeToken = "";
+      let lastRunId = "";
+      let lastThreadId = "ui-session";
+      let lastQuestion = "";
 
       function clearNode(node) {
         while (node.firstChild) {
@@ -319,6 +343,12 @@
 
         try {
           const token = await mintDevToken(identitySelect.value);
+          activeToken = token;
+          lastQuestion = q;
+          lastRunId = "";
+          thumbUpBtn.disabled = true;
+          thumbDownBtn.disabled = true;
+          feedbackStatus.textContent = "";
           const sessionTag = sessionTagInput ? sessionTagInput.value.trim() : "";
           const resp = await fetch("/stream", {
             method: "POST",
@@ -354,6 +384,8 @@
               if (!dataLine) continue;
               const ev = JSON.parse(dataLine.slice(6));
               if (ev.type === "RUN_STARTED") {
+                lastRunId = String(ev.runId || "");
+                lastThreadId = String(ev.threadId || lastThreadId);
                 addTimelineItem("RUN_STARTED runId=" + String(ev.runId));
               } else if (ev.type === "STEP_STARTED") {
                 addTimelineItem("STEP_STARTED " + String(ev.stepName));
@@ -394,6 +426,10 @@
               } else if (ev.type === "RUN_FINISHED") {
                 addTimelineItem("RUN_FINISHED");
                 statusPill.textContent = "Completed";
+                if (lastRunId && activeToken) {
+                  thumbUpBtn.disabled = false;
+                  thumbDownBtn.disabled = false;
+                }
               } else if (ev.type === "RUN_ERROR") {
                 addTimelineItem("RUN_ERROR " + String(ev.message));
                 statusPill.textContent = "Error";
@@ -447,8 +483,43 @@
         }
       }
 
+      async function submitFeedback(rating) {
+        if (!activeToken || !lastRunId) return;
+        thumbUpBtn.disabled = true;
+        thumbDownBtn.disabled = true;
+        feedbackStatus.textContent = "Submitting feedback...";
+        try {
+          const resp = await fetch("/feedback", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + activeToken,
+            },
+            body: JSON.stringify({
+              run_id: lastRunId,
+              thread_id: lastThreadId,
+              question: lastQuestion,
+              answer_excerpt: (answerBox.textContent || "").slice(0, 500),
+              rating: rating,
+              reason_category: feedbackReasonSelect.value || "other",
+            }),
+          });
+          if (!resp.ok) {
+            throw new Error("HTTP " + String(resp.status));
+          }
+          const saved = await resp.json();
+          feedbackStatus.textContent = "Saved (" + String(saved.rating) + ": " + String(saved.reason_category) + ")";
+        } catch (err) {
+          feedbackStatus.textContent = "Feedback failed: " + String(err);
+          thumbUpBtn.disabled = false;
+          thumbDownBtn.disabled = false;
+        }
+      }
+
       askBtn.addEventListener("click", runStreamQuery);
       rbacDemoBtn.addEventListener("click", runRbacDemo);
+      thumbUpBtn.addEventListener("click", () => submitFeedback("up"));
+      thumbDownBtn.addEventListener("click", () => submitFeedback("down"));
     })();
   </script>
 </body>

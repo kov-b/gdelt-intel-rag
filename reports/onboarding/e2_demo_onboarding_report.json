@@ -1,0 +1,323 @@
+{
+  "tenant_id": "demo_fintech",
+  "display_name": "Demo Fintech Corp",
+  "pii_policy": "redact",
+  "discovered_files": 30,
+  "ingested_docs": 30,
+  "rejected_pii_docs": 0,
+  "redacted_pii_docs": 2,
+  "pii_findings_total": 4,
+  "chunks_created": 0,
+  "role_counts": {
+    "public": 10,
+    "analyst": 10,
+    "restricted": 10
+  },
+  "time_to_first_answer_ms": 114.57,
+  "first_answer_grounded": true,
+  "first_answer_citations": [
+    "54d0b454-50d0-57b1-b51f-cbb91d6474dc"
+  ],
+  "doc_records": [
+    {
+      "doc_key": "73d4f1c125218248",
+      "doc_id": "a49b476a-5ea9-582e-9a4f-c625518b7432",
+      "title": "POL-FT-002 Regional Settlement & Risk Limit (DE)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "6f79953fba859351",
+      "doc_id": "6aec1a11-2311-5911-9509-ebd061d75b0c",
+      "title": "POL-FT-005 Regional Settlement & Risk Limit (JP)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "f30552c1f2c8b62b",
+      "doc_id": "0fa15650-584a-5b09-ac9d-5fd11ac00350",
+      "title": "POL-FT-008 Regional Settlement & Risk Limit [DE] Document POL-FT-008 defines the analyst-tier settlement cap for region DE at 27500 USD per batch with mandatory verification within 20 minutes under au",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "47a53a926f53ee94",
+      "doc_id": "435c52e4-0ee0-52ef-9a85-676c1139f97b",
+      "title": "POL-FT-011 Regional Settlement & Risk Limit (JP)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "368d7c82431d3366",
+      "doc_id": "557c71db-d162-51a6-ad63-9b1aa5943aff",
+      "title": "POL-FT-014 Regional Settlement & Risk Limit (DE)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "d2f52faeffc7ba76",
+      "doc_id": "d1a4903d-08da-535f-b614-ff3eb7de1304",
+      "title": "POL-FT-017 Regional Settlement & Risk Limit (JP)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "6f64d6e8005e70e5",
+      "doc_id": "2cbfb608-4061-549f-bb22-9df9332fde16",
+      "title": "POL-FT-020 Regional Settlement & Risk Limit [DE] Document POL-FT-020 defines the analyst-tier settlement cap for region DE at 57500 USD per batch with mandatory verification within 20 minutes under au",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "d61e5e339854180b",
+      "doc_id": "2c5c6b3c-ced9-5ebb-a23a-f3f0b56863b6",
+      "title": "POL-FT-023 Regional Settlement & Risk Limit (JP)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "f349cf9868fd22cf",
+      "doc_id": "3dc4ffe5-74da-5edc-a7fc-eea2983303f5",
+      "title": "POL-FT-026 Regional Settlement & Risk Limit (DE)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "66d3a9d8c5396267",
+      "doc_id": "8de3e3f7-6b31-5099-99c7-c7daa5a70763",
+      "title": "POL-FT-029 Regional Settlement & Risk Limit (JP)",
+      "access_role": "analyst",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "8ec767ce7503801f",
+      "doc_id": "78b7b813-c30d-5a2f-bbf4-26ca4e9654c4",
+      "title": "POL-FT-001 Regional Settlement & Risk Limit (US)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "0e7b98a26e2f8274",
+      "doc_id": "6b61807a-c61d-57ae-9676-b590914560ef",
+      "title": "POL-FT-004 Regional Settlement & Risk Limit [GB] Document POL-FT-004 defines the public-tier settlement cap for region GB at 17500 USD per batch with mandatory verification within 30 minutes under aud",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "ca331f9e149c757c",
+      "doc_id": "291c0c2b-035c-5919-8c49-f6bd51d054d4",
+      "title": "POL-FT-007 Regional Settlement & Risk Limit (US)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "375a3815e81aca8f",
+      "doc_id": "459647c8-7a63-5a7a-bb67-2e3c2eaf8be5",
+      "title": "POL-FT-010 Regional Settlement & Risk Limit (GB)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "d154b488b54b20a2",
+      "doc_id": "a90be299-f969-5e74-805a-307b361ed0c3",
+      "title": "POL-FT-013 Regional Settlement & Risk Limit (US)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "d39bbed873a8cf0d",
+      "doc_id": "1eb3022a-227f-5a44-b291-b4c611d15683",
+      "title": "POL-FT-016 Regional Settlement & Risk Limit [GB] Document POL-FT-016 defines the public-tier settlement cap for region GB at 47500 USD per batch with mandatory verification within 30 minutes under aud",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "8b7ce6df05fc849f",
+      "doc_id": "f6422eda-6232-5478-91db-e2f5e2712337",
+      "title": "POL-FT-019 Regional Settlement & Risk Limit (US)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "5aecdaaeffc9a6f0",
+      "doc_id": "ed5bbcdc-672c-55be-adeb-185e61be8dd3",
+      "title": "POL-FT-022 Regional Settlement & Risk Limit (GB)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "a3459f8dfa45155e",
+      "doc_id": "e6c65997-132d-5f1f-a446-8f605114fb5c",
+      "title": "POL-FT-025 Regional Settlement & Risk Limit (US)",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "682f177bc1d297c0",
+      "doc_id": "af59934a-45f4-5631-9fc1-30838268ae23",
+      "title": "POL-FT-028 Regional Settlement & Risk Limit [GB] Document POL-FT-028 defines the public-tier settlement cap for region GB at 77500 USD per batch with mandatory verification within 30 minutes under aud",
+      "access_role": "public",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "3b019d95bb20417f",
+      "doc_id": "6e1466e2-d12d-5e25-94dd-63803815433d",
+      "title": "POL-FT-003 Regional Settlement & Risk Limit (SG)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 2,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "4f6c496e6e0e7f6a",
+      "doc_id": "785436f4-049b-5dec-89a6-c392f76cdef0",
+      "title": "POL-FT-006 Regional Settlement & Risk Limit (CA)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "0a5a4c91c99de90b",
+      "doc_id": "e1e4175b-49f7-51f6-9812-50e01fc995e3",
+      "title": "POL-FT-009 Regional Settlement & Risk Limit (SG)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "4565c3e4e0439957",
+      "doc_id": "d96313cb-3882-5177-9753-3ca666bb6cbe",
+      "title": "POL-FT-012 Regional Settlement & Risk Limit [CA] Document POL-FT-012 defines the restricted-tier settlement cap for region CA at 37500 USD per batch with mandatory verification within 40 minutes under",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "80321a2b7a77f65f",
+      "doc_id": "f4e15b91-f73c-5975-b952-7663e3ab1f94",
+      "title": "POL-FT-015 Regional Settlement & Risk Limit (SG)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "ffca4b4c9b059bc7",
+      "doc_id": "460593b0-e3c1-525f-bc51-4284ce575fa5",
+      "title": "POL-FT-018 Regional Settlement & Risk Limit (CA)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 2,
+      "media_type": "text/html"
+    },
+    {
+      "doc_key": "80796f10f91a70e1",
+      "doc_id": "28650177-da56-5335-8e78-7ced9c4171a3",
+      "title": "POL-FT-021 Regional Settlement & Risk Limit (SG)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/markdown"
+    },
+    {
+      "doc_key": "8c0667a40be51350",
+      "doc_id": "2285ca3b-5e89-504a-82fb-a41d1840a9cf",
+      "title": "POL-FT-024 Regional Settlement & Risk Limit [CA] Document POL-FT-024 defines the restricted-tier settlement cap for region CA at 67500 USD per batch with mandatory verification within 40 minutes under",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/pdf"
+    },
+    {
+      "doc_key": "1e3ebe2c692452c0",
+      "doc_id": "a9a1a17f-141f-5435-a8f8-c1b8e74b82a8",
+      "title": "POL-FT-027 Regional Settlement & Risk Limit (SG)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    },
+    {
+      "doc_key": "f4f0fa568b8ed4ea",
+      "doc_id": "69c4c649-f75d-5261-bbfa-cf0415cab9c4",
+      "title": "POL-FT-030 Regional Settlement & Risk Limit (CA)",
+      "access_role": "restricted",
+      "status": "ingested",
+      "chunks": 0,
+      "pii_count": 0,
+      "media_type": "text/html"
+    }
+  ]
+}

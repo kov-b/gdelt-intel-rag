@@ -87,6 +87,13 @@ PROM_RATE_LIMIT_REJECTIONS = Counter(
     registry=METRICS_REGISTRY,
 )
 
+PROM_FEEDBACK_EVENTS = Counter(
+    "gdelt_feedback_events_total",
+    "Tenant user feedback submissions grouped by rating and reason category.",
+    ["rating", "reason_category"],
+    registry=METRICS_REGISTRY,
+)
+
 
 def _meter(meter_provider: otel_metrics.MeterProvider | None = None) -> otel_metrics.Meter:
     if meter_provider is not None:
@@ -351,6 +358,11 @@ def record_mcp_server_duration(
         max(0.0, duration_sec),
         {"mcp.method.name": method, "gen_ai.tool.name": tname, "decision": decision},
     )
+
+
+def record_feedback_event(rating: str, reason_category: str) -> None:
+    """Record a low-cardinality Prometheus counter for submitted user feedback (§E4)."""
+    PROM_FEEDBACK_EVENTS.labels(rating, reason_category).inc()
 
 
 def render_prometheus_metrics() -> bytes:

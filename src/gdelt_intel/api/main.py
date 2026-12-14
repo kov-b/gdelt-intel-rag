@@ -32,6 +32,9 @@ from gdelt_intel.agent.graph import build_agent_graph
 from gdelt_intel.agent.state import AgentDeps, AgentState
 from gdelt_intel.api.admin import router as admin_router
 from gdelt_intel.api.agui_stream import stream_agent_run
+from gdelt_intel.api.dependencies import extract_raw_bearer as _extract_raw_bearer
+from gdelt_intel.api.dependencies import get_auth_context
+from gdelt_intel.api.feedback import router as feedback_router
 from gdelt_intel.api.rate_limit import (
     ConcurrencyGate,
     DailyRequestCap,
@@ -42,7 +45,7 @@ from gdelt_intel.api.rate_limit import (
 )
 from gdelt_intel.auth.context import RequestAuthContext, Role
 from gdelt_intel.auth.exchange import exchange_api_to_mcp_token
-from gdelt_intel.auth.tokens import AuthError, TokenVerifier, ensure_keypair, mint_token
+from gdelt_intel.auth.tokens import TokenVerifier, ensure_keypair, mint_token
 from gdelt_intel.cache.semantic_cache import SemanticCache
 from gdelt_intel.clock import FixedClock, SystemClock
 from gdelt_intel.config import Settings
@@ -168,44 +171,7 @@ async def _check_redis(redis_client: aioredis.Redis) -> str:
         return "unavailable"
 
 
-def _extract_raw_bearer(authorization: str | None) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid Bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return authorization.removeprefix("Bearer ").strip()
-
-
-def get_auth_context(
-    request: Request,
-    authorization: Annotated[str | None, Header()] = None,
-) -> RequestAuthContext:
-    """Extract and verify the Bearer JWT exclusively from the Authorization header (S1)."""
-    token = _extract_raw_bearer(authorization)
-    verifier: TokenVerifier = request.app.state.token_verifier
-    ctx: RequestAuthContext
-    try:
-        ctx = verifier.verify(token)
-    except AuthError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Unauthorized",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-    app_cfg: Settings | None = getattr(request.app.state, "settings", None)
-    if (
-        app_cfg is not None
-        and app_cfg.demo_identities_only
-        and ctx.tenant_id not in app_cfg.allowed_demo_tenants
-    ):
-        record_rbac_denial("demo_tenant")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tenant is not enabled in public demo mode.",
-        )
-    return ctx
+# `_extract_raw_bearer` and `get_auth_context` are imported from `gdelt_intel.api.dependencies`.
 
 
 def _write_trace_line(trace_path: Path, payload: dict[str, Any]) -> None:
@@ -852,6 +818,7 @@ def create_app(
             )
 
     app.include_router(admin_router)
+    app.include_router(feedback_router)
     return app
 
 

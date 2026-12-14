@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "tenant_id": "demo_fintech",
+  "synthetic_demo_only": true,
+  "seeded_feedback_count": 3,
+  "rls_isolation_verified": {
+    "demo_fintech_visible_rows": 3,
+    "cross_tenant_acme_visible_rows": 0
+  },
+  "triaged_regressions_count": 2,
+  "exported_regression_cases_count": 2,
+  "exported_regression_path": "evals/datasets/feedback_regressions.jsonl"
+}
