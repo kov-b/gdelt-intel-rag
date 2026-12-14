@@ -10,6 +10,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from gdelt_intel.config import Settings
+
 _SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG]?B)\s*$", re.IGNORECASE)
 _UNIT_MB = {"B": 1 / (1024 * 1024), "KB": 1 / 1024, "MB": 1.0, "GB": 1024.0}
 
@@ -27,8 +29,14 @@ def _parse_size_mb(raw: str) -> float:
     return val * _UNIT_MB.get(unit, 0.0)
 
 
-def collect_image_report(image: str) -> dict[str, Any]:
+def collect_image_report(
+    image: str,
+    *,
+    reranker_model: str | None = None,
+    phase: str = "Z2",
+) -> dict[str, Any]:
     """Inspect Docker image sizes, non-root UID, zero PyTorch/CUDA, and offline models."""
+    active_reranker = reranker_model or Settings().reranker_model
     inspect_raw = json.loads(_run(["docker", "image", "inspect", image]))[0]
     containerd_disk_usage_bytes = int(inspect_raw["Size"])
 
@@ -105,7 +113,8 @@ def collect_image_report(image: str) -> dict[str, Any]:
                 "from fastembed.rerank.cross_encoder import TextCrossEncoder; "
                 "e = list(TextEmbedding(model_name='BAAI/bge-small-en-v1.5', "
                 "cache_dir='/opt/fastembed_cache').embed(['probe'])); "
-                "r = list(TextCrossEncoder(model_name='BAAI/bge-reranker-base', "
+                "r = list(TextCrossEncoder("
+                f"model_name={active_reranker!r}, "
                 "cache_dir='/opt/fastembed_cache').rerank('probe', ['doc'])); "
                 "assert len(e[0]) == 384 and len(r) == 1; "
                 "print('OFFLINE_MODELS_OK')"
@@ -117,7 +126,8 @@ def collect_image_report(image: str) -> dict[str, Any]:
     return {
         "schema_version": "1.0",
         "kind": "deploy_image",
-        "phase": "P8",
+        "phase": phase,
+        "reranker_model": active_reranker,
         "generated_at": dt.datetime.now(dt.UTC).isoformat(),
         "image": image,
         "image_id": inspect_raw.get("Id", ""),
@@ -138,11 +148,14 @@ def collect_image_report(image: str) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify & record container image metrics.")
     parser.add_argument("--image", default="gdelt-intel-rag:v1.0")
+    parser.add_argument("--reranker-model", default=None)
+    parser.add_argument("--phase", default="Z2")
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
-    payload = collect_image_report(args.image)
+    payload = collect_image_report(args.image, reranker_model=args.reranker_model, phase=args.phase)
     ts_slug = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
-    out_path = Path("reports/deploy") / f"image_{ts_slug}.json"
+    out_path = args.out or (Path("reports/deploy") / f"image_{ts_slug}.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     print(

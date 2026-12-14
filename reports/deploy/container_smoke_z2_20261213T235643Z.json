@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "kind": "deploy_smoke",
+  "phase": "Z2",
+  "generated_at": "2026-12-13T23:57:16Z",
+  "image": "gdelt-intel-rag:v2.0-z2",
+  "runs": 10,
+  "cold_start_sec_samples": [
+    3.379,
+    3.151,
+    3.161,
+    3.131,
+    3.023,
+    3.086,
+    3.108,
+    3.011,
+    3.047,
+    3.043
+  ],
+  "cold_start_p50_sec": 3.097,
+  "cold_start_p95_sec": 3.281,
+  "cold_start_min_sec": 3.011,
+  "cold_start_max_sec": 3.379,
+  "health": {
+    "status": "ok",
+    "dependencies": {
+      "postgres": "ok",
+      "redis": "ok"
+    }
+  },
+  "version_config_hash": "faf477e96dc56047123f68532443e9b390a4eeca3ab4fa014d3fb5a192052b2c",
+  "version_parity_ok": true
+}

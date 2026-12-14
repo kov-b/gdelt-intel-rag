@@ -249,6 +249,7 @@ async def _run_v03(
     secrets: list[Any],
     measure_ttft: bool,
     reference_date: dt.date | None = None,
+    version_tag: str | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -566,11 +567,21 @@ async def _run_v03(
 
             ts = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
             split_tag = "" if split == "test" else f"_{split}"
-            run_id = f"v0.3_harness_mcp{split_tag}__{ts}"
+            slug_prefix = (
+                version_tag.replace("-", "_").replace(".", "_") if False else None
+            )  # unused placeholder
+            del slug_prefix
+            if version_tag:
+                safe_slug = version_tag.replace("-", "_")
+                run_id = f"{safe_slug}{split_tag}__{ts}"
+                pipe_ver = version_tag
+            else:
+                run_id = f"v0.3_harness_mcp{split_tag}__{ts}"
+                pipe_ver = "v0.3"
             per_query_rel = f"evals/results/per_query/{run_id}.jsonl"
             report = _compute_report(
                 run_id=run_id,
-                pipeline_version="v0.3",
+                pipeline_version=pipe_ver,
                 split=split,
                 snapshot_id="snap_20261209",
                 dataset_sha=dataset_sha,
@@ -715,6 +726,8 @@ def main() -> int:
     parser.add_argument("--recheck-judge", action="store_true")
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--reference-date", type=str, default=None)
+    parser.add_argument("--version-tag", type=str, default=None)
+    parser.add_argument("--note", type=str, default=None)
     args = parser.parse_args()
 
     eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
@@ -742,6 +755,7 @@ def main() -> int:
             secrets=secrets,
             measure_ttft=args.measure_ttft,
             reference_date=eval_clock.today(),
+            version_tag=args.version_tag,
         )
     )
 
@@ -753,6 +767,8 @@ def main() -> int:
 
     rep_dict = report.model_dump(mode="json")
     rep_dict["agent_stats"] = agent_stats
+    if args.note:
+        rep_dict["note"] = args.note
     report_path = Path(f"evals/results/{report.run_id}.json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(rep_dict, indent=2) + "\n", encoding="utf-8")

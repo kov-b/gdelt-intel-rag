@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "kind": "parity_check",
+  "checked_at": "2026-12-14T00:01:32Z",
+  "results_file": "evals/results/v2.0_z2_dev__2026-12-14T00-01-18Z.json",
+  "target_url": "local_asgi",
+  "local_config_hash": "faf477e96dc56047123f68532443e9b390a4eeca3ab4fa014d3fb5a192052b2c",
+  "eval_config_hash": "faf477e96dc56047123f68532443e9b390a4eeca3ab4fa014d3fb5a192052b2c",
+  "deployed_config_hash": "faf477e96dc56047123f68532443e9b390a4eeca3ab4fa014d3fb5a192052b2c",
+  "status": "PASS",
+  "diffs": {}
+}
