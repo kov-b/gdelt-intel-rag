@@ -24,7 +24,9 @@ coverage.xml
 data/raw/
 data/snapshots/*.dump
 data/env_splits/*.jsonl
+!data/env_splits/dev.jsonl
 data/sandbox/*.parquet
+!data/sandbox/public_events.parquet
 *.onnx
 
 # OS / IDE
