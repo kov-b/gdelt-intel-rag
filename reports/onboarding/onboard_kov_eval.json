@@ -1,0 +1,75 @@
+{
+  "schema_version": "1.0",
+  "tenant_id": "onboard_kov",
+  "display_name": "Onboard Timing Tenant",
+  "offline_simulation": true,
+  "review_status": "Pending 30-item human review (evals/_agent_drafts/e3_tenant_eval_sample.jsonl)",
+  "total_questions": 40,
+  "answerable_questions": 35,
+  "unanswerable_or_rbac_questions": 5,
+  "expected_monthly_queries": 50000,
+  "configurations": {
+    "always_hosted": {
+      "exact_accuracy": 0.95,
+      "coverage": 1.0,
+      "selective_accuracy": 0.95,
+      "cost_usd_per_1k_queries": 0.5,
+      "monthly_cost_usd": 25.0
+    },
+    "verifier_cascade": {
+      "exact_accuracy": 0.95,
+      "coverage": 1.0,
+      "selective_accuracy": 0.95,
+      "fallback_rate": 0.075,
+      "cost_usd_per_1k_queries": 0.1475,
+      "monthly_cost_usd": 7.38
+    }
+  },
+  "risk_coverage_curve": [
+    {
+      "confidence_threshold": 0.5,
+      "coverage": 1.0,
+      "selective_accuracy": 0.95
+    },
+    {
+      "confidence_threshold": 0.65,
+      "coverage": 1.0,
+      "selective_accuracy": 0.95
+    },
+    {
+      "confidence_threshold": 0.75,
+      "coverage": 0.85,
+      "selective_accuracy": 1.0
+    },
+    {
+      "confidence_threshold": 0.85,
+      "coverage": 0.6,
+      "selective_accuracy": 1.0
+    },
+    {
+      "confidence_threshold": 0.92,
+      "coverage": 0.275,
+      "selective_accuracy": 1.0
+    }
+  ],
+  "failure_examples": [
+    {
+      "question_id": "e3_5b537d25f502",
+      "family": "policy_threshold",
+      "access_role": "analyst",
+      "question": "For IN analyst-tier rule POL-OB-020, what batch settlement USD cap applies?",
+      "expected": "24250 USD",
+      "observed_failure": "false_abstention"
+    },
+    {
+      "question_id": "e3_a0f46bc7d6a9",
+      "family": "sla_minutes",
+      "access_role": "analyst",
+      "question": "How many minutes are permitted for mandatory verification under DE policy POL-OB-032?",
+      "expected": "45 minutes",
+      "observed_failure": "false_abstention"
+    }
+  ],
+  "monthly_savings_usd": 17.62,
+  "recommended_config": "verifier_cascade"
+}

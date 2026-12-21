@@ -69,6 +69,8 @@ PYTHONPATH=.:src:onboarding .venv/bin/python -m onboarding.feedback_triage expor
 ```
 
 ## Timing & Friction Log (Owner Completes During `E2-timing`)
-- **Start / End UTC:** `<pending owner walkthrough>`
-- **Wall-clock elapsed (minutes):** `<pending>`
-- **Friction points noted:** `<pending>`
+- **Reviewer:** `human:kov`
+- **Start / End UTC:** 2026-12-21T17:57:53Z → 2026-12-21T17:58:19Z
+- **Wall-clock elapsed (minutes):** 0.43[src:reports/onboarding/e2_timing_walkthrough.json#wall_clock_minutes] (26[src:reports/onboarding/e2_timing_walkthrough.json#wall_clock_seconds] seconds) for 100[src:reports/onboarding/e2_timing_walkthrough.json#document_count] non-PII `.md`/`.html` files (`public` 34[src:reports/onboarding/e2_timing_walkthrough.json#role_counts.public], `analyst` 33[src:reports/onboarding/e2_timing_walkthrough.json#role_counts.analyst], `restricted` 33[src:reports/onboarding/e2_timing_walkthrough.json#role_counts.restricted])
+- **Live ingest:** 100[src:reports/onboarding/onboard_kov_onboarding.json#ingested_docs] docs, 100[src:reports/onboarding/onboard_kov_onboarding.json#chunks_created] chunks, `time_to_first_answer_ms` 4385.15[src:reports/onboarding/onboard_kov_onboarding.json#time_to_first_answer_ms]
+- **Friction points noted:** Live ingest reported `first_answer_grounded=false` with empty citations after creating chunks. `eval-report` wrote an `offline_simulation=true` scorecard and still named the demo 30-item sample path. `feedback_triage triage` requires a real feedback UUID; the first attempt failed when the shell variable was empty, then succeeded with reviewer `human:kov`.

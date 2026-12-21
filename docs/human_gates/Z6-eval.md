@@ -30,4 +30,5 @@
        --summary-md evals/error_analysis/v2/taxonomy_v2.md
      ```
   3. Update `Status:` below to `done (<YYYY-MM-DD>, <your-id>)` once completed.
+- **Blocker (2026-12-21):** Fresh golden `v2.0.0` DEV per-query output was not generated. `snap_v2` was rebuilt locally from public GDELT at `$0`, but `LLM_MODEL` / `GEMINI_API_KEY` are unset, so `evals.run_eval` stops at `build_llm_client`. There is no `$0` FakeLLM golden-v2 production-config path. Existing `evals/results/per_query/v2.0_z3_dev__2026-12-14T02-50-31Z.jsonl` is an offline v1 DEV run and is not a valid Z6 input. Labels, kappa, and 100-trace coding were therefore not fabricated.
 - **Status:** waiting

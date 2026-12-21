@@ -1,0 +1,1 @@
+{"case_id": "reg_9503baa379d1", "tenant_id": "onboard_kov", "role": "analyst", "question": "What operating cap does POL-OB-002 define?", "expected_behavior": "must_attach_valid_chunk_citations", "reason_category": "missing_citation", "source_feedback_id": "9503baa3-79d1-475a-9c6f-ff748c1ffbcc", "triaged_by": "human:kov"}

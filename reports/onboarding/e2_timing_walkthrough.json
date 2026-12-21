@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "kind": "onboarding_timing",
+  "tenant_id": "onboard_kov",
+  "label_source": "human:kov",
+  "started_at": "2026-12-21T17:57:53Z",
+  "ended_at": "2026-12-21T17:58:19Z",
+  "wall_clock_seconds": 26,
+  "wall_clock_minutes": 0.43,
+  "document_count": 100,
+  "role_counts": {
+    "public": 34,
+    "analyst": 33,
+    "restricted": 33
+  },
+  "dry_run_ingested_docs": 100,
+  "live_ingested_docs": 100,
+  "live_chunks_created": 100,
+  "live_time_to_first_answer_ms": 4385.15,
+  "live_first_answer_grounded": false,
+  "eval_questions": 40,
+  "eval_offline_simulation": true,
+  "feedback_triaged": 1,
+  "friction": [
+    "Live ingest reported first_answer_grounded=false with empty citations even though 100 chunks were created.",
+    "Eval-on-your-data report is offline_simulation=true and still points reviewers at the demo_fintech 30-item sample path.",
+    "feedback_triage requires a real feedback UUID; an empty --feedback-id fails with invalid uuid syntax."
+  ],
+  "dry_run_report": "reports/onboarding/onboard_kov_dryrun.json",
+  "ingest_report": "reports/onboarding/onboard_kov_onboarding.json",
+  "eval_report": "reports/onboarding/onboard_kov_eval.json"
+}

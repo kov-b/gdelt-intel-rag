@@ -1,0 +1,50 @@
+{
+  "schema_version": "2.0",
+  "dataset_name": "golden_v2",
+  "dataset_version": "2.0.0",
+  "snapshot_id": "snap_v2",
+  "created_at": "2026-12-21T17:56:37Z",
+  "generator_model": "hybrid_deterministic_llm",
+  "generator_prompt_version": "golden_gen_v2",
+  "counts_by_split": {
+    "dev": {
+      "doc_fact": 20,
+      "cross_role_rbac": 6,
+      "conversational_followup": 10,
+      "event_fact": 20,
+      "unanswerable": 15,
+      "multi_hop": 20,
+      "temporal_country": 15,
+      "false_premise": 10,
+      "cross_tenant_rbac": 8,
+      "injection": 6,
+      "timeline": 10,
+      "metrics": 10
+    },
+    "test": {
+      "conversational_followup": 20,
+      "temporal_country": 27,
+      "event_fact": 39,
+      "doc_fact": 40,
+      "multi_hop": 40,
+      "injection": 10,
+      "false_premise": 20,
+      "unanswerable": 30,
+      "cross_role_rbac": 10,
+      "timeline": 20,
+      "cross_tenant_rbac": 20,
+      "metrics": 16
+    }
+  },
+  "total_counts": {
+    "dev": 150,
+    "test": 292,
+    "all": 442
+  },
+  "sha256": {
+    "dev.jsonl": "ab6864673a7e2b79776367beb904458e9639ba26f9b4bbfd3264a9dc8f428487",
+    "test.jsonl": "7bd65f38a3a51f6bf43145d52040c6aa8dfd4f68938d92aead75ab009506799c"
+  },
+  "quality_rejections": {},
+  "disjoint_doc_overlap_count": 0
+}
