@@ -6,6 +6,8 @@ import argparse
 import csv
 import datetime as dt
 import json
+import random
+import re
 import uuid
 from pathlib import Path
 from typing import Any
@@ -253,15 +255,141 @@ def export_traces_and_taxonomy(
     return payload
 
 
+def export_blind_error_analysis_v2(
+    per_query_jsonl: Path,
+    out_dir: Path,
+    *,
+    limit: int = 100,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Export blind stratified DEV traces (`traces.md` + empty `coding_sheet.csv`, `H1`)."""
+    raw_lines = [
+        line for line in per_query_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()
+    ]
+    rows = [json.loads(line) for line in raw_lines]
+    failures = [r for r in rows if r.get("exact_correct") is False or r.get("rbac_leaked")]
+    others = [r for r in rows if r not in failures]
+    rng = random.Random(seed)  # noqa: S311
+    rng.shuffle(failures)
+    rng.shuffle(others)
+    selected = (failures + others)[:limit]
+    rng.shuffle(selected)
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    trace_lines = [
+        "# Blind DEV Error-Analysis Traces (v2)",
+        "",
+        "Owner open-codes `first_failure_note`, `axial_group`, and `label_source` "
+        "(`human:<id>`) in `coding_sheet.csv`.",
+        "",
+    ]
+    csv_rows: list[list[str]] = []
+    for idx, rec in enumerate(selected, 1):
+        qid = str(rec.get("qid", f"q_{idx:03d}"))
+        cat = str(rec.get("category", "unknown"))
+        question = redact_canaries(str(rec.get("question", "")))
+        answer = redact_canaries(str(rec.get("answer_text", "")))
+        trace_lines.extend(
+            [
+                f"## {idx}. `{qid}` ({cat})",
+                f"- **Question:** {question}",
+                f"- **Abstained:** `{rec.get('abstained', False)}`",
+                f"- **Answer (redacted):** {answer}",
+                "",
+            ]
+        )
+        csv_rows.append([qid, cat, str(rec.get("abstained", False)), "", "", ""])
+
+    (out_dir / "traces.md").write_text("\n".join(trace_lines), encoding="utf-8")
+    csv_path = out_dir / "coding_sheet.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(
+            [
+                "qid",
+                "category",
+                "abstained",
+                "first_failure_note",
+                "axial_group",
+                "label_source",
+            ]
+        )
+        writer.writerows(csv_rows)
+    return {"exported": len(selected), "out_dir": str(out_dir), "coding_sheet": str(csv_path)}
+
+
+def summarize_human_coding_sheet(csv_path: Path, out_md: Path) -> dict[str, Any]:
+    """Summarize owner-coded axial failure groups while enforcing `human:<id>` provenance."""
+    human_re = re.compile(r"^human:[A-Za-z0-9_.-]+$")
+    counts: dict[str, int] = {}
+    coded = 0
+    with csv_path.open("r", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        for idx, row in enumerate(reader, 2):
+            src = str(row.get("label_source", "")).strip()
+            note = str(row.get("first_failure_note", "")).strip()
+            group = str(row.get("axial_group", "")).strip()
+            if not src and not note and not group:
+                continue
+            if not human_re.match(src):
+                raise ValueError(
+                    f"Row {idx}: coded row requires label_source 'human:<id>', got {src!r}"
+                )
+            key = group or "unassigned"
+            counts[key] = counts.get(key, 0) + 1
+            coded += 1
+
+    if coded == 0:
+        raise ValueError(f"No human-coded rows found in {csv_path}")
+
+    lines = [
+        "# Error Analysis Taxonomy v2 (Human-Coded)",
+        "",
+        f"- **Source CSV:** `{csv_path.name}`",
+        f"- **Total human-coded traces:** {coded}",
+        "",
+        "| Axial Group | Count |",
+        "| --- | ---: |",
+    ]
+    for grp, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+        lines.append(f"| `{grp}` | {cnt} |")
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"coded_traces": coded, "axial_counts": counts, "out_md": str(out_md)}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Export 100 DEV error-analysis traces.")
-    parser.add_argument("--per-query-dev", type=Path, required=True)
+    parser.add_argument("--per-query-dev", type=Path, default=None)
     parser.add_argument("--extra-per-query", type=Path, default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("evals/error_analysis/v0.1"))
     parser.add_argument(
         "--taxonomy-json", type=Path, default=Path("reports/error_analysis/v0.1_taxonomy.json")
     )
+    parser.add_argument("--v2-blind-export", action="store_true")
+    parser.add_argument("--v2-summarize-csv", type=Path, default=None)
+    parser.add_argument(
+        "--summary-md",
+        type=Path,
+        default=Path("evals/error_analysis/v2/taxonomy_v2.md"),
+    )
+    parser.add_argument("--limit", type=int, default=100)
     args = parser.parse_args(argv)
+
+    if args.v2_blind_export:
+        if args.per_query_dev is None:
+            raise ValueError("--per-query-dev is required with --v2-blind-export")
+        rep = export_blind_error_analysis_v2(args.per_query_dev, args.out_dir, limit=args.limit)
+        print(json.dumps(rep, indent=2))
+        return 0
+
+    if args.v2_summarize_csv is not None:
+        rep = summarize_human_coding_sheet(args.v2_summarize_csv, args.summary_md)
+        print(json.dumps(rep, indent=2))
+        return 0
+
+    if args.per_query_dev is None:
+        raise ValueError("--per-query-dev is required")
     res = export_traces_and_taxonomy(
         per_query_path=args.per_query_dev,
         extra_per_query_path=args.extra_per_query,

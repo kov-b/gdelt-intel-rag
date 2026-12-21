@@ -6,9 +6,11 @@ import argparse
 import asyncio
 import datetime as dt
 import json
+import random
 import re
 import sys
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -257,6 +259,214 @@ def run_interactive_labeler(*, labels_path: Path) -> None:
     labels_path.write_text("\n".join(x.model_dump_json() for x in updated) + "\n", encoding="utf-8")
 
 
+def compute_cohens_kappa(pairs: Sequence[tuple[bool, bool]]) -> dict[str, Any]:
+    """Compute observed agreement, chance agreement, and Cohen's kappa for binary pairs."""
+    n = len(pairs)
+    if n == 0:
+        return {"n": 0, "observed_agreement": 0.0, "chance_agreement": 0.0, "kappa": 0.0}
+    agree = sum(1 for a, b in pairs if a == b)
+    po = agree / n
+    a_pos = sum(1 for a, _ in pairs if a) / n
+    b_pos = sum(1 for _, b in pairs if b) / n
+    pe = (a_pos * b_pos) + ((1.0 - a_pos) * (1.0 - b_pos))
+    if abs(1.0 - pe) < 1e-12:
+        kappa = 1.0 if po == 1.0 else 0.0
+    else:
+        kappa = (po - pe) / (1.0 - pe)
+    return {
+        "n": n,
+        "observed_agreement": round(po, 4),
+        "chance_agreement": round(pe, 4),
+        "kappa": round(kappa, 4),
+    }
+
+
+def rogan_gladen_prevalence(observed_pos_rate: float, *, tpr: float, tnr: float) -> float:
+    """Compute Rogan-Gladen prevalence-adjusted estimate clamped into `[0.0, 1.0]`."""
+    obs = min(1.0, max(0.0, float(observed_pos_rate)))
+    denom = float(tpr) + float(tnr) - 1.0
+    if denom <= 0.0:
+        return round(obs, 4)
+    adjusted = (obs + float(tnr) - 1.0) / denom
+    return round(min(1.0, max(0.0, adjusted)), 4)
+
+
+def split_by_qid(
+    items: Sequence[dict[str, Any]],
+    *,
+    tune_fraction: float = 0.5,
+    seed: int = 42,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Partition items into `(tune, held_out)` strictly by `qid` (zero qid overlap)."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        qid = str(item.get("qid", "")).strip()
+        if not qid:
+            raise ValueError("Every judge validation item must include a non-empty 'qid'")
+        grouped.setdefault(qid, []).append(dict(item))
+    qids = sorted(grouped.keys())
+    rng = random.Random(seed)  # noqa: S311
+    rng.shuffle(qids)
+    cut = max(1, min(len(qids) - 1, round(len(qids) * tune_fraction))) if len(qids) > 1 else 1
+    tune_qids = set(qids[:cut])
+    tune: list[dict[str, Any]] = []
+    held_out: list[dict[str, Any]] = []
+    for qid in qids:
+        target = tune if qid in tune_qids else held_out
+        for row in grouped[qid]:
+            row["split_half"] = "tune" if qid in tune_qids else "held_out"
+            target.append(row)
+    return tune, held_out
+
+
+def export_blind_label_batch(
+    records: Sequence[dict[str, Any]],
+    out_path: Path,
+    *,
+    sample_size: int = 150,
+    second_annotator_size: int = 50,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Export blind stratified v2 judge validation batch with empty human-label fields (`H1`)."""
+    rng = random.Random(seed)  # noqa: S311
+    by_cat: dict[str, list[dict[str, Any]]] = {}
+    for rec in records:
+        cat = str(rec.get("category", "general"))
+        by_cat.setdefault(cat, []).append(dict(rec))
+    for bucket in by_cat.values():
+        rng.shuffle(bucket)
+
+    selected: list[dict[str, Any]] = []
+    cats = sorted(by_cat.keys())
+    while len(selected) < sample_size and any(by_cat[c] for c in cats):
+        for c in cats:
+            if by_cat[c] and len(selected) < sample_size:
+                selected.append(by_cat[c].pop())
+
+    tune, held_out = split_by_qid(selected, tune_fraction=0.5, seed=seed)
+    combined = [*tune, *held_out]
+    rng.shuffle(combined)
+    kappa_n = min(second_annotator_size, len(combined))
+
+    out_rows: list[dict[str, Any]] = []
+    for idx, rec in enumerate(combined):
+        out_rows.append(
+            {
+                "label_id": f"lbl_v2_{idx + 1:03d}",
+                "split_half": str(rec["split_half"]),
+                "in_kappa_subset": idx < kappa_n,
+                "qid": str(rec["qid"]),
+                "category": str(rec.get("category", "general")),
+                "question": str(rec.get("question", "")),
+                "context_text": str(rec.get("context_text", "")),
+                "answer_text": str(rec.get("answer_text", "")),
+                "judge_pred": rec.get("judge_pred"),
+                "gold_faithful": None,
+                "reason": "",
+                "label_source": "",
+                "second_gold_faithful": None,
+                "second_label_source": "",
+            }
+        )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in out_rows) + ("\n" if out_rows else ""),
+        encoding="utf-8",
+    )
+    return {
+        "exported": len(out_rows),
+        "tune_count": len(tune),
+        "held_out_count": len(held_out),
+        "kappa_subset_count": kappa_n,
+        "out_path": str(out_path),
+    }
+
+
+def summarize_v2_judge_validation(
+    labeled_jsonl: Path,
+    *,
+    pred_field: str = "judge_pred",
+    observed_pos_rate: float | None = None,
+) -> dict[str, Any]:
+    """Validate human provenance, zero qid overlap, Wilson CIs, Cohen's kappa, and Rogan-Gladen."""
+    human_re = re.compile(r"^human:[A-Za-z0-9_.-]+$")
+    rows = [
+        json.loads(line)
+        for line in labeled_jsonl.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if not rows:
+        raise ValueError(f"Empty judge validation file: {labeled_jsonl}")
+
+    tune_qids: set[str] = set()
+    held_qids: set[str] = set()
+    tune_pairs: list[tuple[bool, bool]] = []
+    held_pairs: list[tuple[bool, bool]] = []
+    kappa_pairs: list[tuple[bool, bool]] = []
+
+    for idx, row in enumerate(rows, 1):
+        src = str(row.get("label_source", "")).strip()
+        if not human_re.match(src):
+            raise ValueError(f"Line {idx}: invalid label_source {src!r}; expected 'human:<id>'")
+        gold = row.get("gold_faithful")
+        pred = row.get(pred_field)
+        if not isinstance(gold, bool) or not isinstance(pred, bool):
+            raise ValueError(f"Line {idx}: gold_faithful and {pred_field} must be booleans")
+        qid = str(row.get("qid", "")).strip()
+        half = str(row.get("split_half", "")).strip()
+        if half == "tune":
+            tune_qids.add(qid)
+            tune_pairs.append((gold, pred))
+        elif half == "held_out":
+            held_qids.add(qid)
+            held_pairs.append((gold, pred))
+        else:
+            raise ValueError(f"Line {idx}: invalid split_half {half!r}")
+
+        sec_src = str(row.get("second_label_source", "")).strip()
+        sec_gold = row.get("second_gold_faithful")
+        if sec_src or sec_gold is not None:
+            if not human_re.match(sec_src) or sec_src == src:
+                raise ValueError(
+                    f"Line {idx}: second_label_source must be a distinct 'human:<id>', "
+                    f"got {sec_src!r}"
+                )
+            if not isinstance(sec_gold, bool):
+                raise ValueError(f"Line {idx}: second_gold_faithful must be a boolean")
+            kappa_pairs.append((gold, sec_gold))
+
+    overlap = sorted(tune_qids & held_qids)
+    if overlap:
+        raise ValueError(f"qid overlap between tune and held_out: {overlap[:5]}")
+
+    tune_metrics = compute_tpr_tnr(tune_pairs)
+    held_metrics = compute_tpr_tnr(held_pairs)
+    kappa = compute_cohens_kappa(kappa_pairs)
+    all_preds = [pred for _, pred in (*tune_pairs, *held_pairs)]
+    obs_rate = (
+        float(observed_pos_rate)
+        if observed_pos_rate is not None
+        else (sum(all_preds) / len(all_preds) if all_preds else 0.0)
+    )
+    rg = rogan_gladen_prevalence(
+        obs_rate, tpr=float(held_metrics["tpr"]), tnr=float(held_metrics["tnr"])
+    )
+    keep_exact_primary = bool(
+        float(held_metrics["tpr"]) < 0.80 or float(held_metrics["tnr"]) < 0.80
+    )
+    return {
+        "schema_version": "2.0",
+        "total_labeled": len(rows),
+        "qid_overlap_count": 0,
+        "tune": tune_metrics,
+        "held_out": held_metrics,
+        "inter_annotator_kappa": kappa,
+        "rogan_gladen_adjusted_pos_rate": rg,
+        "keep_exact_match_primary": keep_exact_primary,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build/label/validate DEV faithfulness judge.")
     parser.add_argument(
@@ -270,7 +480,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--iterations", type=int, default=1)
+    parser.add_argument("--v2-export", action="store_true")
+    parser.add_argument("--v2-summarize", action="store_true")
+    parser.add_argument("--sample-size", type=int, default=150)
+    parser.add_argument("--kappa-size", type=int, default=50)
     args = parser.parse_args(argv)
+
+    if args.v2_export:
+        if args.per_query_dev is None:
+            raise ValueError("--per-query-dev is required with --v2-export")
+        recs = [
+            json.loads(line)
+            for line in args.per_query_dev.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        summary = export_blind_label_batch(
+            recs,
+            args.labels,
+            sample_size=args.sample_size,
+            second_annotator_size=args.kappa_size,
+        )
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    if args.v2_summarize:
+        v2_rep = summarize_v2_judge_validation(args.labels)
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(v2_rep, indent=2) + "\n", encoding="utf-8")
+        print(json.dumps(v2_rep, indent=2))
+        return 0
 
     settings = Settings()
     if args.build_dev_labels:
