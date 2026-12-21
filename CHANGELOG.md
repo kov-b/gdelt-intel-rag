@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.4.0-rc1] - 2026-12-21 (v2.x Core Engineering & Packaging)
+### Added
+- **Phases `Z0`–`Z5` (Self-Audit, Security, Parity, Vertex & Corpus v2):** Resolved `AUDIT_v2.md` findings `A1`–`A9` & `N1`–`N24`; added `0010_threads.sql` (`S14`/`S15` server-issued thread ownership & role-aware history), `config_hash` parity (`/version`), single-locus reranker (`MiniLM-L12`), `317.0 MB` slim OCI image (`UID 10001`), Vertex AI provider, `halfvec(384)` storage (`49.8%` column reduction across `56,825` chunks), `415` diverse docs/tenant (`D1` max family share `1.2%`), `snap_train_v2`/`snap_v2`, and `450` `golden_v2.0.0` blind candidates (`Z5-review`).
+- **Phase `Z6` Tooling:** Added blind `v2` judge labelling CLI (`qid`-disjoint `tune`/`held_out`, Cohen's kappa, Wilson CIs, Rogan-Gladen) and blind `100`-trace open-coding exporter (`evals/label_cli.py`, `evals/export_error_analysis.py`, `docs/human_gates/Z6-eval.md`).
+- **Phase `B` (`env/`):** Packaged `verifiers`-compatible `gdelt_env` (`5,000 / 500 / 1,000` disjoint tasks, `0` Gemini in `train`), deterministic typed verifiers, `7`-policy reward pre-audit, hardened Docker/DuckDB public sandbox (`50,997` rows, `6/6` escape probes contained), and live weekly split `live-202651`.
+- **Phase `C` (`train/`):** Added LoRA GRPO stack (`Qwen/Qwen3-8B`), `L1` training provenance guard (`5,000` tasks verified clean), `C1` SFT rejection filter, `4`-mode reward ablation precheck + SVG curves, `C4` human rollout audit CLI, `C5` paired comparator, `docs/model_card.md`, `ADR-015`, and Spot A100 job scripts (`<= $230` hard cap).
+- **Phase `D` (`serve/`):** Added `OpenAICompatLLMClient`, `VerifierCascadeLLMClient`, prefix-ordered prompting, `xgrammar` constrained schemas, streaming TTFT/ITL/TPOT harness, SVG Pareto charts, offline `DEV` cascade simulation, and opt-in scale-to-zero Cloud Run L4 GPU Terraform (`ADR-016`).
+- **Phase `E` (`onboarding/`):** Added per-IP/identity rate limits, UTC-day spend kill switch (`HTTP 503`), `/status` & `/status/page`, migration `0012_feedback_and_tenants.sql`, MD/TXT/HTML/DOCX/PDF parsers, SSRF-safe `robots.txt` connector, customer "Eval on Your Data" HTML/SVG generator, RLS-enforced feedback loop + triage CLI + regression JSONL (`ADR-017`).
+- **Phase `F` Packaging & Blocking CI (`Z8.4`):** Upgraded `README.md`, `BENCHMARKS.md` (Part I `v2.x` + Part II superseded `v1.x`), `docs/tech_report.md`, `docs/interview_defense.md`, `docs/resume_bullets.md`, `ADR-010` (`Proposed`), and made `provenance_lint.py`, `date_literal_lint.py`, and `claims.py lint --counterweights` blocking in `.github/workflows/ci.yml`.
+- **Pending Human/Cloud Gates:** `Z5-review`, `Z6-eval`, `B-review`, `E-review`, `Z0-cloud`, `Z4-deploy`, `C-gpu`, `D-gpu` remain explicitly `waiting` / `deferred`.
+
 ## [1.1.0] - 2026-12-13 (Phase 9)
 ### Added
 - Dedicated GDELT `timeline` intent (`src/gdelt_intel/agent/{state,guardrails,nodes}.py`): plans `query_event_metrics(group_by="day")` in Round 1 followed by bounded per-day `hybrid_search` bucket sampling in Round 2, round-robin multi-day reranking, `TimelineEntry` generation, deterministic chronological sorting + `±1 day` GDELT UTC lag verification in `verify_citations`, and progressive post-verification AG-UI `CUSTOM` (`name="timeline_entry"`) streaming (`src/gdelt_intel/api/agui_stream.py`, `web/index.html`).

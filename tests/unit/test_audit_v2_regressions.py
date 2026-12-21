@@ -1,7 +1,7 @@
-"""Strict-xfail audit regression tests for docs/AUDIT_v2.md (Z0.2, unit/static suite).
+"""Audit regression tests for docs/AUDIT_v2.md (Z0.2, unit/static suite).
 
-Every test asserts the TARGET FIXED behaviour and is marked ``xfail(strict=True)``.
-Remove the ``xfail`` marker when fixing the corresponding finding in Phases Z1-Z4.
+Every test asserts the TARGET FIXED behaviour discovered in the v2.0 self-audit.
+All strict-xfail markers were removed after fixes landed in Phases Z1-Z4; keep permanently.
 """
 
 from __future__ import annotations

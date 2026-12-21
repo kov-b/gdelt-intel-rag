@@ -19,3 +19,21 @@
 - Engineered an async GDELT `2.0` ingestion pipeline (MD5-verified `15`-min slot ledger, idempotent upserts, CPU ONNX embeddings at 46.75 docs/s) distilling 291,812 raw rows into 2,958 Event Cards with 0.0 missing slots over 72.0 hours.
 - Mapped OWASP LLM Top 10 (`2026`) and Agentic Top 10 (`ASI01–ASI10`) controls across stateless MCP `2026-07-28` and LangGraph safety tests: 32 / 32 MCP security tests and 28 / 28 agent security tests passing.
 - Built a hardened non-root multi-stage container (`UID 10001`, 1,228.8 MB OCI transfer, baked offline ONNX models, 3,151.11 ms `p50` local cold start), Cloud Run-ready Terraform IaC passing `fmt`/`validate`/`tflint`/`trivy`, and automated CI regression gates (`248` v1 tests at 86.14% coverage, `gitleaks`, `trivy`, SBOM, [regression_gate_demo.json](reports/deploy/regression_gate_demo.json)).
+
+
+---
+
+## Verified `v2.x` Engineering Bullets (`v2.4.0-rc1`, Real Local Measurements Only)
+
+### Self-Audit, Parity & Storage (`Z0`–`Z5`)
+- Audited my own `v1.1.0` agentic RAG platform (`docs/AUDIT_v2.md`: `A1`–`A9`, `N1`–`N24`), withdrew autonomous `v1` judge labels (`DEV-006`), locked `22` permanent audit regression tests (all strict-`xfail` markers removed), enforced `config_hash` parity across evaluation and `/version` ([parity_20261214T000132Z.json](reports/parity/parity_20261214T000132Z.json): `PASS`), shrank the hardened OCI container to 317.0 MB (`UID` 10001, zero PyTorch/CUDA), and enabled blocking `date_literal_lint.py`, `provenance_lint.py`, and counterweight CI gates.
+- Passed post-fix adversarial suites (`Z1`): 37 / 37 MCP security tests, 33 / 33 agent security tests, and 0 / 1080 hybrid canary leaks (`95%` upper bound 0.00277); note automated probes do not cover live internet WAF traffic.
+- Replaced templated `v1` documents with 415 docs per demo tenant (260 public-domain/`CC-BY-4.0` + eval-only memos; max family share 0.012048) and migrated embeddings to `halfvec(384)`, cutting vector column bytes by 0.4976 and HNSW index bytes by 0.4285 across 56825 chunks (610.01 MB total DB).
+
+### Research Engineer (`B` + `C` — Pre-GPU Verified)
+- Built a `verifiers`-compatible RL environment over live GDELT (5000 `train` / 500 `dev` / 1000 `test` disjoint tasks, 0 Gemini hits across 5000 `train` tasks, live weekly split `live-202651` with 6322 post-cutoff events), plus a network-isolated Docker/DuckDB sandbox (50997 public rows, 0 canaries, `6/6` escape probes contained).
+- Engineered a LoRA GRPO training & reward-ablation suite (`Qwen/Qwen3-8B`, `L1` guard, `50 + 20` `human:<id>` hacking-audit CLI, paired `TEST` comparator); offline verifier precheck across `n =` 500 `dev` tasks confirmed `full` reward scores strictly above all `7` degenerate policies (`min_honest_margin =` 0.727) while `correctness_only` collapses to 0.0 (GPU training pending `HUMAN gate C-gpu`).
+
+### Inference / Systems (`D`) & Applied AI / FDE (`E`)
+- Implemented an OpenAI-compatible client (`X-Serverless-Authorization`), deterministic verifier-gated `self_hosted -> hosted` cascade router (`CASCADE_ALLOWED_SOURCE_IDS`), streaming TTFT/ITL/TPOT benchmark harness with KV prefix ordering & `xgrammar` constrained schemas, and opt-in scale-to-zero Cloud Run L4 Terraform (0 errors, `min_instance_count =` 0, 0 `allUsers` bindings; live GPU sweeps pending `HUMAN gate D-gpu`).
+- Hardened multi-tenant demos with per-IP/identity rate limits, UTC-day spend kill switch (`HTTP 503`), `/status` & `/status/page`, pure-Python MD/TXT/HTML/DOCX/PDF onboarding kit (synthetic `demo_fintech`: 30 docs ingested, 2 PII docs redacted, 114.57 ms TTFA), and `FORCE RLS` feedback loop (3 own rows vs 0 cross-tenant rows, 2 regressions exported).

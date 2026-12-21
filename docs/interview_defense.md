@@ -90,3 +90,23 @@ A Staff-level defense pack grounded strictly in measured artifacts inside this r
 3. **[40–60 s] Live RBAC Contrast:** Click **RBAC Demo** — `acme_corp / analyst` and `beta_bank / restricted` query the identical prompt simultaneously and receive strictly isolated sources.
 4. **[60–75 s] Grounded Abstention:** Ask about an empty `2025` window -> immediate deterministic abstention with explicit reason (`no_relevant_evidence`), zero fabricated URLs.
 5. **[75–90 s] Proof & Gates:** Point to `BENCHMARKS.md` (`0` leaks across `1,080` canary probes) and CI run blocking merges if an ACL predicate is weakened (`regression_gate_demo.json`).
+
+
+---
+
+## 4. `v2.x` Four-Track Interview Defense (`§12`)
+
+### Shared — Audit & Evaluation Integrity
+- **"Tell me about a time your own metrics were wrong."** My `v1.1.0` eval reported `96%` faithfulness and `1.0` judge TPR/TNR, but an internal line-by-line audit (`docs/AUDIT_v2.md`) caught three fatal flaws: (1) judge labels were autonomous rather than human, (2) `v0.2b` benchmarked an offline reranker while the shipped API/MCP started with `reranker=None`, and (3) tenant docs were templated. I withdrew those claims (`DEV-006`), added `22` regression tests, enforced `config_hash` parity between evals and `GET /version`, built blind human-only CLIs (`Z5`, `Z6`, `C4`), shrank the OCI image from `1.2 GB` to `317.0 MB`, and made `provenance_lint.py` and counterweight lints blocking in CI.
+- **"How do you prevent benchmark contamination?"** Disjoint temporal windows (`snap_train_v2` `2026-10-30..2026-11-12` vs `dev` `2026-11-14..2026-12-03` vs `test` `2026-12-04..2026-12-13`), zero gold `doc_id` overlap, and weekly post-cutoff `live-YYYYWW` splits (`event_date > 2026-12-13` enforced in code).
+
+### Research Engineer (`B` + `C`)
+- **"Why GRPO over PPO or DPO here?"** Tasks have deterministic verifiable rewards (SQL counts, dates, entity IDs, timeline Kendall's tau, citation membership, ACL/canary traps). GRPO eliminates the critic model (halving VRAM on a single A100-80GB), while KL regularization prevents collapse.
+- **"How do you prove your reward isn't gameable before burning GPU money?"** `audit_rewards.py` and `train/grpo_runner.py --dry-run-sim` evaluate `7` degenerate policies across `4` ablation modes on `500` `dev` tasks: `full` keeps `+0.727` margin, whereas `correctness_only` collapses to `0.0` (citation-free and invented-ID answers tie `honest_reference`). Live gradient hacks are still audited post-training via the `50` top + `20` random human rollout workflow (`C4-hacking`).
+
+### Inference / AI Systems (`D`)
+- **"How does the verifier-gated cascade save money without silently lowering accuracy?"** Every request hits the cheap self-hosted OpenAI-compatible endpoint first and passes deterministic checks (`JSON` parse, Pydantic schema, `CASCADE_ALLOWED_SOURCE_IDS` anti-invention, canary scan, minimum citations, latency bound). Only failed outputs fall back to hosted Gemini/Vertex. Live Spot L4/H100 throughput sweeps are staged behind `HUMAN gate D-gpu` (offline sim is clearly flagged as non-measured).
+- **"How do you maximize KV prefix reuse on RAG?"** `serve/prompt_prefix.py` puts an invariant system prompt first and sorts context chunks canonically by `(doc_id, chunk_id)` so vLLM `--enable-prefix-caching` and SGLang RadixAttention share prompt prefixes across queries.
+
+### Applied AI / Forward-Deployed (`E`)
+- **"A customer says answers are wrong in week 1 — what do you do?"** Follow `docs/runbooks/onboard_customer.md`: inspect redacted traces + `GET /admin/tenants/{id}/dashboard`, run `eval_report.py` on their own documents (`30`-item human review sample), check folder-to-role ACL mappings and PII policy, and convert accepted thumbs-down feedback rows into permanent regression tests (`evals/datasets/feedback_regressions.jsonl`) enforced in nightly evals.
