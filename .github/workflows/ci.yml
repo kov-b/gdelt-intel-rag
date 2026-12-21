@@ -95,6 +95,9 @@ jobs:
       - name: Mypy strict check
         run: uv run mypy --strict src evals env serve onboarding train
 
+      - name: Build sandbox image for escape tests
+        run: docker build -t gdelt-intel-sandbox:v2.1 env/sandbox
+
       - name: Pytest with coverage
         run: uv run pytest --cov=gdelt_intel --cov-fail-under=85 -q
 

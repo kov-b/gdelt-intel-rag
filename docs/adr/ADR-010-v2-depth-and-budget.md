@@ -1,42 +1,44 @@
-# ADR-010: v2 Depth Levels and Compute Budget (`Proposed — Pending Owner Sign-Off`)
+# ADR-010: v2 Depth Levels and Compute Budget (`Accepted — $0 Path`)
 
-- **Status:** Proposed (`pending owner sign-off after Z0-cloud & v2.0-base human gates`)
+- **Status:** Accepted (2026-12-21, kov)
 - **Date:** `2026-12-21`
-- **Credit / Quota Status:** `$300` GCP welcome credit deferred under owner `$0` free-plan decision (`docs/human_gates/Z0-cloud.md`); GPU quotas pending owner request.
-- **Credit Expiry Date:** `<owner fills from GCP Billing -> Credits>`
-- **v2.0-base Headline Numbers (`src`-tagged):** Pending owner completion of [`Z5-review`](../human_gates/Z5-review.md) and [`Z6-eval`](../human_gates/Z6-eval.md) (`golden_v2.0.0` + `human:<id>` judge validation).
+- **Credit / Quota Status:** `$0` free-plan path. GCP welcome credit was not activated (`docs/human_gates/Z0-cloud.md` remains deferred). GPU quotas were not requested.
+- **Credit Expiry Date:** `N/A — $0 tier`
+- **v2.0-base Headline Numbers (`src`-tagged):** Golden `v2.0.0` is promoted after [`Z5-review`](../human_gates/Z5-review.md). Fresh `v2` DEV/TEST headline evals remain blocked until a restored `snap_v2` dump and an LLM credential are available for [`Z6-eval`](../human_gates/Z6-eval.md).
+
+## Chosen Path
+
+**`$0` Path.** Skip billable `C-gpu` and `D-gpu` workloads. README / tech-report language for those GPU tracks: `Not run — hardware/budget gated`.
 
 ## Recommended Levels (Per `docs/PROJECT_SPEC_V2.md §4.1–§4.2`)
 
-- **Shared (`Phase B`):** `L1` (code complete at `$0`; waiting on [`B-review`](../human_gates/B-review.md))
-- **Research Engineer (`Phase C`):** `C = L2` (stack & offline precheck complete at `$0`; waiting on [`C-gpu`](../human_gates/C-gpu.md))
-- **Inference / AI Systems (`Phase D`):** `D = L2` (client, cascade, harness & Terraform complete at `$0`; waiting on [`D-gpu`](../human_gates/D-gpu.md))
-- **Applied AI / FDE (`Phase E`):** `E = L2` (hardening, onboarding kit, eval report & RLS feedback complete at `$0`; waiting on [`E-review`](../human_gates/E-review.md))
+- **Shared (`Phase B`):** `L1` (code complete at `$0`; [`B-review`](../human_gates/B-review.md) inspected)
+- **Research Engineer (`Phase C`):** `C = L2` stack remains implemented; `C-gpu` **Not run — hardware/budget gated**
+- **Inference / AI Systems (`Phase D`):** `D = L2` stack remains implemented; `D-gpu` **Not run — hardware/budget gated**
+- **Applied AI / FDE (`Phase E`):** `E = L2` (E2 timing + E3 review done at `$0`; E1 video still needs a local LLM + recording)
 
 ## Budget & Hard-Stop Rules (`§10`)
 
-- **GCP Credit Allocation (target `$215–$300`):**
-  - `Phase B` Vertex evals & live split: `$10–$30`
-  - `Phase C` GRPO `C0` pilot (`<= $5`) + `C2` main + `C3` ablations: **hard stop `$230.00` cumulative**
-  - `Phase D` L4/H100 Spot sweeps + Cloud Run L4 trials: `$25–$55`
-  - `Phase E` free-tier Cloud Run CPU + Neon `1 GB` + Upstash Redis: `$0–$15`
-- **Cash Buffer:** `$0–$100` (optional overrun safety net or marketplace GPU fallback if Spot quota is denied).
-- **Mandatory Safety Guards:** Every Spot VM script uses `--provisioning-model="SPOT"`, `--instance-termination-action="DELETE"`, `--max-run-duration`, and `trap cleanup EXIT`; Cloud Run L4 defaults to `enable_self_hosted_gpu = false` and `min_instance_count = 0`.
+- **GCP Credit Allocation:** `$0`. No Vertex eval spend, no Spot A100/H100/L4 jobs, no Cloud Run GPU.
+- **Cash Buffer:** `$0`
+- **Mandatory Safety Guards:** Unchanged for any later paid activation. This acceptance does not authorize `terraform apply`, GPU jobs, or paid API calls.
 
-## Execution Order (Once Owner Activates Cloud & Signs Human Gates)
-1. `Z0-cloud` (paid billing, budgets, quotas, `$1` Vertex check) + `Z4-deploy` (free-tier live URL).
-2. `Z5-review` -> `Z6-eval` -> `Z7` honest `v2.0-base` TEST baseline.
-3. `B-review` -> `C0-pilot` (GO/NO-GO) -> `C2-main` + `C3` + `C4-hacking` -> `D1-l4` / `D2-h100` / `D3` Cloud Run L4.
-4. `E-review` (`E2-timing`, `30`-item review, 2-min demo video) -> `F` final release tag `v2.5`.
+## Execution Order on the `$0` Path
+1. Keep `Z0-cloud` and `Z4-deploy` deferred.
+2. `Z5-review` complete -> `Z6-eval` waiting on snapshot restore + LLM credentials -> `Z7` honest `v2.0-base` TEST baseline still pending.
+3. `B-review` inspected. `C0-pilot` / `C2-main` / `C3` / `D1-l4` / `D2-h100` / `D3` Cloud Run L4: **Not run — hardware/budget gated**.
+4. `E-review` E2/E3 complete; E1 video remains a local recording step.
 
 ## Explicitly Not Doing (and Why)
 - No Gemini-generated outputs in training or SFT splits (`L1` terms compliance).
 - No autonomous agent labels treated as human evidence (`H1` provenance rule).
 - No always-on (`min_instances >= 1`) GPU endpoints (`C1` cost rule).
+- No paid cloud or paid LLM calls on this acceptance.
 
 ## Revisit Trigger
-- Revisit track depth (`L2` -> `L1` minimum viable `$25–$80`) if Spot GPU quota is refused or `C0-pilot` projects `> $230.00` for training.
+- Revisit this ADR if the owner later activates GCP credit, GPU quota, or a local/open-weight LLM for Z6/Z7 evals.
 
 ## Owner Sign-Off
-- **Chosen levels:** `<pending: confirm B=L1, C=L?, D=L?, E=L?>`
-- **Signed:** `<pending owner signature & date>`
+- **Chosen levels:** `B=L1`, `C=L2` (`C-gpu` not run), `D=L2` (`D-gpu` not run), `E=L2`
+- **Budget path:** `$0` Path
+- **Signed:** `human:kov` (2026-12-21)
