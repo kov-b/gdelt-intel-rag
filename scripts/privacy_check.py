@@ -17,6 +17,15 @@ ALLOWED_EMAIL_DOMAINS = frozenset(
         "local.gdelt-intel.dev",
     }
 )
+# System identities that appear in git log, not personal mailboxes:
+# GitHub PR merge commits use noreply@github.com; Cursor Cloud Agent commits use
+# cursoragent@cursor.com. The git-log scan would otherwise fail every agent PR.
+ALLOWED_SYSTEM_EMAILS = frozenset(
+    {
+        "noreply@github.com",
+        "cursoragent@cursor.com",
+    }
+)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 IGNORED_FILES = frozenset({"scripts/privacy_check.py"})
 
@@ -28,7 +37,10 @@ def _scan_text(label: str, text: str) -> list[str]:
         if term in lowered:
             findings.append(f"{label}: contains forbidden term {term!r}")
     for match in EMAIL_RE.finditer(text):
+        email = match.group(0).lower()
         domain = match.group(1).lower()
+        if email in ALLOWED_SYSTEM_EMAILS:
+            continue
         if domain not in ALLOWED_EMAIL_DOMAINS:
             findings.append(f"{label}: contains disallowed email {match.group(0)!r}")
     return findings
