@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "kind": "env_golden_v2_gold_doc_overlap",
+  "created_at": "2026-12-21T20:15:00Z",
+  "generated_by": "agent_script",
+  "golden_dataset": "evals/datasets/golden_v2.0.0",
+  "b_review_sample": {
+    "task_count": 450,
+    "golden_dev": {
+      "tasks": 117,
+      "docs": 19
+    },
+    "golden_test": {
+      "tasks": 0,
+      "docs": 0
+    },
+    "overlapping_tasks_by_family": {
+      "doc_fact": 36,
+      "event_count": 1,
+      "event_policy_multihop": 36,
+      "false_premise": 44
+    }
+  },
+  "env_dev_split": {
+    "task_count": 500,
+    "golden_dev": {
+      "tasks": 124,
+      "docs": 21
+    },
+    "golden_test": {
+      "tasks": 0,
+      "docs": 0
+    },
+    "overlapping_tasks_by_family": {
+      "doc_fact": 37,
+      "event_count": 2,
+      "event_policy_multihop": 37,
+      "false_premise": 48
+    }
+  },
+  "gate_criterion": "B-review requires train/dev/test env splits to share 0 gold docs with each other and with train; it does not require env-vs-golden_v2 disjointness.",
+  "note": "Overlap is with golden_v2.0.0 DEV only. Env dev tasks are not training data. The env train split (snap_train_v2, 2026-10-30..2026-11-12) is gitignored and was not re-checked here."
+}

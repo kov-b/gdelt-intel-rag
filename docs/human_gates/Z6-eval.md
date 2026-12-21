@@ -31,4 +31,28 @@
      ```
   3. Update `Status:` below to `done (<YYYY-MM-DD>, <your-id>)` once completed.
 - **Blocker (2026-12-21):** Fresh golden `v2.0.0` DEV per-query output was not generated. `snap_v2` was rebuilt locally from public GDELT at `$0`, but `LLM_MODEL` / `GEMINI_API_KEY` are unset, so `evals.run_eval` stops at `build_llm_client`. There is no `$0` FakeLLM golden-v2 production-config path. Existing `evals/results/per_query/v2.0_z3_dev__2026-12-14T02-50-31Z.jsonl` is an offline v1 DEV run and is not a valid Z6 input. Labels, kappa, and 100-trace coding were therefore not fabricated.
+- **Local prerequisites for the fresh v2 DEV eval (run on the owner machine):**
+  1. LLM credentials in `.env` (copy `.env.example` first if `.env` is missing). Pick `LLM_MODEL` from the provider's current model list (see `config/pricing.yaml`):
+     ```bash
+     LLM_PROVIDER=gemini
+     GEMINI_API_KEY=<your Gemini API key>
+     LLM_MODEL=<current Gemini model id>
+     ```
+  2. Start Postgres and check the `snap_v2` dump (`data/snapshots/*.dump` is gitignored, so it only exists locally):
+     ```bash
+     make up
+     shasum -a 256 data/snapshots/snap_v2.dump
+     # expect 53fbba5a7f61daf391a90875a23769818d7a5bc4b88d3a378c4528be9b5d7bc3 (data/snapshots/snap_v2.manifest.json)
+     ```
+  3. If the dump is missing or the hash differs, rebuild `snap_v2` from public GDELT at `$0` (this also recreates the `gdelt_rag_v2` database):
+     ```bash
+     uv run python scripts/build_v2_snapshots.py --skip-train
+     ```
+     If the dump is present but the `gdelt_rag_v2` database is not, restore it into the compose Postgres:
+     ```bash
+     docker exec -i -e PGPASSWORD="${APP_OWNER_PASSWORD}" gdelt-intel-postgres \
+       pg_restore -U app_owner -d gdelt_rag_v2 --no-owner --no-comments --role=app_owner \
+       < data/snapshots/snap_v2.dump
+     ```
+  4. Point the eval at `snap_v2` for this run: `EVAL_DATABASE_URL=postgresql://app_reader:<reader password>@localhost:5432/gdelt_rag_v2`.
 - **Status:** waiting
