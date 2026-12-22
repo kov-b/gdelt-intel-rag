@@ -687,3 +687,66 @@ async def test_judge_calibration_mode_rejects_test_isolates_outputs_and_caps_cos
             max_cost_usd=0.00001,
             reference_date=dt.date(2026, 12, 13),
         )
+
+
+@pytest.mark.unit
+def test_stratified_kappa_subset_is_reproducible_and_preserves_split(tmp_path: Path) -> None:
+    recs = [
+        {
+            "qid": f"q_{i:03d}",
+            "category": "doc_fact" if i % 2 == 0 else "multi_hop",
+            "question": f"Q {i}?",
+            "context_text": f"Ctx {i}",
+            "answer_text": f"Ans {i}",
+            "faithfulness": {"passed": i >= 12},
+        }
+        for i in range(150)
+    ]
+    unstrat_path = tmp_path / "unstrat.jsonl"
+    strat_a = tmp_path / "strat_a.jsonl"
+    strat_b = tmp_path / "strat_b.jsonl"
+
+    export_blind_label_batch(recs, unstrat_path, sample_size=150, second_annotator_size=50, seed=42)
+    rep_a = export_blind_label_batch(
+        recs, strat_a, sample_size=150, second_annotator_size=50, seed=42, kappa_false_target=6
+    )
+    export_blind_label_batch(
+        recs, strat_b, sample_size=150, second_annotator_size=50, seed=42, kappa_false_target=6
+    )
+    assert rep_a["kappa_verdict_balance"] == {
+        "passed_true": 44,
+        "passed_false": 6,
+        "seed": 42,
+        "stratified": True,
+    }
+    assert strat_a.read_text(encoding="utf-8") == strat_b.read_text(encoding="utf-8")
+    assert rep_a["tune_count"] == 75 and rep_a["held_out_count"] == 75
+
+    u_rows = [json.loads(line) for line in unstrat_path.read_text(encoding="utf-8").splitlines()]
+    s_rows = [json.loads(line) for line in strat_a.read_text(encoding="utf-8").splitlines()]
+    # Tune/held_out split and row ordering are completely unchanged.
+    assert [(r["qid"], r["split_half"]) for r in u_rows] == [
+        (r["qid"], r["split_half"]) for r in s_rows
+    ]
+    assert sum(1 for r in s_rows if r["in_kappa_subset"]) == 50
+    assert all(r["judge_pred"] is None and r["gold_faithful"] is None for r in s_rows)
+    assert all(r["label_source"] == "" and r["second_label_source"] == "" for r in s_rows)
+
+    with pytest.raises(ValueError, match="only 12 judge-False rows exist"):
+        export_blind_label_batch(
+            recs,
+            tmp_path / "bad.jsonl",
+            sample_size=150,
+            second_annotator_size=50,
+            seed=42,
+            kappa_false_target=13,
+        )
+    with pytest.raises(ValueError, match="must be between 0 and 50"):
+        export_blind_label_batch(
+            recs,
+            tmp_path / "bad2.jsonl",
+            sample_size=150,
+            second_annotator_size=50,
+            seed=42,
+            kappa_false_target=51,
+        )
