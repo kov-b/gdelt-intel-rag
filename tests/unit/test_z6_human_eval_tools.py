@@ -60,14 +60,16 @@ def test_v2_blind_label_export_and_provenance_validation(tmp_path: Path) -> None
             "question": f"Q {i}?",
             "context_text": f"Ctx {i}",
             "answer_text": f"Ans {i}",
-            "judge_pred": i % 3 != 0,
+            "faithfulness": {"passed": i % 3 != 0},
         }
         for i in range(20)
     ]
     batch_path = tmp_path / "batch.jsonl"
     exp = export_blind_label_batch(recs, batch_path, sample_size=16, second_annotator_size=6)
     assert exp["exported"] == 16
+    assert exp["eligible_judged_rows"] == 20
     assert exp["kappa_subset_count"] == 6
+    assert exp["verdict_balance"]["reasonable_balance"] is True
 
     rows = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
     assert all(
@@ -234,23 +236,28 @@ def test_hydration_order_acl_filtering_and_canary_redaction(tmp_path: Path) -> N
     )
 
     # Label CLI blind export hydrates context_text in retrieval order and keeps judge_pred None.
+    # Unjudged empty_rec (missing faithfulness.passed) is excluded from label export.
+    judged_empty_rec = {**empty_rec, "qid": "q_empty_judged", "faithfulness": {"passed": False}}
     batch_path = tmp_path / "labels_v2.jsonl"
-    export_blind_label_batch(
-        [rec, empty_rec],
+    exp_hyd = export_blind_label_batch(
+        [rec, empty_rec, judged_empty_rec],
         batch_path,
-        sample_size=2,
+        sample_size=3,
         second_annotator_size=1,
         chunk_fetcher=fake_fetcher,
     )
+    assert exp_hyd["eligible_judged_rows"] == 2
+    assert exp_hyd["exported"] == 2
     exported = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
     by_qid = {r["qid"]: r for r in exported}
+    assert "q_empty" not in by_qid
     row_acl = by_qid["q_acl_1"]
     assert row_acl["judge_pred"] is None
     assert "CNRY-" not in json.dumps(row_acl)
     assert "Beta Leak" not in row_acl["context_text"]
     assert "Acme Restricted" not in row_acl["context_text"]
     assert row_acl["context_text"].index("[c_first]") < row_acl["context_text"].index("[c_second]")
-    assert by_qid["q_empty"]["context_text"] == NO_RETRIEVED_CHUNKS_MARKER
+    assert by_qid["q_empty_judged"]["context_text"] == NO_RETRIEVED_CHUNKS_MARKER
 
     # Error-analysis blind export includes redacted chunk text and hides metrics/verdicts.
     pq_path = tmp_path / "dev_ea.per_query.jsonl"
@@ -339,3 +346,59 @@ def test_v2_summarize_joins_faithfulness_after_human_labels_and_fails_on_missing
     assert res["total_labeled"] == 2
     assert res["tune"]["tpr"] == 1.0
     assert res["held_out"]["tnr"] == 1.0
+
+
+@pytest.mark.unit
+def test_v2_export_filters_unjudged_and_checks_verdict_balance(tmp_path: Path) -> None:
+    out_path = tmp_path / "filtered.jsonl"
+
+    # All unjudged -> raises clearly.
+    unjudged_only = [
+        {"qid": "u1", "category": "doc_fact", "question": "Q1?", "answer_text": "A1"},
+        {
+            "qid": "u2",
+            "category": "doc_fact",
+            "question": "Q2?",
+            "answer_text": "A2",
+            "faithfulness": None,
+        },
+    ]
+    with pytest.raises(ValueError, match=r"No rows with non-null boolean faithfulness\.passed"):
+        export_blind_label_batch(unjudged_only, out_path, sample_size=10, second_annotator_size=1)
+
+    # Single verdict class only -> raises when require_both_verdicts=True.
+    all_true = [
+        {
+            "qid": f"t_{i}",
+            "category": "doc_fact",
+            "question": f"Q {i}?",
+            "answer_text": f"A {i}",
+            "faithfulness": {"passed": True},
+        }
+        for i in range(4)
+    ]
+    with pytest.raises(ValueError, match="missing one judge verdict class"):
+        export_blind_label_batch(all_true, out_path, sample_size=4, second_annotator_size=2)
+
+    # Imbalanced verdicts (1 False out of 12 = 0.0833 < 0.10) -> reasonable_balance False.
+    imbalanced = [
+        {
+            "qid": f"m_{i}",
+            "category": "doc_fact",
+            "question": f"Q {i}?",
+            "answer_text": f"A {i}",
+            "context_text": f"Ctx {i}",
+            "faithfulness": {"passed": i != 0},
+        }
+        for i in range(12)
+    ] + unjudged_only
+    rep = export_blind_label_batch(
+        imbalanced, out_path, sample_size=12, second_annotator_size=4, min_verdict_share=0.10
+    )
+    assert rep["eligible_judged_rows"] == 12
+    assert rep["exported"] == 12
+    assert rep["verdict_balance"]["passed_true"] == 11
+    assert rep["verdict_balance"]["passed_false"] == 1
+    assert rep["verdict_balance"]["reasonable_balance"] is False
+    exported_rows = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+    assert all(r["judge_pred"] is None for r in exported_rows)
