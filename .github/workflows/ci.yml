@@ -158,4 +158,5 @@ jobs:
 
       - name: Dependency audit (pip-audit)
         # DEV-003: scoped temporary ignore for unpatched upstream orjson 3.13.0 CVEs (langgraph requires orjson>=3.11.5); direct orjson usage removed.
-        run: uv run --with pip-audit pip-audit --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
+        # DEV-007: scoped temporary ignore for unpatched upstream pillow 13.0.0 CVE-2026-137940 (transitive via fastembed text-only & dev matplotlib; zero customer-file image decoding; review by 2027-01-21).
+        run: uv run --with pip-audit pip-audit --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406 --ignore-vuln CVE-2026-137940
