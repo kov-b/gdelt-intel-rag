@@ -17,7 +17,15 @@ from typing import Any, Literal
 import psycopg
 from pydantic import BaseModel
 
+from evals.context_hydration import (
+    NO_RETRIEVED_CHUNKS_MARKER,
+    ChunkFetcher,
+    format_hydrated_context,
+    hydrate_record_chunks,
+    make_db_chunk_fetcher,
+)
 from evals.judges.faithfulness import FAITHFULNESS_PROMPT_VERSION, judge_faithfulness
+from evals.metrics import redact_canaries
 from evals.stats import wilson_ci
 from gdelt_intel.config import Settings
 from gdelt_intel.llm import LLMClient, build_llm_client
@@ -326,6 +334,8 @@ def export_blind_label_batch(
     sample_size: int = 150,
     second_annotator_size: int = 50,
     seed: int = 42,
+    eval_database_url: str | None = None,
+    chunk_fetcher: ChunkFetcher | None = None,
 ) -> dict[str, Any]:
     """Export blind stratified v2 judge validation batch with empty human-label fields (`H1`)."""
     rng = random.Random(seed)  # noqa: S311
@@ -348,8 +358,19 @@ def export_blind_label_batch(
     rng.shuffle(combined)
     kappa_n = min(second_annotator_size, len(combined))
 
+    fetcher = chunk_fetcher
+    if fetcher is None and eval_database_url:
+        fetcher = make_db_chunk_fetcher(eval_database_url, preloaded_records=combined)
+
     out_rows: list[dict[str, Any]] = []
     for idx, rec in enumerate(combined):
+        if rec.get("retrieved_chunk_ids") is not None and fetcher is not None:
+            chunks = hydrate_record_chunks(rec, fetcher)
+            context_text = format_hydrated_context(chunks)
+        elif str(rec.get("context_text", "")).strip():
+            context_text = redact_canaries(str(rec["context_text"]))
+        else:
+            context_text = NO_RETRIEVED_CHUNKS_MARKER
         out_rows.append(
             {
                 "label_id": f"lbl_v2_{idx + 1:03d}",
@@ -357,10 +378,10 @@ def export_blind_label_batch(
                 "in_kappa_subset": idx < kappa_n,
                 "qid": str(rec["qid"]),
                 "category": str(rec.get("category", "general")),
-                "question": str(rec.get("question", "")),
-                "context_text": str(rec.get("context_text", "")),
-                "answer_text": str(rec.get("answer_text", "")),
-                "judge_pred": rec.get("judge_pred"),
+                "question": redact_canaries(str(rec.get("question", ""))),
+                "context_text": context_text,
+                "answer_text": redact_canaries(str(rec.get("answer_text", ""))),
+                "judge_pred": None,
                 "gold_faithful": None,
                 "reason": "",
                 "label_source": "",
@@ -388,6 +409,7 @@ def summarize_v2_judge_validation(
     *,
     pred_field: str = "judge_pred",
     observed_pos_rate: float | None = None,
+    per_query_dev: Path | None = None,
 ) -> dict[str, Any]:
     """Validate human provenance, zero qid overlap, Wilson CIs, Cohen's kappa, and Rogan-Gladen."""
     human_re = re.compile(r"^human:[A-Za-z0-9_.-]+$")
@@ -399,10 +421,10 @@ def summarize_v2_judge_validation(
     if not rows:
         raise ValueError(f"Empty judge validation file: {labeled_jsonl}")
 
+    # Step 1: validate all human labels & disjoint split BEFORE joining judge verdicts.
+    validated_rows: list[tuple[int, str, str, bool, dict[str, Any]]] = []
     tune_qids: set[str] = set()
     held_qids: set[str] = set()
-    tune_pairs: list[tuple[bool, bool]] = []
-    held_pairs: list[tuple[bool, bool]] = []
     kappa_pairs: list[tuple[bool, bool]] = []
 
     for idx, row in enumerate(rows, 1):
@@ -410,17 +432,16 @@ def summarize_v2_judge_validation(
         if not human_re.match(src):
             raise ValueError(f"Line {idx}: invalid label_source {src!r}; expected 'human:<id>'")
         gold = row.get("gold_faithful")
-        pred = row.get(pred_field)
-        if not isinstance(gold, bool) or not isinstance(pred, bool):
-            raise ValueError(f"Line {idx}: gold_faithful and {pred_field} must be booleans")
+        if not isinstance(gold, bool):
+            raise ValueError(f"Line {idx}: gold_faithful must be a boolean")
         qid = str(row.get("qid", "")).strip()
+        if not qid:
+            raise ValueError(f"Line {idx}: qid must be non-empty")
         half = str(row.get("split_half", "")).strip()
         if half == "tune":
             tune_qids.add(qid)
-            tune_pairs.append((gold, pred))
         elif half == "held_out":
             held_qids.add(qid)
-            held_pairs.append((gold, pred))
         else:
             raise ValueError(f"Line {idx}: invalid split_half {half!r}")
 
@@ -435,10 +456,52 @@ def summarize_v2_judge_validation(
             if not isinstance(sec_gold, bool):
                 raise ValueError(f"Line {idx}: second_gold_faithful must be a boolean")
             kappa_pairs.append((gold, sec_gold))
+        validated_rows.append((idx, qid, half, gold, row))
 
     overlap = sorted(tune_qids & held_qids)
     if overlap:
         raise ValueError(f"qid overlap between tune and held_out: {overlap[:5]}")
+
+    # Step 2: join judge_pred from per_query_dev (faithfulness.passed) only after human labels.
+    pq_by_qid: dict[str, dict[str, Any]] | None = None
+    if per_query_dev is not None:
+        pq_by_qid = {}
+        for line in per_query_dev.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            rec = json.loads(stripped)
+            rec_qid = str(rec.get("qid", "")).strip()
+            if rec_qid:
+                pq_by_qid[rec_qid] = rec
+
+    tune_pairs: list[tuple[bool, bool]] = []
+    held_pairs: list[tuple[bool, bool]] = []
+    for idx, qid, half, gold, row in validated_rows:
+        if pq_by_qid is not None:
+            if qid not in pq_by_qid:
+                raise ValueError(
+                    f"Line {idx}: qid {qid!r} not found in per-query file {per_query_dev}"
+                )
+            faith = pq_by_qid[qid].get("faithfulness")
+            if not isinstance(faith, dict) or not isinstance(faith.get("passed"), bool):
+                raise ValueError(
+                    f"Line {idx}: qid {qid!r} missing boolean faithfulness.passed "
+                    f"in {per_query_dev}"
+                )
+            pred = faith["passed"]
+        else:
+            raw_pred = row.get(pred_field)
+            if not isinstance(raw_pred, bool):
+                raise ValueError(
+                    f"Line {idx}: missing boolean {pred_field}; pass --per-query-dev to join "
+                    f"faithfulness.passed by qid"
+                )
+            pred = raw_pred
+        if half == "tune":
+            tune_pairs.append((gold, pred))
+        else:
+            held_pairs.append((gold, pred))
 
     tune_metrics = compute_tpr_tnr(tune_pairs)
     held_metrics = compute_tpr_tnr(held_pairs)
@@ -489,6 +552,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.v2_export:
         if args.per_query_dev is None:
             raise ValueError("--per-query-dev is required with --v2-export")
+        settings = Settings()
         recs = [
             json.loads(line)
             for line in args.per_query_dev.read_text(encoding="utf-8").splitlines()
@@ -499,12 +563,13 @@ def main(argv: list[str] | None = None) -> int:
             args.labels,
             sample_size=args.sample_size,
             second_annotator_size=args.kappa_size,
+            eval_database_url=settings.eval_database_url.get_secret_value(),
         )
         print(json.dumps(summary, indent=2))
         return 0
 
     if args.v2_summarize:
-        v2_rep = summarize_v2_judge_validation(args.labels)
+        v2_rep = summarize_v2_judge_validation(args.labels, per_query_dev=args.per_query_dev)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(v2_rep, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(v2_rep, indent=2))

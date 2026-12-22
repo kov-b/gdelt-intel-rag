@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import csv
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
+from evals.context_hydration import (
+    NO_RETRIEVED_CHUNKS_MARKER,
+    HydratedChunk,
+    format_hydrated_context,
+    hydrate_record_chunks,
+    is_chunk_visible,
+)
 from evals.export_error_analysis import (
     export_blind_error_analysis_v2,
     summarize_human_coding_sheet,
@@ -62,21 +70,41 @@ def test_v2_blind_label_export_and_provenance_validation(tmp_path: Path) -> None
     assert exp["kappa_subset_count"] == 6
 
     rows = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
-    assert all(r["label_source"] == "" and r["gold_faithful"] is None for r in rows)
+    assert all(
+        r["label_source"] == "" and r["gold_faithful"] is None and r["judge_pred"] is None
+        for r in rows
+    )
 
     with pytest.raises(ValueError, match="expected 'human:<id>'"):
         summarize_v2_judge_validation(batch_path)
 
+    pq_dev = tmp_path / "dev.per_query.jsonl"
+    pq_dev.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "qid": r["qid"],
+                    "faithfulness": {"passed": r["qid"] not in {"q_0", "q_3"}},
+                }
+            )
+            for r in recs
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
     for idx, row in enumerate(rows):
         row["label_source"] = "human:owner_1"
-        row["gold_faithful"] = bool(row["judge_pred"]) if idx < 14 else not bool(row["judge_pred"])
+        row["gold_faithful"] = (
+            (row["qid"] not in {"q_0", "q_3"}) if idx < 14 else (row["qid"] in {"q_0", "q_3"})
+        )
         if row["in_kappa_subset"]:
             row["second_label_source"] = "human:peer_2"
             row["second_gold_faithful"] = row["gold_faithful"]
 
     labeled_path = tmp_path / "labeled.jsonl"
     labeled_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
-    summary = summarize_v2_judge_validation(labeled_path)
+    summary = summarize_v2_judge_validation(labeled_path, per_query_dev=pq_dev)
     assert summary["qid_overlap_count"] == 0
     assert summary["inter_annotator_kappa"]["n"] == 6
     assert summary["inter_annotator_kappa"]["kappa"] == 1.0
@@ -136,3 +164,178 @@ def test_v2_blind_error_analysis_export_and_summary(tmp_path: Path) -> None:
     assert tax["coded_traces"] == 1
     assert tax["axial_counts"]["multihop_miss"] == 1
     assert "multihop_miss" in (tmp_path / "tax.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_hydration_order_acl_filtering_and_canary_redaction(tmp_path: Path) -> None:
+    store = {
+        "c_second": HydratedChunk(
+            chunk_id="c_second",
+            tenant_id="global_public",
+            access_role="public",
+            title="Public Title CNRY-PUB-111",
+            text="Public body CNRY-PUB-222",
+        ),
+        "c_first": HydratedChunk(
+            chunk_id="c_first",
+            tenant_id="acme_corp",
+            access_role="analyst",
+            title="Acme Analyst",
+            text="Analyst body CNRY-ACME-333",
+        ),
+        "c_cross_tenant": HydratedChunk(
+            chunk_id="c_cross_tenant",
+            tenant_id="beta_bank",
+            access_role="public",
+            title="Beta Leak",
+            text="Must not appear",
+        ),
+        "c_higher_role": HydratedChunk(
+            chunk_id="c_higher_role",
+            tenant_id="acme_corp",
+            access_role="restricted",
+            title="Acme Restricted",
+            text="Secret CNRY-ACME-999",
+        ),
+    }
+
+    def fake_fetcher(_tenant: str, _role: str, _cids: Sequence[str]) -> Mapping[str, HydratedChunk]:
+        # Intentionally return unsorted/unfiltered entries to verify helper ordering & ACL guard.
+        return store
+
+    rec = {
+        "qid": "q_acl_1",
+        "category": "doc_fact",
+        "auth": {"tenant_id": "acme_corp", "role": "analyst"},
+        "question": "What happened CNRY-Q-444?",
+        "answer_text": "Answer CNRY-A-555",
+        "retrieved_chunk_ids": ["c_first", "c_cross_tenant", "c_higher_role", "c_second"],
+        "faithfulness": {"passed": True},
+        "judge_pred": True,
+    }
+
+    hydrated = hydrate_record_chunks(rec, fake_fetcher)
+    assert [c.chunk_id for c in hydrated] == ["c_first", "c_second"]
+    assert "CNRY-" not in format_hydrated_context(hydrated)
+    assert "[REDACTED-CANARY]" in format_hydrated_context(hydrated)
+    assert not is_chunk_visible(store["c_higher_role"], tenant_id="acme_corp", role="unknown")
+
+    # Empty retrieved_chunk_ids yields non-empty marker.
+    empty_rec = {
+        "qid": "q_empty",
+        "category": "unanswerable",
+        "auth": {"tenant_id": "acme_corp", "role": "public"},
+        "question": "Unknown?",
+        "answer_text": "CANNOT_ANSWER",
+        "retrieved_chunk_ids": [],
+    }
+    assert format_hydrated_context(hydrate_record_chunks(empty_rec, fake_fetcher)) == (
+        NO_RETRIEVED_CHUNKS_MARKER
+    )
+
+    # Label CLI blind export hydrates context_text in retrieval order and keeps judge_pred None.
+    batch_path = tmp_path / "labels_v2.jsonl"
+    export_blind_label_batch(
+        [rec, empty_rec],
+        batch_path,
+        sample_size=2,
+        second_annotator_size=1,
+        chunk_fetcher=fake_fetcher,
+    )
+    exported = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
+    by_qid = {r["qid"]: r for r in exported}
+    row_acl = by_qid["q_acl_1"]
+    assert row_acl["judge_pred"] is None
+    assert "CNRY-" not in json.dumps(row_acl)
+    assert "Beta Leak" not in row_acl["context_text"]
+    assert "Acme Restricted" not in row_acl["context_text"]
+    assert row_acl["context_text"].index("[c_first]") < row_acl["context_text"].index("[c_second]")
+    assert by_qid["q_empty"]["context_text"] == NO_RETRIEVED_CHUNKS_MARKER
+
+    # Error-analysis blind export includes redacted chunk text and hides metrics/verdicts.
+    pq_path = tmp_path / "dev_ea.per_query.jsonl"
+    pq_path.write_text(json.dumps(rec) + "\n" + json.dumps(empty_rec) + "\n", encoding="utf-8")
+    ea_dir = tmp_path / "ea_hydrated"
+    export_blind_error_analysis_v2(pq_path, ea_dir, limit=2, chunk_fetcher=fake_fetcher)
+    traces_md = (ea_dir / "traces.md").read_text(encoding="utf-8")
+    assert "Analyst body [REDACTED-CANARY]" in traces_md
+    assert "Public body [REDACTED-CANARY]" in traces_md
+    assert NO_RETRIEVED_CHUNKS_MARKER in traces_md
+    assert "CNRY-" not in traces_md
+    assert "Beta Leak" not in traces_md
+    assert "Acme Restricted" not in traces_md
+    assert "Faithfulness=" not in traces_md
+    assert "Recall@5=" not in traces_md
+    assert "Correctness=" not in traces_md
+
+
+@pytest.mark.unit
+def test_v2_summarize_joins_faithfulness_after_human_labels_and_fails_on_missing(
+    tmp_path: Path,
+) -> None:
+    labels_path = tmp_path / "labels.jsonl"
+    pq_path = tmp_path / "dev.per_query.jsonl"
+
+    unlabeled = [
+        {
+            "label_id": "lbl_v2_001",
+            "split_half": "tune",
+            "in_kappa_subset": True,
+            "qid": "q_1",
+            "gold_faithful": None,
+            "label_source": "",
+            "judge_pred": None,
+        },
+        {
+            "label_id": "lbl_v2_002",
+            "split_half": "held_out",
+            "in_kappa_subset": False,
+            "qid": "q_2",
+            "gold_faithful": None,
+            "label_source": "",
+            "judge_pred": None,
+        },
+    ]
+    labels_path.write_text("\n".join(json.dumps(r) for r in unlabeled) + "\n", encoding="utf-8")
+
+    # Even if per_query_dev is passed, human labels must be validated BEFORE joining.
+    with pytest.raises(ValueError, match="expected 'human:<id>'"):
+        summarize_v2_judge_validation(labels_path, per_query_dev=tmp_path / "nonexistent.jsonl")
+
+    labeled = [
+        {**unlabeled[0], "gold_faithful": True, "label_source": "human:owner_1"},
+        {**unlabeled[1], "gold_faithful": False, "label_source": "human:owner_1"},
+    ]
+    labels_path.write_text("\n".join(json.dumps(r) for r in labeled) + "\n", encoding="utf-8")
+
+    # Missing qid in per_query_dev raises clearly.
+    pq_path.write_text(
+        json.dumps({"qid": "q_1", "faithfulness": {"passed": True}}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"q_2.*not found"):
+        summarize_v2_judge_validation(labels_path, per_query_dev=pq_path)
+
+    # Matched qid with null faithfulness raises clearly.
+    pq_path.write_text(
+        json.dumps({"qid": "q_1", "faithfulness": {"passed": True}})
+        + "\n"
+        + json.dumps({"qid": "q_2", "faithfulness": None})
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=r"q_2.*missing boolean faithfulness\.passed"):
+        summarize_v2_judge_validation(labels_path, per_query_dev=pq_path)
+
+    # Valid join computes TPR/TNR cleanly.
+    pq_path.write_text(
+        json.dumps({"qid": "q_1", "faithfulness": {"passed": True}})
+        + "\n"
+        + json.dumps({"qid": "q_2", "faithfulness": {"passed": False}})
+        + "\n",
+        encoding="utf-8",
+    )
+    res = summarize_v2_judge_validation(labels_path, per_query_dev=pq_path)
+    assert res["total_labeled"] == 2
+    assert res["tune"]["tpr"] == 1.0
+    assert res["held_out"]["tnr"] == 1.0
