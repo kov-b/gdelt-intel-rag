@@ -347,6 +347,7 @@ def export_blind_label_batch(
     chunk_fetcher: ChunkFetcher | None = None,
     require_both_verdicts: bool = True,
     min_verdict_share: float = 0.10,
+    kappa_false_target: int | None = None,
 ) -> dict[str, Any]:
     """Export blind stratified v2 judge validation batch (judged rows only, empty labels)."""
     judged_records = [r for r in records if _extract_faithfulness_passed(r) is not None]
@@ -392,6 +393,40 @@ def export_blind_label_batch(
     rng.shuffle(combined)
     kappa_n = min(second_annotator_size, len(combined))
 
+    if kappa_false_target is not None:
+        if kappa_false_target < 0 or kappa_false_target > kappa_n:
+            raise ValueError(
+                f"kappa_false_target={kappa_false_target} must be between 0 and {kappa_n}"
+            )
+        kappa_true_target = kappa_n - kappa_false_target
+        false_indices = [
+            i for i, r in enumerate(combined) if _extract_faithfulness_passed(r) is False
+        ]
+        true_indices = [
+            i for i, r in enumerate(combined) if _extract_faithfulness_passed(r) is True
+        ]
+        if len(false_indices) < kappa_false_target:
+            raise ValueError(
+                f"Requested kappa_false_target={kappa_false_target}, "
+                f"but only {len(false_indices)} judge-False rows exist"
+            )
+        if len(true_indices) < kappa_true_target:
+            raise ValueError(
+                f"Requested {kappa_true_target} judge-True kappa rows, "
+                f"but only {len(true_indices)} judge-True rows exist"
+            )
+        kappa_rng = random.Random(seed)  # noqa: S311
+        kappa_idx_set = set(kappa_rng.sample(false_indices, kappa_false_target)) | set(
+            kappa_rng.sample(true_indices, kappa_true_target)
+        )
+    else:
+        kappa_idx_set = set(range(kappa_n))
+
+    kappa_true = sum(1 for i in kappa_idx_set if _extract_faithfulness_passed(combined[i]) is True)
+    kappa_false = sum(
+        1 for i in kappa_idx_set if _extract_faithfulness_passed(combined[i]) is False
+    )
+
     fetcher = chunk_fetcher
     if fetcher is None and eval_database_url:
         fetcher = make_db_chunk_fetcher(eval_database_url, preloaded_records=combined)
@@ -409,7 +444,7 @@ def export_blind_label_batch(
             {
                 "label_id": f"lbl_v2_{idx + 1:03d}",
                 "split_half": str(rec["split_half"]),
-                "in_kappa_subset": idx < kappa_n,
+                "in_kappa_subset": idx in kappa_idx_set,
                 "qid": str(rec["qid"]),
                 "category": str(rec.get("category", "general")),
                 "question": redact_canaries(str(rec.get("question", ""))),
@@ -435,6 +470,12 @@ def export_blind_label_batch(
         "tune_count": len(tune),
         "held_out_count": len(held_out),
         "kappa_subset_count": kappa_n,
+        "kappa_verdict_balance": {
+            "passed_true": kappa_true,
+            "passed_false": kappa_false,
+            "seed": seed,
+            "stratified": kappa_false_target is not None,
+        },
         "verdict_balance": {
             "passed_true": passed_true,
             "passed_false": passed_false,
@@ -589,6 +630,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--v2-summarize", action="store_true")
     parser.add_argument("--sample-size", type=int, default=150)
     parser.add_argument("--kappa-size", type=int, default=50)
+    parser.add_argument("--kappa-false-target", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
 
     if args.v2_export:
@@ -605,7 +648,9 @@ def main(argv: list[str] | None = None) -> int:
             args.labels,
             sample_size=args.sample_size,
             second_annotator_size=args.kappa_size,
+            seed=args.seed,
             eval_database_url=settings.eval_database_url.get_secret_value(),
+            kappa_false_target=args.kappa_false_target,
         )
         print(json.dumps(summary, indent=2))
         return 0
