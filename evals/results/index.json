@@ -130,5 +130,16 @@
     "answer_correctness": 0.276923,
     "rbac_leak_count": 0,
     "superseded_by": null
+  },
+  {
+    "run_id": "v0.2c_tuned_rag_dev__2026-12-21T20-53-26Z",
+    "version": "v0.2c",
+    "split": "dev",
+    "snapshot_id": "snap_v2",
+    "created_at": "2026-12-21T20:53:27Z",
+    "recall_at_5": 0.344881,
+    "answer_correctness": 0.243243,
+    "rbac_leak_count": 0,
+    "superseded_by": null
   }
 ]

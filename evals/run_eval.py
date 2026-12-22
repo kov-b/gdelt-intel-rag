@@ -95,6 +95,8 @@ def _compute_report(
     pipeline_version: str,
     split: str,
     snapshot_id: str,
+    dataset_name: str = "golden",
+    dataset_version: str = "1.0.0",
     dataset_sha: str,
     corpus_stats: dict[str, int],
     settings: Settings,
@@ -307,8 +309,8 @@ def _compute_report(
         config_hash=compute_config_hash(settings),
         config_summary=build_canonical_config(settings),
         dataset={
-            "name": "golden",
-            "version": "1.0.0",
+            "name": dataset_name,
+            "version": dataset_version,
             "split": split,
             "n": len(records),
             "sha256": dataset_sha,
@@ -534,8 +536,8 @@ async def run_evaluation(
     else:
         raise ValueError(f"Unsupported pipeline version: {pipeline_version!r}")
 
-    doc_total = await asyncio.to_thread(corpus_doc_count_from_manifest)
-    corpus_stats = {"n_docs": doc_total, "n_chunks": doc_total}
+    corpus_stats = await asyncio.to_thread(corpus_stats_from_manifest, snapshot_id)
+    dataset_name, dataset_version = await asyncio.to_thread(dataset_meta_from_dir, dataset_dir)
 
     # Pass 1: Retrieval & Generation
     pass1_outputs: list[tuple[GoldenItem, NaivePipelineOutput]] = []
@@ -698,6 +700,8 @@ async def run_evaluation(
         pipeline_version=pipeline_version,
         split=split,
         snapshot_id=snapshot_id,
+        dataset_name=dataset_name,
+        dataset_version=dataset_version,
         dataset_sha=dataset_sha,
         corpus_stats=corpus_stats,
         settings=settings,
@@ -747,12 +751,35 @@ async def run_evaluation(
     return report
 
 
-def corpus_doc_count_from_manifest() -> int:
-    snap_manifest = Path("data/snapshots/snap_20261209.manifest.json")
+def corpus_stats_from_manifest(snapshot_id: str = "snap_20261209") -> dict[str, int]:
+    snap_manifest = Path(f"data/snapshots/{snapshot_id}.manifest.json")
     if not snap_manifest.is_file():
-        return 0
+        snap_manifest = Path("data/snapshots/snap_20261209.manifest.json")
+    if not snap_manifest.is_file():
+        return {"n_docs": 0, "n_chunks": 0}
     data = json.loads(snap_manifest.read_text(encoding="utf-8"))
-    return int(data.get("table_counts", {}).get("documents", 0))
+    counts = data.get("table_counts", {})
+    n_docs = int(counts.get("documents", 0))
+    n_chunks = int(counts.get("chunks", n_docs))
+    return {"n_docs": n_docs, "n_chunks": n_chunks}
+
+
+def corpus_doc_count_from_manifest(snapshot_id: str = "snap_20261209") -> int:
+    return corpus_stats_from_manifest(snapshot_id)["n_docs"]
+
+
+def dataset_meta_from_dir(dataset_dir: Path) -> tuple[str, str]:
+    manifest_path = dataset_dir / "manifest.json"
+    if manifest_path.is_file():
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        name = str(data.get("dataset_name") or "golden")
+        version = str(data.get("dataset_version") or "1.0.0")
+        return name, version
+    dir_name = dataset_dir.name
+    if "_v" in dir_name:
+        prefix, ver = dir_name.rsplit("_v", 1)
+        return prefix, ver
+    return "golden", "1.0.0"
 
 
 def main(argv: list[str] | None = None) -> int:
