@@ -55,4 +55,5 @@
        < data/snapshots/snap_v2.dump
      ```
   4. Point the eval at `snap_v2` for this run: `EVAL_DATABASE_URL=postgresql://app_reader:<reader password>@localhost:5432/gdelt_rag_v2`.
+- **Judge calibration note (`DEV-008`, 2026-12-22):** Because the production `v0.2c` DEV run abstains on `114/150` rows (leaving only `36` judged rows), faithfulness judge calibration (`Z6-labels` / `Z6-kappa`) uses a separate `v0.2c` DEV run with abstention disabled (`--judge-calibration-mode`, `allow_abstention=False`, PostgreSQL RLS enabled), saved under `evals/results/judge_calibration/` and excluded from `evals/results/index.json`. Production defaults (`allow_abstention=True`), the real `v0.2c` DEV results, and the `Z6-coding` error-analysis sheets remain unchanged.
 - **Status:** waiting
