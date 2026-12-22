@@ -10,7 +10,7 @@ import random
 import re
 import sys
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -327,6 +327,15 @@ def split_by_qid(
     return tune, held_out
 
 
+def _extract_faithfulness_passed(rec: Mapping[str, Any]) -> bool | None:
+    faith = rec.get("faithfulness")
+    if isinstance(faith, Mapping):
+        passed = faith.get("passed")
+        if isinstance(passed, bool):
+            return passed
+    return None
+
+
 def export_blind_label_batch(
     records: Sequence[dict[str, Any]],
     out_path: Path,
@@ -336,11 +345,17 @@ def export_blind_label_batch(
     seed: int = 42,
     eval_database_url: str | None = None,
     chunk_fetcher: ChunkFetcher | None = None,
+    require_both_verdicts: bool = True,
+    min_verdict_share: float = 0.10,
 ) -> dict[str, Any]:
-    """Export blind stratified v2 judge validation batch with empty human-label fields (`H1`)."""
+    """Export blind stratified v2 judge validation batch (judged rows only, empty labels)."""
+    judged_records = [r for r in records if _extract_faithfulness_passed(r) is not None]
+    if not judged_records:
+        raise ValueError("No rows with non-null boolean faithfulness.passed found to export")
+
     rng = random.Random(seed)  # noqa: S311
     by_cat: dict[str, list[dict[str, Any]]] = {}
-    for rec in records:
+    for rec in judged_records:
         cat = str(rec.get("category", "general"))
         by_cat.setdefault(cat, []).append(dict(rec))
     for bucket in by_cat.values():
@@ -352,6 +367,25 @@ def export_blind_label_batch(
         for c in cats:
             if by_cat[c] and len(selected) < sample_size:
                 selected.append(by_cat[c].pop())
+
+    passed_true = sum(1 for r in selected if _extract_faithfulness_passed(r) is True)
+    passed_false = sum(1 for r in selected if _extract_faithfulness_passed(r) is False)
+    minority_share = round(min(passed_true, passed_false) / len(selected), 4) if selected else 0.0
+    reasonable_balance = bool(
+        passed_true > 0 and passed_false > 0 and minority_share >= min_verdict_share
+    )
+    if require_both_verdicts and (passed_true == 0 or passed_false == 0):
+        raise ValueError(
+            "Exported sample is missing one judge verdict class "
+            f"(passed_true={passed_true}, passed_false={passed_false})"
+        )
+    if not reasonable_balance:
+        print(
+            "[label_cli] WARNING: imbalanced judge verdicts in exported batch "
+            f"(passed_true={passed_true}, passed_false={passed_false}, "
+            f"minority_share={minority_share}, target>={min_verdict_share})",
+            file=sys.stderr,
+        )
 
     tune, held_out = split_by_qid(selected, tune_fraction=0.5, seed=seed)
     combined = [*tune, *held_out]
@@ -397,9 +431,17 @@ def export_blind_label_batch(
     )
     return {
         "exported": len(out_rows),
+        "eligible_judged_rows": len(judged_records),
         "tune_count": len(tune),
         "held_out_count": len(held_out),
         "kappa_subset_count": kappa_n,
+        "verdict_balance": {
+            "passed_true": passed_true,
+            "passed_false": passed_false,
+            "minority_share": minority_share,
+            "min_verdict_share": min_verdict_share,
+            "reasonable_balance": reasonable_balance,
+        },
         "out_path": str(out_path),
     }
 

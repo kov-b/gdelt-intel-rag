@@ -427,8 +427,14 @@ async def run_evaluation(
     gen_llm: LLMClient | None = None,
     judge_llm: LLMClient | None = None,
     reference_date: dt.date | None = None,
+    judge_calibration_mode: bool = False,
+    max_cost_usd: float | None = None,
 ) -> EvalRunReport:
     """Run two-pass evaluation (Pass 1 generate, Pass 2 judge) and persist immutable JSON."""
+    if judge_calibration_mode and split != "dev":
+        raise ValueError("--judge-calibration-mode is only allowed with --split dev")
+    if judge_calibration_mode and pipeline_version == "v0.1":
+        raise ValueError("--judge-calibration-mode requires hybrid pipeline v0.2a/b/c")
     split_path = dataset_dir / f"{split}.jsonl"
     raw_bytes = await asyncio.to_thread(split_path.read_bytes)
     import hashlib
@@ -476,6 +482,7 @@ async def run_evaluation(
             rrf_k=60,
             use_query_parser=True,
             reference_date=ref_date,
+            allow_abstention=not judge_calibration_mode,
         )
         run_slug = "v0.2a_hybrid_rrf"
         retrieval_mode = "hybrid_rrf_k60"
@@ -501,6 +508,7 @@ async def run_evaluation(
             budget_packer=packer,
             max_context_tokens=settings.harness_max_context_tokens,
             reference_date=ref_date,
+            allow_abstention=not judge_calibration_mode,
         )
         run_slug = "v0.2b_hybrid_rerank"
         retrieval_mode = "hybrid_rrf_rerank_bge_base"
@@ -530,14 +538,21 @@ async def run_evaluation(
             budget_packer=packer,
             max_context_tokens=settings.harness_max_context_tokens,
             reference_date=ref_date,
+            allow_abstention=not judge_calibration_mode,
         )
         run_slug = "v0.2c_tuned_rag"
         retrieval_mode = "hybrid_rrf_rerank_prefix_rewrite_ef160"
     else:
         raise ValueError(f"Unsupported pipeline version: {pipeline_version!r}")
 
+    if judge_calibration_mode:
+        run_slug = f"{run_slug}_no_abstain"
+
     corpus_stats = await asyncio.to_thread(corpus_stats_from_manifest, snapshot_id)
     dataset_name, dataset_version = await asyncio.to_thread(dataset_meta_from_dir, dataset_dir)
+
+    running_cost_usd = 0.0
+    cost_lock = asyncio.Lock()
 
     # Pass 1: Retrieval & Generation
     pass1_outputs: list[tuple[GoldenItem, NaivePipelineOutput]] = []
@@ -553,6 +568,12 @@ async def run_evaluation(
             )
             out = await pipeline.run(conn=conn, question=item.question, auth_ctx=ctx)
             pass1_outputs.append((item, out))
+            running_cost_usd += catalog.compute_cost_usd(out.usage)
+            if max_cost_usd is not None and running_cost_usd > max_cost_usd:
+                raise RuntimeError(
+                    f"Evaluation cost ${running_cost_usd:.4f} "
+                    f"exceeded max_cost_usd=${max_cost_usd:.2f}"
+                )
             if idx % 15 == 0 or idx == total_items:
                 print(f"[run_eval] pass1 {idx}/{total_items}", file=sys.stderr, flush=True)
 
@@ -607,7 +628,22 @@ async def run_evaluation(
         judge_cost = 0.0
 
         async with judge_sem:
-            if item.category in ANSWERABLE_CATEGORIES and not out.abstained:
+            if judge_calibration_mode:
+                f_out, f_usage = await judge_faithfulness(
+                    active_judge_llm,
+                    question=item.question,
+                    answer=out.answer,
+                    retrieved_chunks=out.retrieved[:5],
+                )
+                judge_cost += catalog.compute_cost_usd(f_usage)
+                faith_verdict = JudgeVerdictRecord(
+                    passed=f_out.supported,
+                    reason=f_out.reason,
+                    unsupported_claims=f_out.unsupported_claims,
+                    prompt_version=FAITHFULNESS_PROMPT_VERSION,
+                    usage=f_usage,
+                )
+            elif item.category in ANSWERABLE_CATEGORIES and not out.abstained:
                 f_out, f_usage = await judge_faithfulness(
                     active_judge_llm,
                     question=item.question,
@@ -644,6 +680,15 @@ async def run_evaluation(
                 )
                 judge_cost += catalog.compute_cost_usd(p_usage)
                 premise_handled = p_out.premise_corrected
+
+        nonlocal running_cost_usd
+        async with cost_lock:
+            running_cost_usd += judge_cost
+            if max_cost_usd is not None and running_cost_usd > max_cost_usd:
+                raise RuntimeError(
+                    f"Evaluation cost ${running_cost_usd:.4f} "
+                    f"exceeded max_cost_usd=${max_cost_usd:.2f}"
+                )
 
         stage_lat = dict(out.stage_latency_ms)
         if r20 is not None:
@@ -693,7 +738,11 @@ async def run_evaluation(
     ts = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
     split_tag = "" if split == "test" else f"_{split}"
     run_id = f"{run_slug}{split_tag}__{ts}"
-    per_query_rel = f"evals/results/per_query/{run_id}.jsonl"
+    per_query_rel = (
+        f"evals/results/judge_calibration/{run_id}.per_query.jsonl"
+        if judge_calibration_mode
+        else f"evals/results/per_query/{run_id}.jsonl"
+    )
 
     report = _compute_report(
         run_id=run_id,
@@ -712,6 +761,9 @@ async def run_evaluation(
         per_query_rel_path=per_query_rel,
     )
     report.config["retrieval"]["mode"] = retrieval_mode
+    if judge_calibration_mode:
+        report.config["judge_calibration_mode"] = True
+        report.config["allow_abstention"] = False
     if baseline_per_query_path is not None and await asyncio.to_thread(
         baseline_per_query_path.is_file
     ):
@@ -720,6 +772,17 @@ async def run_evaluation(
         )
 
     def _persist() -> None:
+        if judge_calibration_mode:
+            cal_dir = results_dir / "judge_calibration"
+            cal_dir.mkdir(parents=True, exist_ok=True)
+            pq_path = cal_dir / f"{run_id}.per_query.jsonl"
+            pq_path.write_text(
+                "\n".join(r.model_dump_json() for r in records) + "\n", encoding="utf-8"
+            )
+            res_path = cal_dir / f"{run_id}.json"
+            res_path.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+            return
+
         results_dir.mkdir(parents=True, exist_ok=True)
         pq_dir = results_dir / "per_query"
         pq_dir.mkdir(parents=True, exist_ok=True)
@@ -793,7 +856,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--judge-validation", type=Path, default=None)
     parser.add_argument("--baseline-per-query", type=Path, default=None)
     parser.add_argument("--reference-date", type=str, default=None)
+    parser.add_argument("--judge-calibration-mode", action="store_true")
+    parser.add_argument("--max-cost-usd", type=float, default=None)
     args = parser.parse_args(argv)
+
+    if args.judge_calibration_mode and args.split != "dev":
+        parser.error("--judge-calibration-mode is only allowed with --split dev")
+    max_cost = (
+        args.max_cost_usd
+        if args.max_cost_usd is not None
+        else (0.30 if args.judge_calibration_mode else None)
+    )
 
     settings = Settings()
     eval_clock: FixedClock = build_eval_clock(settings, cli_date=args.reference_date)
@@ -809,6 +882,8 @@ def main(argv: list[str] | None = None) -> int:
             judge_validation_path=args.judge_validation,
             baseline_per_query_path=args.baseline_per_query,
             reference_date=eval_clock.today(),
+            judge_calibration_mode=args.judge_calibration_mode,
+            max_cost_usd=max_cost,
         )
     )
     print(report.model_dump_json(indent=2))

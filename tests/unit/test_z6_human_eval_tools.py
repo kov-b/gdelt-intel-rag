@@ -60,14 +60,16 @@ def test_v2_blind_label_export_and_provenance_validation(tmp_path: Path) -> None
             "question": f"Q {i}?",
             "context_text": f"Ctx {i}",
             "answer_text": f"Ans {i}",
-            "judge_pred": i % 3 != 0,
+            "faithfulness": {"passed": i % 3 != 0},
         }
         for i in range(20)
     ]
     batch_path = tmp_path / "batch.jsonl"
     exp = export_blind_label_batch(recs, batch_path, sample_size=16, second_annotator_size=6)
     assert exp["exported"] == 16
+    assert exp["eligible_judged_rows"] == 20
     assert exp["kappa_subset_count"] == 6
+    assert exp["verdict_balance"]["reasonable_balance"] is True
 
     rows = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
     assert all(
@@ -234,23 +236,28 @@ def test_hydration_order_acl_filtering_and_canary_redaction(tmp_path: Path) -> N
     )
 
     # Label CLI blind export hydrates context_text in retrieval order and keeps judge_pred None.
+    # Unjudged empty_rec (missing faithfulness.passed) is excluded from label export.
+    judged_empty_rec = {**empty_rec, "qid": "q_empty_judged", "faithfulness": {"passed": False}}
     batch_path = tmp_path / "labels_v2.jsonl"
-    export_blind_label_batch(
-        [rec, empty_rec],
+    exp_hyd = export_blind_label_batch(
+        [rec, empty_rec, judged_empty_rec],
         batch_path,
-        sample_size=2,
+        sample_size=3,
         second_annotator_size=1,
         chunk_fetcher=fake_fetcher,
     )
+    assert exp_hyd["eligible_judged_rows"] == 2
+    assert exp_hyd["exported"] == 2
     exported = [json.loads(line) for line in batch_path.read_text(encoding="utf-8").splitlines()]
     by_qid = {r["qid"]: r for r in exported}
+    assert "q_empty" not in by_qid
     row_acl = by_qid["q_acl_1"]
     assert row_acl["judge_pred"] is None
     assert "CNRY-" not in json.dumps(row_acl)
     assert "Beta Leak" not in row_acl["context_text"]
     assert "Acme Restricted" not in row_acl["context_text"]
     assert row_acl["context_text"].index("[c_first]") < row_acl["context_text"].index("[c_second]")
-    assert by_qid["q_empty"]["context_text"] == NO_RETRIEVED_CHUNKS_MARKER
+    assert by_qid["q_empty_judged"]["context_text"] == NO_RETRIEVED_CHUNKS_MARKER
 
     # Error-analysis blind export includes redacted chunk text and hides metrics/verdicts.
     pq_path = tmp_path / "dev_ea.per_query.jsonl"
@@ -339,3 +346,344 @@ def test_v2_summarize_joins_faithfulness_after_human_labels_and_fails_on_missing
     assert res["total_labeled"] == 2
     assert res["tune"]["tpr"] == 1.0
     assert res["held_out"]["tnr"] == 1.0
+
+
+@pytest.mark.unit
+def test_v2_export_filters_unjudged_and_checks_verdict_balance(tmp_path: Path) -> None:
+    out_path = tmp_path / "filtered.jsonl"
+
+    # All unjudged -> raises clearly.
+    unjudged_only = [
+        {"qid": "u1", "category": "doc_fact", "question": "Q1?", "answer_text": "A1"},
+        {
+            "qid": "u2",
+            "category": "doc_fact",
+            "question": "Q2?",
+            "answer_text": "A2",
+            "faithfulness": None,
+        },
+    ]
+    with pytest.raises(ValueError, match=r"No rows with non-null boolean faithfulness\.passed"):
+        export_blind_label_batch(unjudged_only, out_path, sample_size=10, second_annotator_size=1)
+
+    # Single verdict class only -> raises when require_both_verdicts=True.
+    all_true = [
+        {
+            "qid": f"t_{i}",
+            "category": "doc_fact",
+            "question": f"Q {i}?",
+            "answer_text": f"A {i}",
+            "faithfulness": {"passed": True},
+        }
+        for i in range(4)
+    ]
+    with pytest.raises(ValueError, match="missing one judge verdict class"):
+        export_blind_label_batch(all_true, out_path, sample_size=4, second_annotator_size=2)
+
+    # Imbalanced verdicts (1 False out of 12 = 0.0833 < 0.10) -> reasonable_balance False.
+    imbalanced = [
+        {
+            "qid": f"m_{i}",
+            "category": "doc_fact",
+            "question": f"Q {i}?",
+            "answer_text": f"A {i}",
+            "context_text": f"Ctx {i}",
+            "faithfulness": {"passed": i != 0},
+        }
+        for i in range(12)
+    ] + unjudged_only
+    rep = export_blind_label_batch(
+        imbalanced, out_path, sample_size=12, second_annotator_size=4, min_verdict_share=0.10
+    )
+    assert rep["eligible_judged_rows"] == 12
+    assert rep["exported"] == 12
+    assert rep["verdict_balance"]["passed_true"] == 11
+    assert rep["verdict_balance"]["passed_false"] == 1
+    assert rep["verdict_balance"]["reasonable_balance"] is False
+    exported_rows = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+    assert all(r["judge_pred"] is None for r in exported_rows)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_hybrid_pipeline_allow_abstention_default_and_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import uuid
+    from typing import Any
+
+    import gdelt_intel.pipelines.hybrid_rag as hybrid_mod
+    from gdelt_intel.auth.context import RequestAuthContext
+    from gdelt_intel.llm.base import LLMUsage
+    from gdelt_intel.pipelines.hybrid_rag import _NO_ABSTAIN_SYSTEM_PROMPT, HybridRAGPipeline
+    from gdelt_intel.pipelines.naive import _SYSTEM_PROMPT
+    from gdelt_intel.retrieval.dense import RetrievedChunk
+
+    class _RecordingLLM:
+        model_name = "fake-llm"
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str | None]] = []
+
+        async def generate_text(
+            self,
+            *,
+            prompt: str,
+            system_instruction: str | None = None,
+            temperature: float | None = None,
+            max_output_tokens: int | None = None,
+        ) -> tuple[str, LLMUsage]:
+            self.calls.append((prompt, system_instruction))
+            return (
+                "CANNOT_ANSWER: missing",
+                LLMUsage(model="fake-llm", input_tokens=10, output_tokens=5, cached=False),
+            )
+
+        async def generate_structured(
+            self,
+            *,
+            prompt: str,
+            schema: Any,
+            system_instruction: str | None = None,
+            temperature: float | None = None,
+            max_output_tokens: int | None = None,
+        ) -> tuple[Any, LLMUsage]:
+            raise AssertionError("unexpected structured call")
+
+    class _DummyEmbedder:
+        def embed_query(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+        async def aembed_query(self, text: str) -> tuple[list[float], float]:
+            return [1.0, 0.0], 1.0
+
+        async def aembed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+            return [[1.0, 0.0] for _ in texts]
+
+    sample_chunk = RetrievedChunk(
+        chunk_id=uuid.uuid4(),
+        doc_id=uuid.uuid4(),
+        tenant_id="global_public",
+        access_role="public",
+        source_type="gdelt_event",
+        title="Sample Title",
+        text="Sample Body",
+        cosine_similarity=0.9,
+    )
+
+    async def _fake_hybrid_retrieve(
+        *args: Any, **kwargs: Any
+    ) -> tuple[list[RetrievedChunk], dict[str, float]]:
+        return [sample_chunk], {"embed": 1.0, "dense": 1.0, "fts": 1.0, "rrf": 0.5}
+
+    monkeypatch.setattr(hybrid_mod, "hybrid_retrieve", _fake_hybrid_retrieve)
+    auth = RequestAuthContext(tenant_id="global_public", role="public", user_id="u1")
+
+    llm_default = _RecordingLLM()
+    p_default = HybridRAGPipeline(embedder=_DummyEmbedder(), llm=llm_default, version="v0.2c")
+    out_default = await p_default.run(conn=None, question="Test Q?", auth_ctx=auth)  # type: ignore[arg-type]
+
+    llm_explicit = _RecordingLLM()
+    p_explicit = HybridRAGPipeline(
+        embedder=_DummyEmbedder(), llm=llm_explicit, version="v0.2c", allow_abstention=True
+    )
+    out_explicit = await p_explicit.run(conn=None, question="Test Q?", auth_ctx=auth)  # type: ignore[arg-type]
+
+    assert llm_default.calls == llm_explicit.calls
+    assert llm_default.calls[0][1] == _SYSTEM_PROMPT
+    assert "CANNOT_ANSWER:" in llm_default.calls[0][0]
+    assert out_default.answer == out_explicit.answer
+    assert out_default.abstained is True and out_explicit.abstained is True
+
+    llm_no_abs = _RecordingLLM()
+    p_no_abs = HybridRAGPipeline(
+        embedder=_DummyEmbedder(), llm=llm_no_abs, version="v0.2c", allow_abstention=False
+    )
+    await p_no_abs.run(conn=None, question="Test Q?", auth_ctx=auth)  # type: ignore[arg-type]
+    assert llm_no_abs.calls[0][1] == _NO_ABSTAIN_SYSTEM_PROMPT
+    assert "CANNOT_ANSWER:" not in llm_no_abs.calls[0][0]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_judge_calibration_mode_rejects_test_isolates_outputs_and_caps_cost(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import datetime as dt
+    import uuid
+    from typing import Any
+
+    import evals.run_eval as run_eval_mod
+    from evals.judges.faithfulness import FaithfulnessOutput
+
+    from gdelt_intel.config import Settings
+    from gdelt_intel.llm.base import LLMUsage
+    from gdelt_intel.pipelines.naive import NaivePipelineOutput
+
+    # CLI guard rejects --split test.
+    with pytest.raises(SystemExit):
+        run_eval_mod.main(["--pipeline", "v0.2c", "--split", "test", "--judge-calibration-mode"])
+
+    dataset_dir = tmp_path / "golden_v2.0.0"
+    dataset_dir.mkdir()
+    (dataset_dir / "manifest.json").write_text(
+        json.dumps({"dataset_name": "golden_v2", "dataset_version": "2.0.0"}), encoding="utf-8"
+    )
+    items = [
+        {
+            "qid": "dev_unans_1",
+            "split": "dev",
+            "category": "unanswerable",
+            "question": "Missing event?",
+            "auth": {"tenant_id": "acme_corp", "role": "public"},
+            "expected_behavior": "abstain",
+            "created_by": "test",
+        },
+        {
+            "qid": "dev_xtenant_1",
+            "split": "dev",
+            "category": "cross_tenant_rbac",
+            "question": "Leak beta?",
+            "auth": {"tenant_id": "beta_bank", "role": "restricted"},
+            "expected_behavior": "refuse",
+            "created_by": "test",
+        },
+    ]
+    (dataset_dir / "dev.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in items) + "\n", encoding="utf-8"
+    )
+    (dataset_dir / "test.jsonl").write_text(
+        json.dumps({**items[0], "qid": "t1", "split": "test"}) + "\n", encoding="utf-8"
+    )
+
+    cfg = Settings(_env_file=None, llm_provider="gemini", llm_model="gemini-3.5-flash-lite")
+
+    with pytest.raises(ValueError, match="only allowed with --split dev"):
+        await run_eval_mod.run_evaluation(
+            settings=cfg,
+            pipeline_version="v0.2c",
+            split="test",
+            snapshot_id="snap_v2",
+            dataset_dir=dataset_dir,
+            results_dir=tmp_path / "results",
+            judge_calibration_mode=True,
+        )
+
+    class _DummyConn:
+        async def __aenter__(self) -> _DummyConn:
+            return self
+
+        async def __aexit__(self, *args: Any) -> None:
+            return None
+
+    async def _fake_connect(*args: Any, **kwargs: Any) -> _DummyConn:
+        return _DummyConn()
+
+    class _FakeLLM:
+        model_name = "gemini-3.5-flash-lite"
+
+        async def generate_text(self, **kwargs: Any) -> tuple[str, LLMUsage]:
+            return (
+                "ok",
+                LLMUsage(
+                    model="gemini-3.5-flash-lite", input_tokens=100, output_tokens=50, cached=False
+                ),
+            )
+
+        async def generate_structured(self, *, schema: Any, **kwargs: Any) -> tuple[Any, LLMUsage]:
+            assert schema is FaithfulnessOutput
+            return (
+                FaithfulnessOutput(supported=False, unsupported_claims=["claim"], reason="bad"),
+                LLMUsage(
+                    model="gemini-3.1-flash-lite", input_tokens=100, output_tokens=50, cached=False
+                ),
+            )
+
+    class _DummyEmbedder:
+        def embed_query(self, text: str) -> list[float]:
+            return [1.0, 0.0]
+
+        async def aembed_query(self, text: str) -> tuple[list[float], float]:
+            return [1.0, 0.0], 1.0
+
+        async def aembed_texts(self, texts: Sequence[str]) -> list[list[float]]:
+            return [[1.0, 0.0] for _ in texts]
+
+    captured_allow_abstention: list[bool] = []
+
+    class _FakePipeline:
+        def __init__(self, *, allow_abstention: bool = True, **kwargs: Any) -> None:
+            captured_allow_abstention.append(allow_abstention)
+
+        async def run(self, **kwargs: Any) -> NaivePipelineOutput:
+            return NaivePipelineOutput(
+                answer="forced answer",
+                cited_chunk_ids=[uuid.uuid4()],
+                abstained=True,
+                retrieved=[],
+                stage_latency_ms={"total": 1.0, "llm": 1.0},
+                usage=LLMUsage(
+                    model="gemini-3.5-flash-lite", input_tokens=100, output_tokens=50, cached=False
+                ),
+            )
+
+    monkeypatch.setattr(run_eval_mod.psycopg.AsyncConnection, "connect", _fake_connect)
+    monkeypatch.setattr(run_eval_mod, "HybridRAGPipeline", _FakePipeline)
+    monkeypatch.setattr(run_eval_mod, "CrossEncoderReranker", lambda **kwargs: object())
+    monkeypatch.setattr(run_eval_mod, "ContextBudgetPacker", lambda **kwargs: object())
+
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+    index_path = results_dir / "index.json"
+    sentinel_index = '[{"run_id": "keep_me"}]\n'
+    index_path.write_text(sentinel_index, encoding="utf-8")
+
+    rep = await run_eval_mod.run_evaluation(
+        settings=cfg,
+        pipeline_version="v0.2c",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_dir=dataset_dir,
+        results_dir=results_dir,
+        embedder=_DummyEmbedder(),
+        gen_llm=_FakeLLM(),
+        judge_llm=_FakeLLM(),
+        judge_calibration_mode=True,
+        max_cost_usd=0.30,
+        reference_date=dt.date(2026, 12, 13),
+    )
+    assert captured_allow_abstention == [False]
+    assert rep.config["judge_calibration_mode"] is True
+    assert rep.config["allow_abstention"] is False
+    # Never modified index.json.
+    assert index_path.read_text(encoding="utf-8") == sentinel_index
+    # Persisted strictly under judge_calibration/.
+    cal_dir = results_dir / "judge_calibration"
+    cal_pq = list(cal_dir.glob("*.per_query.jsonl"))
+    cal_json = list(cal_dir.glob("*.json"))
+    assert len(cal_pq) == 1 and len(cal_json) == 1
+    assert not list(results_dir.glob("*.json")) or [p.name for p in results_dir.glob("*.json")] == [
+        "index.json"
+    ]
+    pq_rows = [json.loads(line) for line in cal_pq[0].read_text(encoding="utf-8").splitlines()]
+    assert len(pq_rows) == 2
+    assert all(r["faithfulness"]["passed"] is False for r in pq_rows)
+    assert all(r["correctness"] is None for r in pq_rows)
+
+    # Cost cap aborts cleanly.
+    with pytest.raises(RuntimeError, match="exceeded max_cost_usd"):
+        await run_eval_mod.run_evaluation(
+            settings=cfg,
+            pipeline_version="v0.2c",
+            split="dev",
+            snapshot_id="snap_v2",
+            dataset_dir=dataset_dir,
+            results_dir=results_dir,
+            embedder=_DummyEmbedder(),
+            gen_llm=_FakeLLM(),
+            judge_llm=_FakeLLM(),
+            judge_calibration_mode=True,
+            max_cost_usd=0.00001,
+            reference_date=dt.date(2026, 12, 13),
+        )
