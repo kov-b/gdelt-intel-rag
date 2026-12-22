@@ -15,6 +15,12 @@ from urllib.parse import urlparse, urlunparse
 
 import psycopg
 
+from evals.context_hydration import (
+    NO_RETRIEVED_CHUNKS_MARKER,
+    ChunkFetcher,
+    hydrate_record_chunks,
+    make_db_chunk_fetcher,
+)
 from evals.metrics import redact_canaries
 from evals.schemas import PerQueryRecord
 from gdelt_intel.config import Settings
@@ -261,6 +267,8 @@ def export_blind_error_analysis_v2(
     *,
     limit: int = 100,
     seed: int = 42,
+    eval_database_url: str | None = None,
+    chunk_fetcher: ChunkFetcher | None = None,
 ) -> dict[str, Any]:
     """Export blind stratified DEV traces (`traces.md` + empty `coding_sheet.csv`, `H1`)."""
     raw_lines = [
@@ -274,6 +282,10 @@ def export_blind_error_analysis_v2(
     rng.shuffle(others)
     selected = (failures + others)[:limit]
     rng.shuffle(selected)
+
+    fetcher = chunk_fetcher
+    if fetcher is None and eval_database_url:
+        fetcher = make_db_chunk_fetcher(eval_database_url, preloaded_records=selected)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     trace_lines = [
@@ -289,11 +301,26 @@ def export_blind_error_analysis_v2(
         cat = str(rec.get("category", "unknown"))
         question = redact_canaries(str(rec.get("question", "")))
         answer = redact_canaries(str(rec.get("answer_text", "")))
+        chunks = hydrate_record_chunks(rec, fetcher)
         trace_lines.extend(
             [
                 f"## {idx}. `{qid}` ({cat})",
                 f"- **Question:** {question}",
                 f"- **Abstained:** `{rec.get('abstained', False)}`",
+            ]
+        )
+        if chunks:
+            trace_lines.append("- **Retrieved Chunks (redacted):**")
+            for ch in chunks:
+                title = ch.title.strip()
+                if title:
+                    trace_lines.append(f"  - `{ch.chunk_id}` — {title}: {ch.text}")
+                else:
+                    trace_lines.append(f"  - `{ch.chunk_id}` — {ch.text}")
+        else:
+            trace_lines.append(f"- **Retrieved Chunks (redacted):** {NO_RETRIEVED_CHUNKS_MARKER}")
+        trace_lines.extend(
+            [
                 f"- **Answer (redacted):** {answer}",
                 "",
             ]
@@ -379,7 +406,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.v2_blind_export:
         if args.per_query_dev is None:
             raise ValueError("--per-query-dev is required with --v2-blind-export")
-        rep = export_blind_error_analysis_v2(args.per_query_dev, args.out_dir, limit=args.limit)
+        settings = Settings()
+        rep = export_blind_error_analysis_v2(
+            args.per_query_dev,
+            args.out_dir,
+            limit=args.limit,
+            eval_database_url=settings.eval_database_url.get_secret_value(),
+        )
         print(json.dumps(rep, indent=2))
         return 0
 
