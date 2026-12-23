@@ -57,4 +57,59 @@
   4. Point the eval at `snap_v2` for this run: `EVAL_DATABASE_URL=postgresql://app_reader:<reader password>@localhost:5432/gdelt_rag_v2`.
 - **Judge calibration note (`DEV-008`, 2026-12-22):** Because the production `v0.2c` DEV run abstains on `114/150` rows (leaving only `36` judged rows), faithfulness judge calibration (`Z6-labels` / `Z6-kappa`) uses a separate `v0.2c` DEV run with abstention disabled (`--judge-calibration-mode`, `allow_abstention=False`, PostgreSQL RLS enabled), saved under `evals/results/judge_calibration/` and excluded from `evals/results/index.json` (`150/150` judged: `138` True / `12` False, `0/14` RBAC leaks, `\$0.1828`). Only `12` judge-`False` rows appear, so the TNR confidence interval will be wide. For `Z6-kappa`, the `50` `in_kappa_subset` rows are stratified by judge verdict (`6` judge-`False` + `44` judge-`True`, chosen at random within each group with fixed seed `42` via `--kappa-false-target 6 --seed 42`); the `75`/`75` `tune`/`held_out` split, `judge_pred: null`, production defaults (`allow_abstention=True`), real `v0.2c` DEV results, and `Z6-coding` error-analysis sheets remain unchanged.
 - **Reference-labeller note (`DEV-009`, 2026-12-22):** The user chose to have Claude label the `150` Z6 faithfulness rows instead of a person (`label_source: "claude"` in `evals/labels/faithfulness_v2_dev_150.jsonl`). These labels are not human evidence. Summary results built with `evals.label_cli --v2-summarize --allow-llm-labels` are written to `evals/results/faithfulness_v2_claude_ref.json` (`human_evidence: false`) and reported as agreement with Claude as a reference labeller rather than as TPR/TNR against human gold. The `50` `in_kappa_subset` rows still need an independent human second labeller (`human:<id>`), so kappa is not yet reported and this gate remains `waiting`.
+
+## LLM Reference Agreement Results (Not Human Evidence)
+
+All numbers below measure **LLM reference agreement only — not human evidence and not human-gold TPR/TNR**. Reproduce them with:
+
+```bash
+.venv/bin/python scripts/summarize_z6_llm_reference.py
+```
+
+Machine-readable outputs: `evals/results/faithfulness_v2_claude_ref.json` (`human_evidence: false`) and `evals/results/faithfulness_v2_llm_majority_ref.json` (`human_evidence: false`).
+
+### Small-Sample Warning
+
+The number of unfaithful examples in every reference view below is small: **`10`** vs Claude (all `150` rows), **`7`** by 3-model majority on the `14` disagreement rows, and **`11`** by implied 3-model majority across all `150` rows. Because of these small denominators, negative-class agreement estimates carry wide 95% Wilson confidence intervals and should be interpreted qualitatively alongside the specific missed row IDs.
+
+### 1. Judge vs Claude — All `150` Rows (LLM Reference Agreement, Not Human Evidence)
+
+| Metric (LLM Reference Agreement) | Value | 95% Wilson CI |
+|---|---:|---:|
+| Overall agreement (`n=150`) | `136/150` (`90.67%`) | `[84.94%, 94.36%]` |
+| `tune` agreement (`n=75`) | `67/75` (`89.33%`) | `[80.34%, 94.50%]` |
+| `held_out` agreement (`n=75`) | `69/75` (`92.00%`) | `[83.63%, 96.28%]` |
+| Unfaithful caught vs Claude (`n=10`, small sample) | `4/10` (`40.00%`) | `[16.82%, 68.73%]` |
+| Unfaithful missed vs Claude (`n=10`, small sample) | `6/10` (`60.00%`) | — |
+| False alarms on Claude-faithful rows | `8` | — |
+
+- **Caught unfaithful (`4`):** `lbl_v2_045`, `lbl_v2_079`, `lbl_v2_111`, `lbl_v2_146`
+- **Missed unfaithful (`6`):** `lbl_v2_015` (`dev_metrics_004`, `tune`), `lbl_v2_040` (`dev_temporal_003`, `tune`), `lbl_v2_046` (`dev_timeline_003`, `held_out`), `lbl_v2_048` (`dev_falseprem_002`, `tune`), `lbl_v2_049` (`dev_temporal_011`, `held_out`), `lbl_v2_067` (`dev_temporal_015`, `tune`)
+- **False alarms vs Claude (`8`):** `lbl_v2_068`, `lbl_v2_081`, `lbl_v2_087`, `lbl_v2_091`, `lbl_v2_097`, `lbl_v2_135`, `lbl_v2_139`, `lbl_v2_148`
+
+### 2. Judge vs 3-Model Majority (`gemini-3.1-flash-lite`, `claude`, `gpt-6`) — `14` Disagreement Rows (LLM Reference Agreement, Not Human Evidence)
+
+`gpt-6` reviewed the `14` disagreement rows blind (`evals/labels/faithfulness_v2_disagreements_gpt6.jsonl`, `label_source: "gpt-6"`, `human_evidence: false`), siding with the Gemini judge on **`9/14` (`64.29%`)** and with Claude on **`5/14` (`35.71%`)**.
+
+| Metric (LLM Reference Agreement) | Value | 95% Wilson CI |
+|---|---:|---:|
+| Disagreement-set agreement with 3-model majority (`n=14`) | `9/14` (`64.29%`) | `[38.76%, 83.66%]` |
+| Unfaithful caught vs 3-model majority (`n=7`, small sample) | `5/7` (`71.43%`) | `[35.89%, 91.78%]` |
+| Unfaithful missed vs 3-model majority (`n=7`, small sample) | `2/7` (`28.57%`) | — |
+| False alarms on majority-faithful disagreement rows | `3/7` | — |
+
+- **Caught unfaithful (`5`):** `lbl_v2_068`, `lbl_v2_087`, `lbl_v2_097`, `lbl_v2_135`, `lbl_v2_148`
+- **Missed unfaithful (`2`):** `lbl_v2_015` (`dev_metrics_004`, `tune`), `lbl_v2_046` (`dev_timeline_003`, `held_out`)
+- **False alarms (`3`):** `lbl_v2_081` (`dev_multihop_002`, `held_out`), `lbl_v2_091` (`dev_docfact_018`, `tune`), `lbl_v2_139` (`dev_metrics_001`, `tune`)
+
+### 3. Implied Full `150`-Row 3-Model Majority (LLM Reference Agreement, Not Human Evidence)
+
+Because the judge and Claude agreed on `136/150` rows (fixing 2-of-3 votes on those rows regardless of `gpt-6`), combining those `136` rows with the `14` `gpt-6`-tiebroken rows yields: `145/150` (`96.67%`, 95% CI `[92.43%, 98.57%]`) agreement, `9/11` (`81.82%`, 95% CI `[52.30%, 94.86%]`) majority-unfaithful rows caught (small sample: `n=11`), `2/11` missed (`lbl_v2_015`, `lbl_v2_046`), and `3` majority-faithful false alarms (`lbl_v2_081`, `lbl_v2_091`, `lbl_v2_139`). **Caveat:** the Gemini judge is one of the three voters and `gpt-6` only reviewed the `14` disagreements, so this figure is not independent human validation.
+
+## Still Open (Why Status Remains `waiting`)
+
+- No human labels (`label_source: "human:<id>"`) on the `150` Z6 faithfulness calibration rows.
+- No independent human second labeller (`second_label_source: "human:<id>"`) on the `50` `in_kappa_subset` rows, so Cohen's kappa has not been computed.
+- The `100` `Z6-coding` error-analysis traces (`evals/human/error_analysis_v2/`) are not yet coded by a human.
+
 - **Status:** waiting

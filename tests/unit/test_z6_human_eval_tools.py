@@ -925,3 +925,111 @@ def test_v2_summarize_allow_llm_labels_rules_and_cli(
                 str(pq_path),
             ]
         )
+
+
+@pytest.mark.unit
+def test_summarize_z6_llm_reference_majority_and_validation(tmp_path: Path) -> None:
+    import sys
+
+    scripts_dir = str(Path(__file__).resolve().parents[2] / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import summarize_z6_llm_reference as sum_mod
+
+    # 4 rows:
+    # lbl_1 (tune): judge=T, claude=T -> unanimous T
+    # lbl_2 (tune): judge=F, claude=F -> unanimous F (caught)
+    # lbl_3 (held_out): judge=T, claude=F, gpt-6=F -> majority F (missed)
+    # lbl_4 (held_out): judge=F, claude=T, gpt-6=T -> majority T (false alarm)
+    claude_rows = [
+        {
+            "label_id": "lbl_1",
+            "qid": "q1",
+            "split_half": "tune",
+            "gold_faithful": True,
+            "label_source": "claude",
+        },
+        {
+            "label_id": "lbl_2",
+            "qid": "q2",
+            "split_half": "tune",
+            "gold_faithful": False,
+            "label_source": "claude",
+        },
+        {
+            "label_id": "lbl_3",
+            "qid": "q3",
+            "split_half": "held_out",
+            "gold_faithful": False,
+            "label_source": "claude",
+        },
+        {
+            "label_id": "lbl_4",
+            "qid": "q4",
+            "split_half": "held_out",
+            "gold_faithful": True,
+            "label_source": "claude",
+        },
+    ]
+    pq_rows = [
+        {"qid": "q1", "faithfulness": {"passed": True}},
+        {"qid": "q2", "faithfulness": {"passed": False}},
+        {"qid": "q3", "faithfulness": {"passed": True}},
+        {"qid": "q4", "faithfulness": {"passed": False}},
+    ]
+    tb_rows = [
+        {
+            "label_id": "lbl_3",
+            "qid": "q3",
+            "gold_faithful": False,
+            "label_source": "gpt-6",
+            "human_evidence": False,
+        },
+        {
+            "label_id": "lbl_4",
+            "qid": "q4",
+            "gold_faithful": True,
+            "label_source": "gpt-6",
+            "human_evidence": False,
+        },
+    ]
+    c_path = tmp_path / "claude.jsonl"
+    pq_path = tmp_path / "pq.jsonl"
+    tb_path = tmp_path / "tb.jsonl"
+    c_path.write_text("\n".join(json.dumps(r) for r in claude_rows) + "\n", encoding="utf-8")
+    pq_path.write_text("\n".join(json.dumps(r) for r in pq_rows) + "\n", encoding="utf-8")
+    tb_path.write_text("\n".join(json.dumps(r) for r in tb_rows) + "\n", encoding="utf-8")
+
+    rep = sum_mod.compute_llm_reference_summary(
+        claude_labels=c_path,
+        tiebreaker_labels=tb_path,
+        per_query_dev=pq_path,
+    )
+    assert rep["human_evidence"] is False
+    assert rep["judge_vs_claude_150"]["agree"] == 2
+    assert rep["judge_vs_claude_150"]["judge_caught_unfaithful_label_ids"] == ["lbl_2"]
+    assert [r["label_id"] for r in rep["judge_vs_claude_150"]["judge_missed_unfaithful_rows"]] == [
+        "lbl_3"
+    ]
+    d = rep["disagreements_14_vs_three_model_majority"]
+    assert d["n"] == 2
+    assert d["agree"] == 0
+    assert d["tiebreaker_sides_with_claude"] == 2
+    assert d["majority_unfaithful_count"] == 1
+    assert d["judge_caught_unfaithful_count"] == 0
+    assert [r["label_id"] for r in d["judge_missed_unfaithful_rows"]] == ["lbl_3"]
+    assert [r["label_id"] for r in d["judge_false_alarm_rows"]] == ["lbl_4"]
+
+    f = rep["full_150_implied_three_model_majority"]
+    assert f["agree"] == 2 and f["majority_unfaithful_count"] == 2
+    assert f["judge_caught_unfaithful_label_ids"] == ["lbl_2"]
+
+    # Rejects tiebreaker missing a disagreement row.
+    bad_tb = tmp_path / "bad_tb.jsonl"
+    bad_tb.write_text(json.dumps(tb_rows[0]) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="do not match exact Gemini-vs-Claude disagreement set"):
+        sum_mod.compute_llm_reference_summary(
+            claude_labels=c_path,
+            tiebreaker_labels=bad_tb,
+            per_query_dev=pq_path,
+        )
