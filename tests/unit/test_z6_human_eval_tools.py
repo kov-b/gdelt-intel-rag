@@ -750,3 +750,178 @@ def test_stratified_kappa_subset_is_reproducible_and_preserves_split(tmp_path: P
             seed=42,
             kappa_false_target=51,
         )
+
+
+@pytest.mark.unit
+def test_v2_summarize_allow_llm_labels_rules_and_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import evals.label_cli as label_cli_mod
+
+    rows = [
+        {
+            "label_id": "lbl_v2_001",
+            "split_half": "tune",
+            "in_kappa_subset": True,
+            "qid": "q_1",
+            "gold_faithful": True,
+            "label_source": "claude",
+            "second_gold_faithful": None,
+            "second_label_source": "",
+            "judge_pred": None,
+        },
+        {
+            "label_id": "lbl_v2_002",
+            "split_half": "tune",
+            "in_kappa_subset": False,
+            "qid": "q_2",
+            "gold_faithful": False,
+            "label_source": "claude",
+            "second_gold_faithful": None,
+            "second_label_source": "",
+            "judge_pred": None,
+        },
+        {
+            "label_id": "lbl_v2_003",
+            "split_half": "held_out",
+            "in_kappa_subset": True,
+            "qid": "q_3",
+            "gold_faithful": True,
+            "label_source": "claude",
+            "second_gold_faithful": None,
+            "second_label_source": "",
+            "judge_pred": None,
+        },
+        {
+            "label_id": "lbl_v2_004",
+            "split_half": "held_out",
+            "in_kappa_subset": False,
+            "qid": "q_4",
+            "gold_faithful": False,
+            "label_source": "claude",
+            "second_gold_faithful": None,
+            "second_label_source": "",
+            "judge_pred": None,
+        },
+    ]
+    labels_path = tmp_path / "claude_labels.jsonl"
+    labels_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    # q_1: T/T, q_2: F/T (disagree), q_3: T/T, q_4: F/F
+    pq_path = tmp_path / "cal.per_query.jsonl"
+    pq_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"qid": "q_1", "faithfulness": {"passed": True}}),
+                json.dumps({"qid": "q_2", "faithfulness": {"passed": True}}),
+                json.dumps({"qid": "q_3", "faithfulness": {"passed": True}}),
+                json.dumps({"qid": "q_4", "faithfulness": {"passed": False}}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Default mode rejects claude labels.
+    with pytest.raises(ValueError, match="expected 'human:<id>'"):
+        summarize_v2_judge_validation(labels_path, per_query_dev=pq_path)
+
+    # Opt-in mode summarizes reference agreement without TPR/TNR or kappa.
+    rep = summarize_v2_judge_validation(labels_path, per_query_dev=pq_path, allow_llm_labels=True)
+    assert rep["kind"] == "judge_reference_agreement"
+    assert rep["human_evidence"] is False
+    assert rep["reference_labeller"] == "claude"
+    assert rep["total_labeled"] == 4
+    assert rep["qid_overlap_count"] == 0
+    assert rep["inter_annotator_kappa"] is None
+    assert rep["second_labeller_status"] == "pending_human_second_labeller"
+    for section in ("overall", "tune", "held_out"):
+        assert "tpr" not in rep[section]
+        assert "tnr" not in rep[section]
+    assert rep["overall"]["agree"] == 3
+    assert rep["overall"]["disagree"] == 1
+    assert rep["overall"]["agreement_rate"] == 0.75
+    assert rep["overall"]["positive_agreement"] == 1.0
+    assert rep["overall"]["negative_agreement"] == 0.5
+    assert rep["tune"]["agreement_rate"] == 0.5
+    assert rep["held_out"]["agreement_rate"] == 1.0
+
+    # Other non-human first labellers are still rejected even with allow_llm_labels=True.
+    for bad_src in ("gpt", "autonomous_v1", ""):
+        bad_rows = [dict(rows[0], label_source=bad_src), *rows[1:]]
+        bad_path = tmp_path / f"bad_{bad_src or 'empty'}.jsonl"
+        bad_path.write_text("\n".join(json.dumps(r) for r in bad_rows) + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="expected 'human:<id>' or 'claude'"):
+            summarize_v2_judge_validation(bad_path, per_query_dev=pq_path, allow_llm_labels=True)
+
+    # Second labeller MUST still be human:<id>, never claude.
+    sec_claude = [
+        dict(rows[0], second_gold_faithful=True, second_label_source="claude"),
+        *rows[1:],
+    ]
+    sec_claude_path = tmp_path / "sec_claude.jsonl"
+    sec_claude_path.write_text(
+        "\n".join(json.dumps(r) for r in sec_claude) + "\n", encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="second_label_source must be a distinct 'human:<id>'"):
+        summarize_v2_judge_validation(sec_claude_path, per_query_dev=pq_path, allow_llm_labels=True)
+
+    # Valid human second labeller computes kappa while keeping human_evidence=False.
+    sec_human = [
+        dict(rows[0], second_gold_faithful=True, second_label_source="human:reviewer_2"),
+        rows[1],
+        dict(rows[2], second_gold_faithful=False, second_label_source="human:reviewer_2"),
+        rows[3],
+    ]
+    sec_human_path = tmp_path / "sec_human.jsonl"
+    sec_human_path.write_text("\n".join(json.dumps(r) for r in sec_human) + "\n", encoding="utf-8")
+    rep_with_sec = summarize_v2_judge_validation(
+        sec_human_path, per_query_dev=pq_path, allow_llm_labels=True
+    )
+    assert rep_with_sec["human_evidence"] is False
+    assert rep_with_sec["second_labeller_status"] == "human_second_labeller_present"
+    assert rep_with_sec["inter_annotator_kappa"]["n"] == 2
+    assert rep_with_sec["inter_annotator_kappa"]["observed_agreement"] == 0.5
+
+    # CLI defaults to evals/results/faithfulness_v2_claude_ref.json and guards canonical path.
+    monkeypatch.chdir(tmp_path)
+    exit_code = label_cli_mod.main(
+        [
+            "--v2-summarize",
+            "--allow-llm-labels",
+            "--labels",
+            str(labels_path),
+            "--per-query-dev",
+            str(pq_path),
+        ]
+    )
+    assert exit_code == 0
+    default_out = tmp_path / "evals" / "results" / "faithfulness_v2_claude_ref.json"
+    assert default_out.is_file()
+    written = json.loads(default_out.read_text(encoding="utf-8"))
+    assert written["human_evidence"] is False
+
+    with pytest.raises(ValueError, match="Refusing to write non-human-evidence report"):
+        label_cli_mod.main(
+            [
+                "--v2-summarize",
+                "--allow-llm-labels",
+                "--labels",
+                str(labels_path),
+                "--per-query-dev",
+                str(pq_path),
+                "--report",
+                str(tmp_path / "reports" / "judge_validation" / "faithfulness_v2.json"),
+            ]
+        )
+
+    with pytest.raises(ValueError, match="only supported with --v2-summarize"):
+        label_cli_mod.main(
+            [
+                "--v2-export",
+                "--allow-llm-labels",
+                "--per-query-dev",
+                str(pq_path),
+            ]
+        )

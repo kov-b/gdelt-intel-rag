@@ -487,15 +487,68 @@ def export_blind_label_batch(
     }
 
 
+_HUMAN_LABEL_SOURCE_RE = re.compile(r"^human:[A-Za-z0-9_.-]+$")
+_ALLOWED_LLM_FIRST_LABEL_SOURCES = frozenset({"claude"})
+DEFAULT_V1_REPORT_PATH = Path("reports/judge_validation/faithfulness_v1.json")
+DEFAULT_V2_LLM_REPORT_PATH = Path("evals/results/faithfulness_v2_claude_ref.json")
+_CANONICAL_HUMAN_V2_REPORT_NAME = "faithfulness_v2.json"
+
+
+def compute_reference_agreement(
+    predictions: Sequence[tuple[bool, bool]],
+) -> dict[str, Any]:
+    """Compute agreement counts, rates, and Wilson 95% CIs vs an LLM reference labeller."""
+    both_true = sum(1 for ref, pred in predictions if ref and pred)
+    both_false = sum(1 for ref, pred in predictions if not ref and not pred)
+    judge_true_ref_false = sum(1 for ref, pred in predictions if not ref and pred)
+    judge_false_ref_true = sum(1 for ref, pred in predictions if ref and not pred)
+
+    n = len(predictions)
+    agree = both_true + both_false
+    disagree = n - agree
+    agreement_rate = agree / n if n > 0 else 0.0
+    agree_lo, agree_hi = wilson_ci(agree, n)
+
+    ref_true_count = both_true + judge_false_ref_true
+    ref_false_count = both_false + judge_true_ref_false
+    judge_true_count = both_true + judge_true_ref_false
+    judge_false_count = both_false + judge_false_ref_true
+
+    pos_agree = both_true / ref_true_count if ref_true_count > 0 else 0.0
+    pos_lo, pos_hi = wilson_ci(both_true, ref_true_count)
+    neg_agree = both_false / ref_false_count if ref_false_count > 0 else 0.0
+    neg_lo, neg_hi = wilson_ci(both_false, ref_false_count)
+
+    return {
+        "n": n,
+        "agree": agree,
+        "disagree": disagree,
+        "agreement_rate": round(agreement_rate, 4),
+        "agreement_ci95": [agree_lo, agree_hi],
+        "both_true": both_true,
+        "both_false": both_false,
+        "judge_true_ref_false": judge_true_ref_false,
+        "judge_false_ref_true": judge_false_ref_true,
+        "ref_true_count": ref_true_count,
+        "ref_false_count": ref_false_count,
+        "judge_true_count": judge_true_count,
+        "judge_false_count": judge_false_count,
+        "positive_agreement": round(pos_agree, 4),
+        "positive_agreement_ci95": [pos_lo, pos_hi],
+        "negative_agreement": round(neg_agree, 4),
+        "negative_agreement_ci95": [neg_lo, neg_hi],
+    }
+
+
 def summarize_v2_judge_validation(
     labeled_jsonl: Path,
     *,
     pred_field: str = "judge_pred",
     observed_pos_rate: float | None = None,
     per_query_dev: Path | None = None,
+    allow_llm_labels: bool = False,
 ) -> dict[str, Any]:
-    """Validate human provenance, zero qid overlap, Wilson CIs, Cohen's kappa, and Rogan-Gladen."""
-    human_re = re.compile(r"^human:[A-Za-z0-9_.-]+$")
+    """Validate provenance, zero qid overlap, and summarize judge vs gold or LLM reference."""
     rows = [
         json.loads(line)
         for line in labeled_jsonl.read_text(encoding="utf-8").splitlines()
@@ -504,16 +557,24 @@ def summarize_v2_judge_validation(
     if not rows:
         raise ValueError(f"Empty judge validation file: {labeled_jsonl}")
 
-    # Step 1: validate all human labels & disjoint split BEFORE joining judge verdicts.
+    # Step 1: validate all labels & disjoint split BEFORE joining judge verdicts.
     validated_rows: list[tuple[int, str, str, bool, dict[str, Any]]] = []
     tune_qids: set[str] = set()
     held_qids: set[str] = set()
     kappa_pairs: list[tuple[bool, bool]] = []
+    first_sources: set[str] = set()
 
     for idx, row in enumerate(rows, 1):
         src = str(row.get("label_source", "")).strip()
-        if not human_re.match(src):
+        if allow_llm_labels:
+            if not (_HUMAN_LABEL_SOURCE_RE.match(src) or src in _ALLOWED_LLM_FIRST_LABEL_SOURCES):
+                raise ValueError(
+                    f"Line {idx}: invalid label_source {src!r}; "
+                    "expected 'human:<id>' or 'claude' with --allow-llm-labels"
+                )
+        elif not _HUMAN_LABEL_SOURCE_RE.match(src):
             raise ValueError(f"Line {idx}: invalid label_source {src!r}; expected 'human:<id>'")
+        first_sources.add(src)
         gold = row.get("gold_faithful")
         if not isinstance(gold, bool):
             raise ValueError(f"Line {idx}: gold_faithful must be a boolean")
@@ -531,7 +592,7 @@ def summarize_v2_judge_validation(
         sec_src = str(row.get("second_label_source", "")).strip()
         sec_gold = row.get("second_gold_faithful")
         if sec_src or sec_gold is not None:
-            if not human_re.match(sec_src) or sec_src == src:
+            if not _HUMAN_LABEL_SOURCE_RE.match(sec_src) or sec_src == src:
                 raise ValueError(
                     f"Line {idx}: second_label_source must be a distinct 'human:<id>', "
                     f"got {sec_src!r}"
@@ -545,7 +606,7 @@ def summarize_v2_judge_validation(
     if overlap:
         raise ValueError(f"qid overlap between tune and held_out: {overlap[:5]}")
 
-    # Step 2: join judge_pred from per_query_dev (faithfulness.passed) only after human labels.
+    # Step 2: join judge_pred from per_query_dev (faithfulness.passed) only after labels validate.
     pq_by_qid: dict[str, dict[str, Any]] | None = None
     if per_query_dev is not None:
         pq_by_qid = {}
@@ -586,6 +647,42 @@ def summarize_v2_judge_validation(
         else:
             held_pairs.append((gold, pred))
 
+    if allow_llm_labels:
+        all_pairs = [*tune_pairs, *held_pairs]
+        llm_sources = sorted(s for s in first_sources if s in _ALLOWED_LLM_FIRST_LABEL_SOURCES)
+        ref_labeller = (
+            llm_sources[0]
+            if len(llm_sources) == 1
+            else (",".join(llm_sources) if llm_sources else None)
+        )
+        kappa_value: dict[str, Any] | None = (
+            compute_cohens_kappa(kappa_pairs) if kappa_pairs else None
+        )
+        second_status = (
+            "human_second_labeller_present" if kappa_pairs else "pending_human_second_labeller"
+        )
+        return {
+            "schema_version": "2.0",
+            "kind": "judge_reference_agreement",
+            "human_evidence": False,
+            "reference_labeller": ref_labeller,
+            "label_sources": sorted(first_sources),
+            "labels_file": str(labeled_jsonl),
+            "per_query_file": str(per_query_dev) if per_query_dev is not None else None,
+            "note": (
+                "Agreement with LLM reference labeller; not human evidence and not TPR/TNR "
+                "against human gold. Independent human second labeller still required for "
+                "the 50 kappa rows (DEV-009)."
+            ),
+            "total_labeled": len(rows),
+            "qid_overlap_count": 0,
+            "overall": compute_reference_agreement(all_pairs),
+            "tune": compute_reference_agreement(tune_pairs),
+            "held_out": compute_reference_agreement(held_pairs),
+            "inter_annotator_kappa": kappa_value,
+            "second_labeller_status": second_status,
+        }
+
     tune_metrics = compute_tpr_tnr(tune_pairs)
     held_metrics = compute_tpr_tnr(held_pairs)
     kappa = compute_cohens_kappa(kappa_pairs)
@@ -603,6 +700,7 @@ def summarize_v2_judge_validation(
     )
     return {
         "schema_version": "2.0",
+        "human_evidence": True,
         "total_labeled": len(rows),
         "qid_overlap_count": 0,
         "tune": tune_metrics,
@@ -618,9 +716,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--labels", type=Path, default=Path("evals/labels/faithfulness_dev_100.jsonl")
     )
-    parser.add_argument(
-        "--report", type=Path, default=Path("reports/judge_validation/faithfulness_v1.json")
-    )
+    parser.add_argument("--report", type=Path, default=None)
     parser.add_argument("--per-query-dev", type=Path, default=None)
     parser.add_argument("--build-dev-labels", action="store_true")
     parser.add_argument("--validate", action="store_true")
@@ -628,11 +724,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--v2-export", action="store_true")
     parser.add_argument("--v2-summarize", action="store_true")
+    parser.add_argument("--allow-llm-labels", action="store_true")
     parser.add_argument("--sample-size", type=int, default=150)
     parser.add_argument("--kappa-size", type=int, default=50)
     parser.add_argument("--kappa-false-target", type=int, default=None)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
+
+    if args.allow_llm_labels and not args.v2_summarize:
+        raise ValueError("--allow-llm-labels is only supported with --v2-summarize")
 
     if args.v2_export:
         if args.per_query_dev is None:
@@ -656,9 +756,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.v2_summarize:
-        v2_rep = summarize_v2_judge_validation(args.labels, per_query_dev=args.per_query_dev)
-        args.report.parent.mkdir(parents=True, exist_ok=True)
-        args.report.write_text(json.dumps(v2_rep, indent=2) + "\n", encoding="utf-8")
+        if args.allow_llm_labels:
+            report_path = args.report if args.report is not None else DEFAULT_V2_LLM_REPORT_PATH
+            if report_path.name == _CANONICAL_HUMAN_V2_REPORT_NAME:
+                raise ValueError(
+                    f"Refusing to write non-human-evidence report to human-gold path {report_path}"
+                )
+        else:
+            report_path = args.report if args.report is not None else DEFAULT_V1_REPORT_PATH
+        v2_rep = summarize_v2_judge_validation(
+            args.labels,
+            per_query_dev=args.per_query_dev,
+            allow_llm_labels=args.allow_llm_labels,
+        )
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(v2_rep, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(v2_rep, indent=2))
         return 0
 
@@ -681,11 +793,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.validate:
         judge_model = settings.judge_model or settings.llm_model
         judge_llm = build_llm_client(settings, model_override=judge_model)
+        report_path = args.report if args.report is not None else DEFAULT_V1_REPORT_PATH
         report = asyncio.run(
             validate_judge_on_labels(
                 llm=judge_llm,
                 labels_path=args.labels,
-                report_path=args.report,
+                report_path=report_path,
                 iterations=args.iterations,
             )
         )

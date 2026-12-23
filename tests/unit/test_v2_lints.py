@@ -149,3 +149,80 @@ def test_claims_counterweights_lint_passes_and_fails_per_m1_rule(tmp_path: Path)
         ["lint", "--counterweights", "--counterweights-config", str(cw_cfg), str(bad_md)]
     )
     assert exit_code == 1
+
+
+@pytest.mark.unit
+def test_provenance_lint_rejects_citing_non_human_evidence_report_as_human(
+    tmp_path: Path,
+) -> None:
+    res_dir = tmp_path / "evals" / "results"
+    res_dir.mkdir(parents=True)
+    (res_dir / "faithfulness_v2_claude_ref.json").write_text(
+        json.dumps({"human_evidence": False, "overall": {"agreement_rate": 0.9}}),
+        encoding="utf-8",
+    )
+    (res_dir / "faithfulness_v2_human.json").write_text(
+        json.dumps({"human_evidence": True, "overall": {"tpr": 0.9}}),
+        encoding="utf-8",
+    )
+    rep_dir = tmp_path / "reports" / "judge_validation"
+    rep_dir.mkdir(parents=True)
+    (rep_dir / "claude_alt.json").write_text(
+        json.dumps({"metadata": {"human_evidence": False}}),
+        encoding="utf-8",
+    )
+
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir(parents=True)
+
+    # Clean docs: negated DEV-009 wording, separate bullets, neutral wording, human_evidence=true.
+    (docs_dir / "deviations.md").write_text(
+        "| DEV-009 | Z6 | §Z6.2 | These labels are not human evidence. "
+        "Results in `evals/results/faithfulness_v2_claude_ref.json` are agreement with Claude "
+        "rather than TPR/TNR against human gold. | Verified not human-labelled. |\n",
+        encoding="utf-8",
+    )
+    (docs_dir / "gate.md").write_text(
+        "- **Human instructions:** Fill `label_source: human:owner` on human-labelled rows.\n"
+        "- **Reference note:** `evals/results/faithfulness_v2_claude_ref.json` "
+        "is not human evidence.\n",
+        encoding="utf-8",
+    )
+    (docs_dir / "good_human.md").write_text(
+        "The human-labelled report `evals/results/faithfulness_v2_human.json` passed.\n",
+        encoding="utf-8",
+    )
+    assert provenance_lint.lint_provenance(tmp_path) == []
+
+    # Bad docs across README.md, docs/*.md, reports/*.md:
+    # 1) Full path + [src:...] tag in README.md
+    (tmp_path / "README.md").write_text(
+        "Human-labelled judge accuracy reached "
+        "90%[src:evals/results/faithfulness_v2_claude_ref.json#overall.agreement_rate].\n",
+        encoding="utf-8",
+    )
+    # 2) Basename + unrelated inline label_source + earlier sentence with 'No'
+    (docs_dir / "bad_review.md").write_text(
+        "label_source: human:kov\n\n"
+        "No retries were needed. "
+        "The report `faithfulness_v2_claude_ref.json` is human gold.\n",
+        encoding="utf-8",
+    )
+    # 3) Report under reports/ cited as labelled by a human
+    (tmp_path / "reports" / "summary.md").write_text(
+        "See `reports/judge_validation/claude_alt.json`, labelled by a human reviewer.\n",
+        encoding="utf-8",
+    )
+    # 4) Human-verified wording
+    (docs_dir / "bad_verified.md").write_text(
+        "Metrics in `faithfulness_v2_claude_ref.json` are human-verified.\n",
+        encoding="utf-8",
+    )
+
+    violations = provenance_lint.lint_provenance(tmp_path)
+    joined = "\n".join(violations)
+    assert "README.md:1" in joined
+    assert "docs/bad_review.md:3" in joined
+    assert "reports/summary.md:1" in joined
+    assert "docs/bad_verified.md:1" in joined
+    assert len(violations) == 4
