@@ -22,6 +22,8 @@ from gdelt_intel.pipelines.naive import (
 )
 from gdelt_intel.retrieval.dense import RetrievedChunk
 from gdelt_intel.retrieval.hybrid import hybrid_retrieve
+from gdelt_intel.retrieval.query_parser import parse_query_filters
+from gdelt_intel.retrieval.sparse import extract_exact_identifiers
 
 _NO_ABSTAIN_SYSTEM_PROMPT = (
     "You are a concise geopolitical and enterprise risk intelligence analyst. "
@@ -136,10 +138,16 @@ class HybridRAGPipeline:
     ) -> NaivePipelineOutput:
         """Run ACL-filtered hybrid retrieval, optional rewrite/rerank, and cited generation."""
         t_total_0 = time.perf_counter()
+        raw_filters = (
+            parse_query_filters(question, reference_date=self._reference_date)
+            if self._use_query_parser
+            else None
+        )
+        exact_ids = extract_exact_identifiers(question)
         effective_query = question
         rewrite_usage: LLMUsage | None = None
         rewrite_ms = 0.0
-        if self._enable_query_rewrite:
+        if self._enable_query_rewrite and not exact_ids:
             effective_query, rewrite_usage, rewrite_ms = await self._rewrite_query(question)
 
         fused, stage_ms = await hybrid_retrieve(
@@ -150,7 +158,8 @@ class HybridRAGPipeline:
             top_k=self._candidate_top_k,
             candidate_k=self._candidate_top_k,
             rrf_k=self._rrf_k,
-            use_query_parser=self._use_query_parser,
+            filters=raw_filters,
+            use_query_parser=self._use_query_parser and raw_filters is None,
             query_prefix=self._query_prefix,
             ef_search=self._ef_search,
             iterative_scan=self._iterative_scan,

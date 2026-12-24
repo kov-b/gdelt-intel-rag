@@ -110,10 +110,13 @@ class OpenAICompatLLMClient:
                     raise ValueError("OpenAI-compatible response missing choices")
                 content = str(choices[0].get("message", {}).get("content", ""))
                 usage_raw = body.get("usage") or {}
+                prompt_details = usage_raw.get("prompt_tokens_details") or {}
+                cached_tok = int(prompt_details.get("cached_tokens") or 0)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 usage = LLMUsage(
                     model=str(body.get("model") or self._model),
                     input_tokens=int(usage_raw.get("prompt_tokens") or 0),
+                    cached_input_tokens=cached_tok,
                     output_tokens=int(usage_raw.get("completion_tokens") or 0),
                     cached=False,
                     latency_ms=round(elapsed_ms, 3),

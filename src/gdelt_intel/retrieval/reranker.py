@@ -57,7 +57,7 @@ class CrossEncoderReranker:
         if not chunks:
             return [], 0.0
 
-        docs = [f"{ch.title}\n{ch.text}" if ch.title else ch.text for ch in chunks]
+        docs = [(f"{ch.title}\n{ch.text}" if ch.title else ch.text)[:1600] for ch in chunks]
         t0 = time.perf_counter()
         scores = await asyncio.to_thread(self._score_sync, query, docs)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)

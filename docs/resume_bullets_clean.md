@@ -17,13 +17,16 @@
 ### Ingestion, Security Suites & CI Gates
 
 - Engineered an async GDELT `2.0` ingestion pipeline (MD5-verified `15`-min slot ledger, idempotent upserts, CPU ONNX embeddings at 46.75 docs/s) distilling 291,812 raw rows into 2,958 Event Cards with 0.0 missing slots over 72.0 hours.
-- Mapped OWASP LLM Top 10 (`2026`) and Agentic Top 10 (`ASI01–ASI10`) controls across stateless MCP `2026-07-28` and LangGraph safety tests: 32 / 32 MCP security tests and 28 / 28 agent security tests passing.
-- Built a hardened non-root multi-stage container (`UID 10001`, 1,228.8 MB OCI transfer, baked offline ONNX models, 3,151.11 ms `p50` local cold start), Cloud Run-ready Terraform IaC passing `fmt`/`validate`/`tflint`/`trivy`, and automated CI regression gates (`248` v1 tests at 86.14% coverage, `gitleaks`, `trivy`, SBOM, [regression_gate_demo.json](reports/deploy/regression_gate_demo.json)).
+- Mapped OWASP LLM Top 10 (`2026`) and Agentic Top 10 (`ASI01–ASI10`) controls across stateless MCP `2026-07-28` and LangGraph safety tests (pre-audit `v1` baseline: 32 / 32 MCP and 28 / 28 agent tests; superseded by `v2.x` `37/37` and `33/33` suites below).
+- Engineered Cloud Run-ready Terraform IaC passing `fmt`/`validate`/`tflint`/`trivy` and automated CI regression gates (`gitleaks`, `trivy`, SBOM, [regression_gate_demo.json](reports/deploy/regression_gate_demo.json)).
 
 
 ---
 
-## Verified `v2.x` Engineering Bullets (`v2.4.0-rc1`, Real Local Measurements Only)
+## Verified `v2.x` Engineering Bullets (`v2.5.0-rc1`, Real Local Measurements Only)
+
+### Retrieval, Agentic Harness & Multi-Provider Engineering (`v2.5`, DEV Only)
+- Engineered ACL-predicated exact-ID hybrid retrieval, `1600`-char reranker doc truncation, raw-question filter parsing, modularized `agent/nodes/`, CAMEO `root_code`/multi-hop planning, and first-class `openai`+`anthropic` LLM clients with `cached_input_tokens` telemetry. On `golden_v2.0.0` **DEV (`n = 150`, sealed `TEST` pending)** paired vs `v0.2c`, raised `recall_at_5` from 0.344881 to 0.627232 (+0.282351, `McNemar p =` 0.00000001), `answer_correctness` from 0.243243 to 0.567568 (`coverage` 0.747748, `false_abstention_rate` 0.252252, `abstention_accuracy` 1.0), cut `p50` latency from 3644.72 to 2648.78 ms, and held RBAC leaks at 0 / 14 (`95%` upper 0.192636); note `faithfulness_observed` 0.807229 is unadjusted pending human `Z6-eval` labels.
 
 ### Self-Audit, Parity & Storage (`Z0`–`Z5`)
 - Audited my own `v1.1.0` agentic RAG platform (`docs/AUDIT_v2.md`: `A1`–`A9`, `N1`–`N24`), withdrew autonomous `v1` judge labels (`DEV-006`), locked `22` permanent audit regression tests (all strict-`xfail` markers removed), enforced `config_hash` parity across evaluation and `/version` ([parity_20261214T000132Z.json](reports/parity/parity_20261214T000132Z.json): `PASS`), shrank the hardened OCI container to 317.0 MB (`UID` 10001, zero PyTorch/CUDA), and enabled blocking `date_literal_lint.py`, `provenance_lint.py`, and counterweight CI gates.
