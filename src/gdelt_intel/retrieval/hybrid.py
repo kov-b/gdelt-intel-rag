@@ -15,7 +15,11 @@ from gdelt_intel.clock import Clock, SystemClock
 from gdelt_intel.ingestion.embedder import EmbedderProtocol
 from gdelt_intel.retrieval.dense import RetrievedChunk, dense_retrieve
 from gdelt_intel.retrieval.query_parser import QueryFilters, parse_query_filters
-from gdelt_intel.retrieval.sparse import fts_retrieve
+from gdelt_intel.retrieval.sparse import (
+    exact_id_retrieve,
+    extract_exact_identifiers,
+    fts_retrieve,
+)
 
 
 def rrf_fuse(
@@ -138,9 +142,26 @@ async def hybrid_retrieve(
         f_ms = round((time.perf_counter() - t_f0) * 1000.0, 2)
         return d_hits, f_hits, d_ms, f_ms
 
+    exact_ids = extract_exact_identifiers(query)
+    exact_hits: list[RetrievedChunk] = []
+    exact_ms = 0.0
+    if exact_ids:
+        t_e0 = time.perf_counter()
+        exact_hits = await exact_id_retrieve(
+            conn,
+            identifiers=exact_ids,
+            auth_ctx=auth_ctx,
+            top_k=min(top_k, 10),
+            source_types=source_types,
+        )
+        exact_ms = round((time.perf_counter() - t_e0) * 1000.0, 2)
+
     dense_hits, fts_hits, dense_ms, fts_ms = await _run_both(active_filters)
     t_rrf_0 = time.perf_counter()
-    fused = rrf_fuse([dense_hits, fts_hits], k=rrf_k, top_k=top_k)
+    ranked_lists: list[Sequence[RetrievedChunk]] = (
+        [exact_hits, exact_hits, dense_hits, fts_hits] if exact_hits else [dense_hits, fts_hits]
+    )
+    fused = rrf_fuse(ranked_lists, k=rrf_k, top_k=top_k)
 
     # Relax recent 2026 date bounds if country+date yielded < 3 hits; keep < 2025 dates strict
     # Guard against loosening explicit historical ranges before the active calendar year.
@@ -158,12 +179,20 @@ async def hybrid_retrieve(
         d2, f2, d2_ms, f2_ms = await _run_both(country_only)
         dense_ms = round(dense_ms + d2_ms, 2)
         fts_ms = round(fts_ms + f2_ms, 2)
-        fused = rrf_fuse([dense_hits, fts_hits, d2, f2], k=rrf_k, top_k=top_k)
+        relaxed_lists: list[Sequence[RetrievedChunk]] = (
+            [exact_hits, exact_hits, dense_hits, fts_hits, d2, f2]
+            if exact_hits
+            else [dense_hits, fts_hits, d2, f2]
+        )
+        fused = rrf_fuse(relaxed_lists, k=rrf_k, top_k=top_k)
 
     rrf_ms = round((time.perf_counter() - t_rrf_0) * 1000.0, 2)
-    return fused, {
+    stage_timings: dict[str, float] = {
         "embed": embed_ms,
         "dense": dense_ms,
         "fts": fts_ms,
         "rrf": rrf_ms,
     }
+    if exact_ids:
+        stage_timings["exact_id"] = exact_ms
+    return fused, stage_timings

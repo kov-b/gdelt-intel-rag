@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     ollama_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://127.0.0.1:11434"))
     gemini_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    openai_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("https://api.openai.com/v1"))
+    anthropic_api_key: SecretStr | None = None
+    anthropic_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("https://api.anthropic.com"))
     llm_model: str | None = None
     judge_model: str | None = None
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
@@ -200,6 +204,8 @@ class Settings(BaseSettings):
 
     @field_validator(
         "gemini_api_key",
+        "openai_api_key",
+        "anthropic_api_key",
         "llm_model",
         "judge_model",
         "abstain_rerank_threshold",

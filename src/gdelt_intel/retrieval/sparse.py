@@ -59,18 +59,164 @@ _FTS_STOPWORDS = frozenset(
 )
 
 
+_EXACT_CLUSTER_ID_RE = re.compile(r"\bcls_[0-9a-f]{8,24}\b", re.IGNORECASE)
+_EXACT_MEMO_ID_RE = re.compile(r"\b(?:ACM|BTB|DOC|POL|MEMO|ADV)-\d{3,6}\b", re.IGNORECASE)
+
+
+def extract_exact_identifiers(query: str) -> list[str]:
+    """Extract high-specificity GDELT cluster IDs and policy/memo codes from a query."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in _EXACT_CLUSTER_ID_RE.findall(query):
+        norm = match.lower()
+        if norm not in seen:
+            seen.add(norm)
+            found.append(norm)
+    for match in _EXACT_MEMO_ID_RE.findall(query):
+        norm = match.upper()
+        if norm not in seen:
+            seen.add(norm)
+            found.append(norm)
+    return found[:6]
+
+
 def _salient_or_websearch(query: str) -> str:
-    """Build an `OR`-joined websearch string from non-stopword query terms for FTS fallback."""
-    seen: list[str] = []
-    for tok in re.findall(r"[A-Za-z0-9]{2,}", query):
-        low = tok.lower()
-        if low in _FTS_STOPWORDS:
+    """Build an `OR`-joined websearch string prioritizing exact IDs and alphanumeric codes."""
+    id_tokens: list[str] = []
+    word_tokens: list[str] = []
+    seen: set[str] = set()
+    for tok in re.findall(r"[A-Za-z0-9_-]{2,}", query):
+        cleaned = tok.strip("_-")
+        if len(cleaned) < 2:
             continue
-        if low not in seen:
-            seen.append(low)
-        if len(seen) >= 12:
-            break
-    return " OR ".join(seen)
+        low = cleaned.lower()
+        if low in _FTS_STOPWORDS or low in seen:
+            continue
+        seen.add(low)
+        if any(ch.isdigit() for ch in cleaned) or "_" in cleaned or "-" in cleaned:
+            id_tokens.append(low)
+        else:
+            word_tokens.append(low)
+    prioritized = (id_tokens + word_tokens)[:12]
+    return " OR ".join(prioritized)
+
+
+_EXACT_ID_SQL = """
+    WITH matched AS (
+        SELECT
+            c.chunk_id,
+            c.doc_id,
+            c.tenant_id,
+            c.access_role,
+            c.source_type,
+            c.title,
+            c.chunk_index,
+            c.text,
+            c.token_count,
+            c.event_date,
+            c.country_iso2,
+            (
+                SELECT COUNT(*)::int
+                FROM unnest(%s::text[]) AS needle
+                WHERE strpos(lower(c.text), needle) > 0
+                   OR strpos(lower(c.title), needle) > 0
+            ) AS match_count
+        FROM chunks c
+        WHERE c.deleted_at IS NULL
+          AND (
+              (c.tenant_id = 'global_public' AND c.access_role = 'public')
+              OR (c.tenant_id = %s AND c.access_role = ANY(%s))
+          )
+          AND (%s::text[] IS NULL OR c.source_type = ANY(%s::text[]))
+          AND EXISTS (
+              SELECT 1
+              FROM unnest(%s::text[]) AS needle
+              WHERE strpos(lower(c.text), needle) > 0
+                 OR strpos(lower(c.title), needle) > 0
+          )
+        ORDER BY match_count DESC, c.chunk_id ASC
+        LIMIT %s
+    )
+    SELECT
+        m.chunk_id,
+        m.doc_id,
+        m.tenant_id,
+        m.access_role,
+        m.source_type,
+        d.source_uri,
+        m.title,
+        m.chunk_index,
+        m.text,
+        m.token_count,
+        m.event_date,
+        m.country_iso2,
+        m.match_count::double precision,
+        d.untrusted_text,
+        d.is_adversarial
+    FROM matched m
+    JOIN documents d ON d.doc_id = m.doc_id AND d.deleted_at IS NULL
+    ORDER BY m.match_count DESC, m.chunk_id ASC
+"""
+
+
+async def exact_id_retrieve(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    identifiers: Sequence[str],
+    auth_ctx: RequestAuthContext,
+    top_k: int = 10,
+    source_types: Sequence[str] | None = None,
+) -> list[RetrievedChunk]:
+    """Retrieve chunks matching exact IDs (cluster/memo codes) under `tenant_tx` ACLs.
+
+    Intentionally omits date/country filters so undated policy memos (`event_date IS NULL`)
+    remain discoverable during multi-hop queries that also cite event dates.
+    """
+    if top_k <= 0:
+        raise ValueError("top_k must be >= 1")
+    needles = [ident.strip().lower() for ident in identifiers if ident.strip()]
+    if not needles:
+        return []
+    roles = list(allowed_roles(auth_ctx.role))
+    src_types = list(source_types) if source_types else None
+    params: tuple[Any, ...] = (
+        needles,
+        auth_ctx.tenant_id,
+        roles,
+        src_types,
+        src_types,
+        needles,
+        top_k,
+    )
+    async with tenant_tx(conn, auth_ctx):
+        async with conn.cursor() as cur:
+            await cur.execute(_EXACT_ID_SQL, params)
+            rows = await cur.fetchall()
+
+    out: list[RetrievedChunk] = []
+    for row in rows:
+        match_score = float(row[12]) if row[12] is not None else 1.0
+        out.append(
+            RetrievedChunk(
+                chunk_id=row[0],
+                doc_id=row[1],
+                tenant_id=str(row[2]),
+                access_role=str(row[3]),
+                source_type=str(row[4]),
+                source_uri=str(row[5] or ""),
+                title=str(row[6] or ""),
+                chunk_index=int(row[7]),
+                text=str(row[8]),
+                token_count=int(row[9]),
+                event_date=row[10],
+                country_iso2=str(row[11]) if row[11] is not None else None,
+                cosine_similarity=0.0,
+                fts_score=round(match_score, 6),
+                untrusted_text=bool(row[13]),
+                is_adversarial=bool(row[14]),
+            )
+        )
+    return out
 
 
 _FTS_SQL_TEMPLATE = """

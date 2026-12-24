@@ -250,6 +250,30 @@ async def test_ollama_client_mock_transport_and_factory(tmp_path: Path) -> None:
         await fail_fast_cli.generate_text(prompt="hello")
     assert per_day_calls == 1
 
+    spend_cap_calls = 0
+
+    class _SpendCapModels:
+        async def generate_content(
+            self, *, model: str, contents: str, config: object
+        ) -> SimpleNamespace:
+            nonlocal spend_cap_calls
+            del model, contents, config
+            spend_cap_calls += 1
+            raise genai_errors.APIError(
+                429,
+                {"error": {"message": "Your project has exceeded its monthly spending cap."}},
+            )
+
+    spend_cap_cli = GeminiLLMClient(
+        api_key="test-key",
+        model="gemini-3.5-flash-lite",
+        max_retries=5,
+        client=SimpleNamespace(aio=SimpleNamespace(models=_SpendCapModels())),
+    )
+    with pytest.raises(genai_errors.APIError):
+        await spend_cap_cli.generate_text(prompt="hello")
+    assert spend_cap_calls == 1
+
 
 @pytest.mark.unit
 async def test_vertex_provider_factory_adc_and_pricing(
@@ -324,3 +348,104 @@ async def test_vertex_provider_factory_adc_and_pricing(
         provider="vertex",
     )
     assert vtx_cost == pytest.approx(0.25 + 1.50)
+
+
+@pytest.mark.unit
+async def test_openai_anthropic_providers_and_cache_token_telemetry(tmp_path: Path) -> None:
+    from gdelt_intel.llm import AnthropicLLMClient, OpenAICompatLLMClient
+
+    # OpenAI factory + cached_tokens extraction
+    s_oai = Settings(
+        _env_file=None,
+        llm_provider="openai",
+        openai_api_key=SecretStr("sk-test"),
+        llm_model="gpt-5-mini",
+    )
+    built_oai = build_llm_client(s_oai)
+    assert isinstance(built_oai, OpenAICompatLLMClient)
+
+    def _oai_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "gpt-5-mini",
+                "choices": [{"message": {"content": "hello cached"}}],
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 15,
+                    "prompt_tokens_details": {"cached_tokens": 80},
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_oai_handler)) as hc:
+        oai = OpenAICompatLLMClient(
+            base_url="https://api.openai.com/v1",
+            model="gpt-5-mini",
+            api_key="sk-test",
+            client=hc,
+        )
+        txt, u_oai = await oai.generate_text(prompt="hi", system_instruction="sys")
+        assert txt == "hello cached"
+        assert u_oai.input_tokens == 120
+        assert u_oai.cached_input_tokens == 80
+        assert u_oai.output_tokens == 15
+
+    # Anthropic factory + ephemeral cache_control + cache_read_input_tokens + structured JSON
+    s_ant = Settings(
+        _env_file=None,
+        llm_provider="anthropic",
+        anthropic_api_key=SecretStr("sk-ant-test"),
+        llm_model="claude-sonnet-4-5",
+    )
+    built_ant = build_llm_client(s_ant)
+    assert isinstance(built_ant, AnthropicLLMClient)
+
+    seen_payloads: list[dict[str, object]] = []
+
+    def _ant_handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if "JSON" in json.dumps(body.get("system", "")):
+            content = '```json\n{"answer":"ant ok","score":10}\n```'
+        else:
+            content = "plain anthropic reply"
+        return httpx.Response(
+            200,
+            json={
+                "model": "claude-sonnet-4-5",
+                "content": [{"type": "text", "text": content}],
+                "usage": {
+                    "input_tokens": 50,
+                    "cache_read_input_tokens": 200,
+                    "output_tokens": 12,
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ant_handler)) as hc:
+        ant = AnthropicLLMClient(
+            api_key="sk-ant-test",
+            model="claude-sonnet-4-5",
+            cache=EvalDiskCache(enabled=True, cache_dir=tmp_path / "ant_cache"),
+            client=hc,
+        )
+        t_ant, u_t = await ant.generate_text(prompt="hi", system_instruction="sys")
+        assert t_ant == "plain anthropic reply"
+        assert u_t.cached_input_tokens == 200
+        assert u_t.input_tokens == 250
+        assert u_t.output_tokens == 12
+        sys_blocks = seen_payloads[0]["system"]
+        assert isinstance(sys_blocks, list)
+        assert sys_blocks[0]["cache_control"] == {"type": "ephemeral"}
+
+        obj_ant, u_s = await ant.generate_structured(
+            prompt="extract",
+            schema=_SampleOut,
+            system_instruction="sys",
+        )
+        assert obj_ant == _SampleOut(answer="ant ok", score=10)
+        assert u_s.cached_input_tokens == 200
+
+    with pytest.raises(ValueError, match="ANTHROPIC_API_KEY"):
+        AnthropicLLMClient(api_key="", model="claude-sonnet-4-5")

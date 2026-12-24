@@ -101,11 +101,13 @@ class GeminiLLMClient:
                 text = (getattr(response, "text", None) or "").strip()
                 meta = getattr(response, "usage_metadata", None)
                 in_tok = int(getattr(meta, "prompt_token_count", 0) or 0)
+                cached_tok = int(getattr(meta, "cached_content_token_count", 0) or 0)
                 cand_tok = int(getattr(meta, "candidates_token_count", 0) or 0)
                 thought_tok = int(getattr(meta, "thoughts_token_count", 0) or 0)
                 usage = LLMUsage(
                     model=self._model,
                     input_tokens=in_tok,
+                    cached_input_tokens=cached_tok,
                     output_tokens=cand_tok + thought_tok,
                     cached=False,
                     latency_ms=latency_ms,
@@ -117,7 +119,8 @@ class GeminiLLMClient:
                     raise
                 if status == 429:
                     msg = str(exc)
-                    if "PerDay" in msg or "per day" in msg.lower():
+                    low_msg = msg.lower()
+                    if "PerDay" in msg or "per day" in low_msg or "spending cap" in low_msg:
                         raise
                     m = re.search(r"retry in ([0-9]+(?:\.[0-9]+)?)s", msg, re.IGNORECASE)
                     if m is not None:
@@ -211,6 +214,7 @@ class GeminiLLMClient:
             usage = LLMUsage(
                 model=retry_usage.model,
                 input_tokens=usage.input_tokens + retry_usage.input_tokens,
+                cached_input_tokens=usage.cached_input_tokens + retry_usage.cached_input_tokens,
                 output_tokens=usage.output_tokens + retry_usage.output_tokens,
                 cached=False,
                 latency_ms=round(usage.latency_ms + retry_usage.latency_ms, 2),

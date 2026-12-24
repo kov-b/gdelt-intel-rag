@@ -1,8 +1,9 @@
-"""Provider factory building `GeminiLLMClient` or `OllamaLLMClient` strictly from `Settings`."""
+"""Provider factory building Gemini, Vertex, OpenAI, Anthropic, Ollama, or Cascade clients."""
 
 from __future__ import annotations
 
 from gdelt_intel.config import Settings
+from gdelt_intel.llm.anthropic import AnthropicLLMClient
 from gdelt_intel.llm.base import LLMClient
 from gdelt_intel.llm.cache import EvalDiskCache
 from gdelt_intel.llm.cascade import CascadePolicy, VerifierCascadeLLMClient
@@ -89,6 +90,31 @@ def build_llm_client(
             vertexai=True,
             project=project,
             location=location,
+        )
+    if provider == "openai":
+        api_key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else ""
+        return OpenAICompatLLMClient(
+            base_url=str(settings.openai_base_url),
+            model=model,
+            api_key=api_key,
+            temperature=settings.llm_temperature,
+            timeout_sec=settings.llm_timeout_sec,
+            max_retries=settings.llm_max_retries,
+            constrained_decoding=True,
+            cache=cache,
+        )
+    if provider == "anthropic":
+        api_key = (
+            settings.anthropic_api_key.get_secret_value() if settings.anthropic_api_key else ""
+        )
+        return AnthropicLLMClient(
+            api_key=api_key,
+            model=model,
+            base_url=str(settings.anthropic_base_url),
+            temperature=settings.llm_temperature,
+            timeout_sec=settings.llm_timeout_sec,
+            max_retries=settings.llm_max_retries,
+            cache=cache,
         )
     if provider == "ollama":
         return OllamaLLMClient(

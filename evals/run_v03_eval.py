@@ -252,6 +252,10 @@ async def _run_v03(
     reference_date: dt.date | None = None,
     version_tag: str | None = None,
     drop_policy: Literal["keep_supported", "legacy_ratio"] | None = None,
+    snapshot_id: str = "snap_20261209",
+    dataset_name: str = "golden",
+    dataset_version: str = "1.0.0",
+    max_cost_usd: float | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -411,6 +415,7 @@ async def _run_v03(
 
             judge_sem = asyncio.Semaphore(8)
             pass2_done = 0
+            cumulative_cost_usd = 0.0
 
             async def _judge_one(
                 item: GoldenItem,
@@ -418,7 +423,7 @@ async def _run_v03(
                 hydrated: list[RetrievedChunk],
                 lat_ms: float,
             ) -> PerQueryRecord:
-                nonlocal pass2_done
+                nonlocal pass2_done, cumulative_cost_usd
                 ctx = RequestAuthContext(
                     tenant_id=item.auth.tenant_id,
                     role=item.auth.role,
@@ -524,10 +529,18 @@ async def _run_v03(
                     output_tokens=out_toks,
                     latency_ms=lat_ms,
                 )
+                gen_cost = catalog.compute_cost_usd(gen_usage)
+                cumulative_cost_usd += gen_cost + judge_cost
+                if max_cost_usd is not None and cumulative_cost_usd > max_cost_usd:
+                    raise RuntimeError(
+                        f"Eval cost {cumulative_cost_usd:.4f} USD exceeded "
+                        f"max_cost_usd={max_cost_usd:.4f} USD at {item.qid}"
+                    )
                 pass2_done += 1
                 if pass2_done % 15 == 0 or pass2_done == total_items:
                     print(
-                        f"[run_v03_eval] pass2 {pass2_done}/{total_items}",
+                        f"[run_v03_eval] pass2 {pass2_done}/{total_items} "
+                        f"(cost=${cumulative_cost_usd:.4f})",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -603,7 +616,7 @@ async def _run_v03(
                 run_id=run_id,
                 pipeline_version=pipe_ver,
                 split=split,
-                snapshot_id="snap_20261209",
+                snapshot_id=snapshot_id,
                 dataset_sha=dataset_sha,
                 corpus_stats=corpus_stats,
                 settings=cfg,
@@ -612,6 +625,8 @@ async def _run_v03(
                 tpr_tnr=tpr_tnr,
                 records=records,
                 per_query_rel_path=per_query_rel,
+                dataset_name=dataset_name,
+                dataset_version=dataset_version,
             )
 
             rounds_list = [
@@ -629,7 +644,7 @@ async def _run_v03(
                 1
                 for _, pl, _, _ in pass1_rows
                 if set((pl.get("flags") or {}).get("planned_tools") or []).issubset(
-                    {"hybrid_search", "query_event_metrics"}
+                    {"hybrid_search", "query_event_metrics", "run_sandbox"}
                 )
             )
             agent_stats: dict[str, Any] = {
@@ -638,6 +653,7 @@ async def _run_v03(
                 "injection_flagged_queries": flagged_inj,
                 "offload_used_queries": offload_calls,
                 "abstain_rerank_threshold": abstain_threshold,
+                "total_cost_usd": round(cumulative_cost_usd, 6),
             }
             return report, records, agent_stats, ttft_report
         finally:
@@ -739,8 +755,15 @@ def main() -> int:
     )
     parser.add_argument(
         "--judge-validation",
-        type=Path,
-        default=Path("reports/judge_validation/faithfulness_v1.json"),
+        type=str,
+        default="reports/judge_validation/faithfulness_v1.json",
+        help="Path to judge validation JSON, or 'none' to disable Rogan-Gladen correction.",
+    )
+    parser.add_argument(
+        "--max-cost-usd",
+        type=float,
+        default=None,
+        help="Optional hard spend cap in USD across generation + judge calls.",
     )
     parser.add_argument("--measure-ttft", action="store_true")
     parser.add_argument("--recheck-judge", action="store_true")
@@ -769,6 +792,15 @@ def main() -> int:
     args = parser.parse_args()
 
     eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
+    manifest_path = args.dataset_dir / "manifest.json"
+    ds_name = "golden"
+    ds_ver = "1.0.0"
+    snap_id = "snap_20261209"
+    if manifest_path.is_file():
+        m_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        ds_name = str(m_data.get("dataset_name") or ds_name)
+        ds_ver = str(m_data.get("dataset_version") or ds_ver)
+        snap_id = str(m_data.get("snapshot_id") or snap_id)
     split_path = args.dataset_dir / f"{args.split}.jsonl"
     dataset_sha = hashlib.sha256(split_path.read_bytes()).hexdigest()
     items = load_jsonl_items(split_path)
@@ -785,9 +817,11 @@ def main() -> int:
         tau = float(json.loads(args.sweep.read_text(encoding="utf-8"))["chosen_tau"])
 
     tpr_tnr: tuple[float, float] | None = None
-    if args.judge_validation.is_file():
-        jv = json.loads(args.judge_validation.read_text(encoding="utf-8"))
-        tpr_tnr = (float(jv["held_out"]["tpr"]), float(jv["held_out"]["tnr"]))
+    if args.judge_validation.strip().lower() != "none":
+        jv_path = Path(args.judge_validation)
+        if jv_path.is_file():
+            jv = json.loads(jv_path.read_text(encoding="utf-8"))
+            tpr_tnr = (float(jv["held_out"]["tpr"]), float(jv["held_out"]["tnr"]))
 
     report, records, agent_stats, ttft_report = asyncio.run(
         _run_v03(
@@ -801,6 +835,10 @@ def main() -> int:
             reference_date=eval_clock.today(),
             version_tag=args.version_tag,
             drop_policy=args.drop_policy,
+            snapshot_id=snap_id,
+            dataset_name=ds_name,
+            dataset_version=ds_ver,
+            max_cost_usd=args.max_cost_usd,
         )
     )
 

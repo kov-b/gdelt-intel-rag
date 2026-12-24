@@ -1,5 +1,6 @@
 """LLM client protocol, providers (Gemini, Ollama, Fake), pricing, and eval disk cache."""
 
+from gdelt_intel.llm.anthropic import AnthropicLLMClient
 from gdelt_intel.llm.base import LLMClient, LLMUsage
 from gdelt_intel.llm.cache import EvalDiskCache
 from gdelt_intel.llm.cascade import (
@@ -16,6 +17,7 @@ from gdelt_intel.llm.openai_compat import OpenAICompatLLMClient
 from gdelt_intel.llm.pricing import ModelPrice, PricingCatalog
 
 __all__ = [
+    "AnthropicLLMClient",
     "CascadeDecision",
     "CascadePolicy",
     "CascadeStats",
