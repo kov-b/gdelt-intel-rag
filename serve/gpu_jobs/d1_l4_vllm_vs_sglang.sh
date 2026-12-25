@@ -38,8 +38,8 @@ gcloud compute instances create "${VM_NAME}" \
   --instance-termination-action="DELETE" \
   --maintenance-policy="TERMINATE" \
   --max-run-duration="7200s" \
-  --image-family="common-cu124-ubuntu-2204" \
-  --image-project="deeplearning-platform-release" \
+  --image-family="ubuntu-accelerator-2404-amd64-with-nvidia-580" \
+  --image-project="ubuntu-os-accelerator-images" \
   --boot-disk-size="100GB"
 
 echo "[d1-l4] Spot VM provisioned. Execute SSH benchmark steps or inspect serial output; cleanup trap armed."
