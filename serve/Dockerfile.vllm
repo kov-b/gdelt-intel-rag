@@ -1,7 +1,7 @@
 # Pinned vLLM OpenAI-compatible serving container for Cloud Run L4 GPU (`§D3`).
 FROM vllm/vllm-openai:v0.11.0
 
-ENV MODEL_ID=Qwen/Qwen3-8B \
+ENV MODEL_ID=Qwen/Qwen3-8B-FP8 \
     PORT=8080 \
     VLLM_ENABLE_PREFIX_CACHING=1 \
     MAX_MODEL_LEN=8192
@@ -11,4 +11,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=4 \
     CMD curl -fsS http://127.0.0.1:8080/health || exit 1
 
-ENTRYPOINT ["sh", "-c", "exec python3 -m vllm.entrypoints.openai.api_server --model \"${MODEL_ID}\" --host 0.0.0.0 --port \"${PORT}\" --enable-prefix-caching --max-model-len \"${MAX_MODEL_LEN}\" --gpu-memory-utilization 0.90"]
+ENTRYPOINT ["sh", "-c", "exec python3 -m vllm.entrypoints.openai.api_server --model \"${MODEL_ID}\" --host 0.0.0.0 --port \"${PORT}\" --enable-prefix-caching --max-model-len \"${MAX_MODEL_LEN}\" --gpu-memory-utilization 0.90 --enforce-eager"]
