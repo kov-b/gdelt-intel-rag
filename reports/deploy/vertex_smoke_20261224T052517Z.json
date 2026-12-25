@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "kind": "vertex_smoke",
+  "mode": "live_vertex_adc",
+  "checked_at": "2026-12-24T05:25:17Z",
+  "project": "gen-lang-client-0524487169",
+  "location": "global",
+  "model": "gemini-3.5-flash-lite",
+  "response_text": "READY",
+  "input_tokens": 7,
+  "output_tokens": 1,
+  "latency_ms": 1476.06,
+  "estimated_cost_usd": 3.25e-06,
+  "status": "PASS"
+}

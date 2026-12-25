@@ -22,4 +22,10 @@
   4. **`D3` Scale-to-Zero Cloud Run L4 GPU Deploy & Teardown Verification:**
      Build and push `serve/Dockerfile.vllm`, apply Terraform with `-var=enable_self_hosted_gpu=true -var=gpu_image_uri=<artifact-registry-uri>`, confirm `min_instance_count = 0` after idle timeout, test API -> internal Cloud Run GPU invocation via `X-Serverless-Authorization`, and disable or destroy when finished.
   5. Update `Status:` below to `done (<YYYY-MM-DD>, <your-id>)` once approved/executed.
-- **Status:** waiting
+- **Status:** partial (2026-12-24, kov — `D1-l4` live On-Demand L4 `2×2` benchmark completed in `asia-southeast1-b` and VM deleted (`0` VMs / `0` disks); `D2-h100` quota-gated, `D3` pending)
+- **`D1-l4` Verified Artifacts (`Qwen/Qwen3-8B`, `g2-standard-8`, `1× NVIDIA L4`, `200 GB pd-ssd`, On-Demand `\$0.80/hr`, `41` DEV RAG tasks × `c=1,4,8,16`):**
+  - [`reports/serving/d1_l4_vllm_bf16.json`](../../reports/serving/d1_l4_vllm_bf16.json) / [`.svg`](../../reports/serving/d1_l4_vllm_bf16_pareto.svg)
+  - [`reports/serving/d1_l4_vllm_fp8.json`](../../reports/serving/d1_l4_vllm_fp8.json) / [`.svg`](../../reports/serving/d1_l4_vllm_fp8_pareto.svg)
+  - [`reports/serving/d1_l4_sglang_bf16.json`](../../reports/serving/d1_l4_sglang_bf16.json) / [`.svg`](../../reports/serving/d1_l4_sglang_bf16_pareto.svg)
+  - [`reports/serving/d1_l4_sglang_fp8.json`](../../reports/serving/d1_l4_sglang_fp8.json) / [`.svg`](../../reports/serving/d1_l4_sglang_fp8_pareto.svg)
+  - Note: US Spot/On-Demand L4 zones had `ZONE_RESOURCE_POOL_EXHAUSTED`; `asia-southeast1-b` ran cleanly (`~48 min` VM runtime ≈ `~\$0.64` credit, `$0` cash).
