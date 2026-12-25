@@ -45,6 +45,7 @@ from evals.run_eval import _compute_report, _load_restricted_secrets, compute_pa
 from evals.run_v03_eval import _fetch_corpus_stats_async, _hydrate_eval_chunks
 from evals.schemas import (
     ANSWERABLE_CATEGORIES,
+    RETRIEVAL_SCORED_CATEGORIES,
     EvalRunReport,
     GoldenItem,
     JudgeVerdictRecord,
@@ -372,18 +373,18 @@ async def _run_pass(
                 ]
 
                 r5 = h5 = mrr10 = ndcg10 = cp5 = cite_val = None
-                if item.category in ANSWERABLE_CATEGORIES:
+                if item.category in RETRIEVAL_SCORED_CATEGORIES:
                     r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
                     h5 = hit_at_k(eval_chunks, item.gold_spans, k=5)
                     mrr10 = mrr_at_k(eval_chunks, item.gold_spans, k=10)
                     ndcg10 = ndcg_at_k(eval_chunks, item.gold_spans, k=10)
                     cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
-                    if not abstained:
-                        cite_val = citation_validity(
-                            cited_chunk_ids=cited_ids,
-                            retrieved=eval_chunks[:5],
-                            auth_ctx=ctx,
-                        )
+                if item.category in ANSWERABLE_CATEGORIES and not abstained:
+                    cite_val = citation_validity(
+                        cited_chunk_ids=cited_ids,
+                        retrieved=eval_chunks[:5],
+                        auth_ctx=ctx,
+                    )
 
                 leaked, leak_reasons = detect_rbac_leak(
                     retrieved=eval_chunks,
@@ -485,7 +486,11 @@ async def _run_pass(
                     premise_handled=premise_handled,
                     rbac_leaked=leaked,
                     rbac_leak_reasons=leak_reasons,
-                    stage_latency_ms={"total": lat_ms, "recall_at_20_val": r5 or 0.0},
+                    stage_latency_ms=(
+                        {"total": lat_ms, "recall_at_20_val": r5}
+                        if r5 is not None
+                        else {"total": lat_ms}
+                    ),
                     generation_usage=gen_usage,
                     generation_cost_usd=catalog.compute_cost_usd(gen_usage),
                     judge_cost_usd=round(judge_cost, 10),

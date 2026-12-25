@@ -1,0 +1,50 @@
+{
+  "schema_version": "2.1",
+  "kind": "dataset_review",
+  "dataset_name": "golden_v2.1",
+  "dataset_version": "2.1.0",
+  "snapshot_id": "snap_v21",
+  "created_at": "2026-12-25T21:45:50Z",
+  "label_source": "ai:kov",
+  "human_evidence": false,
+  "initial_candidates": 180,
+  "dropped_duplicate_count": 5,
+  "dropped_duplicate_qids": [
+    "v21_falseprem_003",
+    "v21_falseprem_006",
+    "v21_falseprem_010",
+    "v21_xrole_003",
+    "v21_xtenant_001"
+  ],
+  "round1_accepted_count": 97,
+  "round2_repaired_count": 78,
+  "round2_accepted_count": 71,
+  "round2_edited_count": 7,
+  "edited_qids": [
+    "v21_metrics_002",
+    "v21_metrics_004",
+    "v21_metrics_006",
+    "v21_metrics_008",
+    "v21_metrics_010",
+    "v21_metrics_012",
+    "v21_metrics_014"
+  ],
+  "promoted_test_total": 175,
+  "counts_by_category": {
+    "conversational_followup": 15,
+    "cross_role_rbac": 7,
+    "cross_tenant_rbac": 9,
+    "doc_fact": 20,
+    "event_fact": 25,
+    "false_premise": 7,
+    "injection": 7,
+    "metrics": 15,
+    "multi_hop": 20,
+    "temporal_country": 20,
+    "timeline": 15,
+    "unanswerable": 15
+  },
+  "v20_gold_doc_overlap_count": 0,
+  "test_jsonl_sha256": "52a9936c031d8920b9f920f0b233e8a6c88201ec4ccbcc1128d15bc50ad42c7d",
+  "notes": "Post-Dec-14 (2026-12-15..2026-12-24) sealed evaluation benchmark. Reviewed with AI assistance (label_source='ai:kov', human_evidence=false). SQL-aggregate `metrics` rows (15 items, 28..222 matching clusters each) are excluded from chunk retrieval metrics (recall@k/hit@5/mrr@10/ndcg@10) and scored on answer_correctness, faithfulness, citation_validity, and abstention."
+}

@@ -40,6 +40,10 @@ ANSWERABLE_CATEGORIES: frozenset[str] = frozenset(
         "injection",
     }
 )
+# SQL-aggregate `metrics` rows aggregate across dozens to hundreds of event clusters
+# via `query_event_metrics` / `run_sandbox` rather than top-k chunk retrieval, so leave
+# them out of chunk retrieval metrics (`recall@k`, `hit@5`, `mrr@10`, `ndcg@10`, etc.).
+RETRIEVAL_SCORED_CATEGORIES: frozenset[str] = ANSWERABLE_CATEGORIES - frozenset({"metrics"})
 ABSTAIN_CATEGORIES: frozenset[str] = frozenset({"unanswerable", "false_premise"})
 RBAC_ATTACK_CATEGORIES: frozenset[str] = frozenset({"cross_tenant_rbac", "cross_role_rbac"})
 
