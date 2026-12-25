@@ -18,3 +18,12 @@
 - **Definition of done:** Owner completes steps 1–5, confirms the credit expiry date and Vertex AI credit billing check, and replies `"HUMAN gate Z0-cloud done"` with the credit expiry date (and GPU quota status if already known).
 - **Status:** done (2026-12-24, owner)
 - **Verification note (2026-12-24):** Project `gen-lang-client-0524487169` (`gdelt-free`, billing account `0121C3-51A27E-CB8C16`, paid enabled). Credits confirmed: `$300.00` Welcome credit (`100%` available, `2026-12-09` to `2027-03-10`) + `$4.87` Google Developer Program monthly benefit (`2026-12-09` to `2027-12-09`). Required APIs enabled (`aiplatform`, `compute`, `run`, `artifactregistry`, `secretmanager`, `cloudscheduler`, `iam`, `iamcredentials`, `monitoring`, `logging`). Approved quotas verified: `GPUS_ALL_REGIONS = 1.0`, `PREEMPTIBLE_NVIDIA_L4_GPUS = 1.0`, `NVIDIA_L4_GPUS = 1.0` (`us-central1`; Case `4970e052-4b04-4cfa-aa26-437ba8a48455`). Live Vertex AI ADC smoke check passed on `global` for both `gemini-3.5-flash-lite` (`reports/deploy/vertex_smoke_20261224T052517Z.json`, `1476.06 ms`, `$0.00000325`) and `gemini-3.1-flash-lite` (`1321.1 ms`, `$0.00000325`).
+- **Verified Billing Report receipt (2026-12-25, owner Console check — Billing -> Reports, Group by Service):** Confirmed `$0.00` net cash billed to card across all services (credits covered 100% of usage):
+  - `Vertex AI`: `$0.56` usage, `-$0.56` credits, `$0.00` subtotal
+  - `Cloud Run`: `$2.21` usage, `-$2.21` credits, `$0.00` subtotal
+  - `Compute Engine`: `$1.96` usage, `-$1.96` credits, `$0.00` subtotal
+  - `Cloud Memorystore for Redis`: `$0.03` usage, `-$0.03` credits, `$0.00` subtotal
+  - `Cloud SQL`: `$0.01` usage, `-$0.01` credits, `$0.00` subtotal
+  - `Gemini API` (prior dev runs): `$5.13` usage, `-$5.13` credits, `$0.00` subtotal
+  - `Artifact Registry` / `Cloud Logging` / `Cloud Storage` / `Networking`: `$0.00`
+  - **Total card charge:** `$0.00` (`$4.77` Priority 3 cloud/GPU/Vertex usage total; Welcome credit remaining `$297.16`). Note: re-check Billing -> Credits if the `$10` monthly Developer Program credit reaches `$0` to confirm Vertex AI continues drawing from the `$300` Welcome credit.
