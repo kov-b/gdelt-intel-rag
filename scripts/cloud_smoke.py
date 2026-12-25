@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import datetime as dt
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -268,7 +269,14 @@ async def _run_async(args: argparse.Namespace, manifest: dict[str, Any]) -> dict
     cfg = Settings()
     tokens = _mint_demo_tokens(cfg, args.private_key_path, args.jwks_path)
 
-    async with httpx.AsyncClient(base_url=args.api_url.rstrip("/"), timeout=45.0) as client:
+    default_headers: dict[str, str] = {}
+    id_tok = os.getenv("CLOUD_RUN_ID_TOKEN", "").strip()
+    if id_tok:
+        default_headers["X-Serverless-Authorization"] = f"Bearer {id_tok}"
+
+    async with httpx.AsyncClient(
+        base_url=args.api_url.rstrip("/"), headers=default_headers, timeout=45.0
+    ) as client:
         health = await _check_health(client)
         version = await _check_version(client)
         whoami = await _check_whoami(client, tokens)

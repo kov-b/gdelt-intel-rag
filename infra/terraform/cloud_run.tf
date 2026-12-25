@@ -1,9 +1,17 @@
 resource "google_cloud_run_v2_service" "mcp" {
-  project             = var.project_id
-  name                = "${var.name_prefix}-mcp"
-  location            = var.region
-  ingress             = (var.enable_direct_vpc_egress || var.enable_cloud_nat) ? "INGRESS_TRAFFIC_INTERNAL_ONLY" : "INGRESS_TRAFFIC_ALL"
+  project  = var.project_id
+  name     = "${var.name_prefix}-mcp"
+  location = var.region
+  # INGRESS_TRAFFIC_INTERNAL_ONLY requires api to route *.run.app through VPC (egress = ALL_TRAFFIC
+  # via enable_cloud_nat = true); with PRIVATE_RANGES_ONLY ($0 NAT), IAM-only (api-sa invoker, zero
+  # allUsers) blocks public internet with HTTP 403 while permitting api-sa OIDC calls.
+  ingress             = var.enable_cloud_nat ? "INGRESS_TRAFFIC_INTERNAL_ONLY" : "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
+
+  depends_on = [
+    google_secret_manager_secret_iam_member.mcp_access,
+    google_artifact_registry_repository_iam_member.runtime_readers,
+  ]
 
   template {
     service_account = google_service_account.mcp.email
@@ -15,7 +23,7 @@ resource "google_cloud_run_v2_service" "mcp" {
     }
 
     dynamic "vpc_access" {
-      for_each = var.enable_direct_vpc_egress ? [1] : []
+      for_each = (var.enable_direct_vpc_egress || var.db_provider == "cloudsql" || var.cache_provider == "memorystore") ? [1] : []
       content {
         network_interfaces {
           network    = google_compute_network.main[0].name
@@ -140,6 +148,11 @@ resource "google_cloud_run_v2_service" "api" {
   ingress             = "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
 
+  depends_on = [
+    google_secret_manager_secret_iam_member.api_access,
+    google_artifact_registry_repository_iam_member.runtime_readers,
+  ]
+
   template {
     service_account                  = google_service_account.api.email
     max_instance_request_concurrency = var.api_concurrency
@@ -259,7 +272,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "SELF_HOSTED_MODEL"
-        value = var.gpu_model_id
+        value = var.enable_self_hosted_gpu ? var.gpu_model_id : ""
       }
       env {
         name  = "SELF_HOSTED_USE_IAM_ID_TOKEN"
@@ -299,7 +312,7 @@ resource "google_cloud_run_v2_service" "api" {
       }
       env {
         name  = "SEMANTIC_CACHE_ENABLED"
-        value = var.cache_provider != "none" ? "true" : "false"
+        value = (var.cache_provider != "none" && var.semantic_cache_enabled) ? "true" : "false"
       }
       env {
         name  = "SEMANTIC_CACHE_THRESHOLD"
@@ -371,6 +384,11 @@ resource "google_cloud_run_v2_job" "ingest" {
   location            = var.region
   deletion_protection = false
 
+  depends_on = [
+    google_secret_manager_secret_iam_member.ingest_access,
+    google_artifact_registry_repository_iam_member.runtime_readers,
+  ]
+
   template {
     template {
       service_account = google_service_account.ingest.email
@@ -394,8 +412,8 @@ resource "google_cloud_run_v2_job" "ingest" {
 
         resources {
           limits = {
-            cpu    = "1"
-            memory = "2Gi"
+            cpu    = "2"
+            memory = "4Gi"
           }
         }
 
@@ -470,6 +488,11 @@ resource "google_cloud_run_v2_job" "migrate" {
   location            = var.region
   deletion_protection = false
 
+  depends_on = [
+    google_secret_manager_secret_iam_member.ingest_access,
+    google_artifact_registry_repository_iam_member.runtime_readers,
+  ]
+
   template {
     template {
       service_account = google_service_account.ingest.email
@@ -522,6 +545,11 @@ resource "google_cloud_run_v2_job" "seed" {
   location            = var.region
   deletion_protection = false
 
+  depends_on = [
+    google_secret_manager_secret_iam_member.ingest_access,
+    google_artifact_registry_repository_iam_member.runtime_readers,
+  ]
+
   template {
     template {
       service_account = google_service_account.ingest.email
@@ -545,8 +573,8 @@ resource "google_cloud_run_v2_job" "seed" {
 
         resources {
           limits = {
-            cpu    = "1"
-            memory = "2Gi"
+            cpu    = "2"
+            memory = "4Gi"
           }
         }
 

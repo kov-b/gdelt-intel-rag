@@ -137,6 +137,18 @@ variable "db_storage_alarm_pct" {
   default     = 80
 }
 
+variable "db_deletion_protection" {
+  description = "Prevent accidental Cloud SQL instance deletion (true by default for production; set false for ephemeral smoke/destroy drills)."
+  type        = bool
+  default     = true
+}
+
+variable "semantic_cache_enabled" {
+  description = "Enable Redis semantic answer cache (defaults false to match v2.5 sealed eval config_hash parity while Redis still backs rate limiting & /health)."
+  type        = bool
+  default     = false
+}
+
 variable "semantic_cache_threshold" {
   description = "Semantic cache float16 cosine similarity cutoff from Phase 6 tuning."
   type        = string

@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import datetime as dt
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,12 @@ from gdelt_intel.config_hash import (
 
 async def _fetch_version_remote(url: str) -> dict[str, Any]:
     target = f"{url.rstrip('/')}/version"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        resp = await client.get(target)
+    headers: dict[str, str] = {}
+    id_tok = os.getenv("CLOUD_RUN_ID_TOKEN", "").strip()
+    if id_tok:
+        headers["X-Serverless-Authorization"] = f"Bearer {id_tok}"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(target, headers=headers)
         resp.raise_for_status()
         payload = resp.json()
         if not isinstance(payload, dict):

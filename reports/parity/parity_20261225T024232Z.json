@@ -1,0 +1,12 @@
+{
+  "schema_version": "1.0",
+  "kind": "parity_check",
+  "checked_at": "2026-12-25T02:42:32Z",
+  "results_file": "evals/results/v2.5_agent_mcp__2026-12-24T05-46-26Z.json",
+  "target_url": "https://gdelt-z4-api-t347luydfq-uc.a.run.app",
+  "local_config_hash": "75b082a75638d290a5c2d6ba525f40a6cc6aee91c52571defffd1738444b79cd",
+  "eval_config_hash": "75b082a75638d290a5c2d6ba525f40a6cc6aee91c52571defffd1738444b79cd",
+  "deployed_config_hash": "75b082a75638d290a5c2d6ba525f40a6cc6aee91c52571defffd1738444b79cd",
+  "status": "PASS",
+  "diffs": {}
+}

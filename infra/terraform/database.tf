@@ -8,11 +8,12 @@ resource "google_sql_database_instance" "postgres" {
   name                = "${var.name_prefix}-pg"
   region              = var.region
   database_version    = "POSTGRES_16"
-  deletion_protection = true
+  deletion_protection = var.db_deletion_protection
 
   depends_on = [google_service_networking_connection.private_vpc_connection]
 
   settings {
+    edition           = "ENTERPRISE"
     tier              = "db-f1-micro"
     availability_type = "ZONAL"
     disk_type         = "PD_SSD"
@@ -50,6 +51,10 @@ resource "google_sql_database_instance" "postgres" {
     database_flags {
       name  = "log_min_duration_statement"
       value = "1000"
+    }
+    database_flags {
+      name  = "max_connections"
+      value = "100"
     }
   }
 }

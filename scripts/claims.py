@@ -196,8 +196,10 @@ def verify_file(root: Path, md_path: Path) -> list[str]:
     text = md_path.read_text(encoding="utf-8")
     masked = strip_ignored_regions(text)
     errors: list[str] = []
+    claimed_ends: set[int] = set()
 
     for match in CLAIM_RE.finditer(masked):
+        claimed_ends.add(match.end())
         display = match.group("display")
         expr = match.group("expr")
         line_no = masked.count("\n", 0, match.start()) + 1
@@ -241,7 +243,7 @@ def verify_file(root: Path, md_path: Path) -> list[str]:
     # Also detect orphan [src:...] tags that lacked a valid numeric prefix
     for tag_match in SRC_TAG_RE.finditer(masked):
         start = tag_match.start()
-        if not any(m.end() == tag_match.end() for m in CLAIM_RE.finditer(masked)):
+        if tag_match.end() not in claimed_ends:
             line_no = masked.count("\n", 0, start) + 1
             errors.append(f"{md_path}:{line_no}: malformed claim before {tag_match.group(0)}")
 
