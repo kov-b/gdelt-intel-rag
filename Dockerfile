@@ -39,6 +39,7 @@ COPY --from=builder --chown=10001:10001 /opt/fastembed_cache /opt/fastembed_cach
 COPY --chown=10001:10001 src ./src
 COPY --chown=10001:10001 config ./config
 COPY --chown=10001:10001 data/reference ./data/reference
+COPY --chown=10001:10001 data/tenant_docs ./data/tenant_docs
 COPY --chown=10001:10001 db ./db
 COPY --chown=10001:10001 web ./web
 COPY --chown=10001:10001 scripts/container_entrypoint.sh ./scripts/container_entrypoint.sh

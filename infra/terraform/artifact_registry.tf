@@ -36,11 +36,11 @@ resource "google_artifact_registry_repository_iam_member" "deployer_writer" {
 }
 
 resource "google_artifact_registry_repository_iam_member" "runtime_readers" {
-  for_each = toset([
-    google_service_account.api.email,
-    google_service_account.mcp.email,
-    google_service_account.ingest.email,
-  ])
+  for_each = {
+    api    = google_service_account.api.email
+    mcp    = google_service_account.mcp.email
+    ingest = google_service_account.ingest.email
+  }
 
   project    = var.project_id
   location   = google_artifact_registry_repository.app.location

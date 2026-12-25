@@ -27,8 +27,8 @@
 1. `Z0-cloud` — **done** (`2026-12-24`).
 2. Sealed `golden_v2.0.0` `TEST` (`n = 292`) via Vertex AI `global` — **done** (`$0.5021` credit).
 3. `D1-l4` live `2×2` L4 vLLM vs SGLang × BF16 vs FP8 benchmark — **done** (`asia-southeast1-b`, `0` VMs / `0` disks remaining).
-4. `D3` scale-to-zero Cloud Run L4 GPU smoke + live `D4` `VerifierCascadeLLMClient` verification & immediate teardown — **done** (`us-central1`, `Qwen/Qwen3-8B-FP8`, `0` services / `0` repos remaining; cumulative Priority 3 spend `~$2.25 / $25.00` credit, `$0` cash).
-5. `Z4-deploy` free-tier Cloud Run + Neon `1 GB` + Upstash live smoke & `/parity-check` — **ready** (deferred until owner creates Neon + Upstash accounts; `vertex_location = "global"` fixed in Terraform examples).
+4. `D3` scale-to-zero Cloud Run L4 GPU smoke + live `D4` `VerifierCascadeLLMClient` verification & immediate teardown — **done** (`us-central1`, `Qwen/Qwen3-8B-FP8`, `0` services / `0` repos remaining).
+5. `Z4-deploy` full managed GCP Terraform smoke (`Cloud SQL PG16 + Memorystore Redis + Cloud Run api/mcp/migrate/seed`) + live `/parity-check`, `cloud_smoke.py`, `10×` genuine `0→1` cold starts & immediate `terraform destroy` — **done** (`2026-12-25`, `us-central1`, `0` billable GCP resources remaining, `$0.00/mo` recurring; cumulative Priority 3 spend `~$2.50 / $25.00` credit, `$0` cash). Optional permanent `$0/mo` live URL remains ready whenever owner adds Neon + Upstash.
 6. `C-gpu` remains **Not run — hardware/budget gated**. `D2-h100` remains **quota-gated** (`NVIDIA_A100_80GB_GPUS = 0` / no H100 quota in `us-central1`).
 
 ## Explicitly Not Doing (and Why)

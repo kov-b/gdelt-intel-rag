@@ -26,32 +26,32 @@ resource "google_service_account" "deployer" {
 
 # Narrow telemetry emission roles (never project owner/editor).
 resource "google_project_iam_member" "runtime_log_writer" {
-  for_each = toset([
-    google_service_account.api.email,
-    google_service_account.mcp.email,
-    google_service_account.ingest.email,
-  ])
+  for_each = {
+    api    = google_service_account.api.email
+    mcp    = google_service_account.mcp.email
+    ingest = google_service_account.ingest.email
+  }
   project = var.project_id
   role    = "roles/logging.logWriter"
   member  = "serviceAccount:${each.value}"
 }
 
 resource "google_project_iam_member" "runtime_metric_writer" {
-  for_each = toset([
-    google_service_account.api.email,
-    google_service_account.mcp.email,
-    google_service_account.ingest.email,
-  ])
+  for_each = {
+    api    = google_service_account.api.email
+    mcp    = google_service_account.mcp.email
+    ingest = google_service_account.ingest.email
+  }
   project = var.project_id
   role    = "roles/monitoring.metricWriter"
   member  = "serviceAccount:${each.value}"
 }
 
 resource "google_project_iam_member" "runtime_trace_agent" {
-  for_each = toset([
-    google_service_account.api.email,
-    google_service_account.mcp.email,
-  ])
+  for_each = {
+    api = google_service_account.api.email
+    mcp = google_service_account.mcp.email
+  }
   project = var.project_id
   role    = "roles/cloudtrace.agent"
   member  = "serviceAccount:${each.value}"
@@ -59,11 +59,11 @@ resource "google_project_iam_member" "runtime_trace_agent" {
 
 # Deployer SA may deploy Cloud Run revisions using the runtime SAs (scoped serviceAccountUser per SA).
 resource "google_service_account_iam_member" "deployer_act_as_runtime" {
-  for_each = toset([
-    google_service_account.api.name,
-    google_service_account.mcp.name,
-    google_service_account.ingest.name,
-  ])
+  for_each = {
+    api    = google_service_account.api.name
+    mcp    = google_service_account.mcp.name
+    ingest = google_service_account.ingest.name
+  }
   service_account_id = each.value
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.deployer.email}"

@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "kind": "cloud_run_cold_starts",
+  "generated_at": "2026-12-25T02:52:43Z",
+  "project_id": "gen-lang-client-0524487169",
+  "region": "us-central1",
+  "service_name": "gdelt-z4-api",
+  "runs": 10,
+  "measurement_method": "no_deploy_health_check_tagged_revision_0_to_1_cold_start_ms",
+  "samples_ms": [
+    21153.93,
+    22298.97,
+    21059.2,
+    21156.29,
+    21152.2,
+    16666.45,
+    21013.91,
+    21035.35,
+    21138.99,
+    20975.93
+  ],
+  "min_ms": 16666.45,
+  "max_ms": 22298.97,
+  "latency_ms": {
+    "p50": 21099.1,
+    "p95": 21784.76,
+    "p99": 22196.13
+  }
+}
