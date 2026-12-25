@@ -24,12 +24,12 @@
 - **Mandatory Safety Guards:** Spot VMs enforce `--max-run-duration` + `EXIT` deletion traps; Cloud Run enforces `min_instance_count = 0` and `enable_cloud_nat = false`; `Z4-deploy` uses Neon `1 GB` + Upstash free tiers; Vertex AI uses `LLM_PROVIDER=vertex` (`VERTEX_LOCATION=global`), never AI Studio for credit-backed runs.
 
 ## Execution Order on the Priority 3 Credit Cap
-1. `Z0-cloud` done (`2026-12-24`).
-2. Sealed `golden_v2.0.0` `TEST` (`n = 292`) via Vertex AI `global` (`--max-cost-usd 1.20`).
-3. `D1-l4` Spot L4 vLLM vs SGLang benchmark (`<= $0.64`, `EXIT` delete trap).
-4. `Z4-deploy` free-tier Cloud Run + Neon `1 GB` + Upstash live smoke & `/parity-check`.
-5. `D3` scale-to-zero Cloud Run L4 smoke & immediate teardown (`~$1–$2`).
-6. `C-gpu` remains **Not run — hardware/budget gated**. `D2-h100` skipped unless Spot H100 quota is granted and budget remains well under `$20–$25`.
+1. `Z0-cloud` — **done** (`2026-12-24`).
+2. Sealed `golden_v2.0.0` `TEST` (`n = 292`) via Vertex AI `global` — **done** (`$0.5021` credit).
+3. `D1-l4` live `2×2` L4 vLLM vs SGLang × BF16 vs FP8 benchmark — **done** (`asia-southeast1-b`, `0` VMs / `0` disks remaining).
+4. `D3` scale-to-zero Cloud Run L4 GPU smoke + live `D4` `VerifierCascadeLLMClient` verification & immediate teardown — **done** (`us-central1`, `Qwen/Qwen3-8B-FP8`, `0` services / `0` repos remaining; cumulative Priority 3 spend `~$2.25 / $25.00` credit, `$0` cash).
+5. `Z4-deploy` free-tier Cloud Run + Neon `1 GB` + Upstash live smoke & `/parity-check` — **ready** (deferred until owner creates Neon + Upstash accounts; `vertex_location = "global"` fixed in Terraform examples).
+6. `C-gpu` remains **Not run — hardware/budget gated**. `D2-h100` remains **quota-gated** (`NVIDIA_A100_80GB_GPUS = 0` / no H100 quota in `us-central1`).
 
 ## Explicitly Not Doing (and Why)
 - No Gemini-generated outputs in training or SFT splits (`L1` terms compliance).

@@ -72,9 +72,9 @@ variable "llm_provider" {
 }
 
 variable "vertex_location" {
-  description = "Vertex AI regional endpoint location (defaults to us-central1)."
+  description = "Vertex AI endpoint location ('global' required for gemini-3.5-flash-lite / gemini-3.1-flash-lite)."
   type        = string
-  default     = "us-central1"
+  default     = "global"
 }
 
 variable "llm_model" {
@@ -180,9 +180,9 @@ variable "gpu_image_uri" {
 }
 
 variable "gpu_model_id" {
-  description = "Open-weight model ID served by the self-hosted GPU endpoint."
+  description = "Open-weight model ID served by the self-hosted GPU endpoint (pre-quantized FP8 avoids 16Gi tmpfs OOM and halves Cloud Run cold-start weight download)."
   type        = string
-  default     = "Qwen/Qwen3-8B"
+  default     = "Qwen/Qwen3-8B-FP8"
 }
 
 variable "gpu_max_instances" {

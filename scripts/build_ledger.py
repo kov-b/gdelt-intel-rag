@@ -13,7 +13,10 @@ def _flatten_numeric(obj: Any, prefix: str = "") -> list[tuple[str, int | float]
     items: list[tuple[str, int | float]] = []
     if isinstance(obj, dict):
         for key, val in obj.items():
-            next_prefix = f"{prefix}.{key}" if prefix else str(key)
+            key_str = str(key)
+            if "." in key_str:
+                continue
+            next_prefix = f"{prefix}.{key_str}" if prefix else key_str
             items.extend(_flatten_numeric(val, next_prefix))
     elif isinstance(obj, list):
         for idx, val in enumerate(obj):

@@ -32,4 +32,4 @@
   - Updated `docs/human_gates/Z4-deploy.md` status (`done (YYYY-MM-DD, owner)`) and `README.md` live URL only after smoke + parity pass (`Z4-A3`)
 - **Estimated time:** ~30–45 minutes
 - **Definition of done:** Live URL responds `200` on `/health` and `/version`, parity check passes against `/version`, Vertex smoke passes (`~$0.00`), and 10 cold starts are recorded.
-- **Status:** deferred (2026-12-14, owner chose `$0` free plan — defer live GCP deploy to Phase B alongside `Z0-cloud`)
+- **Status:** pending Neon + Upstash (`Z0-cloud` & live Vertex `global` smoke done 2026-12-24; `reports/deploy/vertex_smoke_20261224T052517Z.json`; `terraform.tfvars.free_tier.example` updated to `vertex_location = "global"` — ready to apply once Neon + Upstash URLs are created)

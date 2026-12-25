@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.0",
+  "kind": "d3_cloud_run_l4_smoke",
+  "generated_at": "2026-12-25T01:05:41Z",
+  "status": "PASS",
+  "project_id": "gen-lang-client-0524487169",
+  "region": "us-central1",
+  "service_name": "gdelt-d3-l4-smoke",
+  "model": "Qwen/Qwen3-8B-FP8",
+  "engine": "vllm",
+  "precision": "fp8",
+  "invariants": {
+    "min_instance_count": 0,
+    "max_instance_count": 1,
+    "accelerator": "nvidia-l4",
+    "gpu_limit": "1",
+    "cpu_limit": "8",
+    "memory_limit": "32Gi",
+    "unauthenticated_http_status": 403,
+    "iam_auth_enforced": true,
+    "no_allUsers_exposure": true
+  },
+  "checks": {
+    "health_http_status": 200,
+    "health_latency_ms": 60.24,
+    "models_http_status": 200,
+    "models_latency_ms": 58.05,
+    "served_models": [
+      "Qwen/Qwen3-8B-FP8"
+    ]
+  },
+  "prefix_cache_and_xgrammar": {
+    "constrained_decoding": true,
+    "cold_call": {
+      "schema_valid": true,
+      "latency_ms": 7971.478,
+      "input_tokens": 3177,
+      "cached_input_tokens": 0,
+      "output_tokens": 58
+    },
+    "warm_call": {
+      "schema_valid": true,
+      "latency_ms": 3123.105,
+      "input_tokens": 3188,
+      "cached_input_tokens": 0,
+      "output_tokens": 58
+    },
+    "prefix_cache_hit": false,
+    "warm_cached_token_ratio": 0.0,
+    "latency_speedup_ratio": 2.552
+  },
+  "teardown_completed": true,
+  "teardown_verified_at": "2026-12-25T01:06:30Z",
+  "remaining_cloud_run_services": 0,
+  "remaining_artifact_repos": 0,
+  "remaining_gce_instances": 0,
+  "remaining_gce_disks": 0
+}

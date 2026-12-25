@@ -72,8 +72,8 @@ resource "google_cloud_run_v2_service" "gpu_serving" {
 
       resources {
         limits = {
-          cpu              = "4"
-          memory           = "16Gi"
+          cpu              = "8"
+          memory           = "32Gi"
           "nvidia.com/gpu" = "1"
         }
       }
@@ -84,8 +84,8 @@ resource "google_cloud_run_v2_service" "gpu_serving" {
           port = 8080
         }
         initial_delay_seconds = 30
-        period_seconds        = 10
-        failure_threshold     = 18
+        period_seconds        = 20
+        failure_threshold     = 30
       }
 
       liveness_probe {
