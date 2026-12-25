@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 import json
 import uuid
+from collections.abc import Sequence
 from typing import Any, Literal
 
 import httpx
@@ -22,12 +23,13 @@ from gdelt_intel.agent.nodes._common import (
     _sigmoid,
     _snippet_sha256,
 )
-from gdelt_intel.agent.nodes.planning import _build_timeline_bucket_specs
+from gdelt_intel.agent.nodes.planning import _build_timeline_bucket_specs, _extract_root_code
 from gdelt_intel.agent.state import AgentDeps, AgentState, extract_deps
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.mcp_client.client import MCPError
 from gdelt_intel.observability.telemetry import get_tracer
 from gdelt_intel.retrieval.dense import RetrievedChunk
+from gdelt_intel.retrieval.sparse import extract_exact_identifiers
 
 
 async def _execute_single_tool(
@@ -161,13 +163,36 @@ def _ingest_tool_results(
                     "hop_ids": hop_ids,
                 }
         elif name == "query_event_metrics":
-            metrics_results.append(payload)
+            call_args = dict(call_spec.get("arguments") or {})
+            payload_filters = payload.get("filters")
+            if isinstance(payload_filters, dict) and payload_filters:
+                eff_filters = dict(payload_filters)
+            else:
+                eff_filters = {
+                    k: call_args.get(k)
+                    for k in ("date_from", "date_to", "country", "root_code")
+                    if call_args.get(k) is not None
+                }
+            enriched_payload = dict(payload)
+            if eff_filters and not enriched_payload.get("filters"):
+                enriched_payload["filters"] = eff_filters
+            metrics_results.append(enriched_payload)
             metric_cid = f"metrics:{len(metrics_results)}"
-            metric_text = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+            metric_text = json.dumps(enriched_payload, separators=(",", ":"), ensure_ascii=False)
             deps.text_cache[metric_cid] = metric_text
             metric_dates = sorted(
-                {str(b.get("bucket", "")) for b in payload.get("buckets", []) if b.get("bucket")}
+                {
+                    str(b.get("bucket", ""))
+                    for b in enriched_payload.get("buckets", [])
+                    if b.get("bucket")
+                }
             )
+            df_str = str(eff_filters.get("date_from") or "")
+            dt_str = str(eff_filters.get("date_to") or "")
+            window_label = (
+                f"{df_str}..{dt_str}" if (df_str and dt_str) else (df_str or dt_str or None)
+            )
+            country_label = str(eff_filters.get("country") or "") or None
             retrieved_by_id[metric_cid] = {
                 "chunk_id": metric_cid,
                 "doc_id": metric_cid,
@@ -176,10 +201,10 @@ def _ingest_tool_results(
                 "rerank_prob": 1.0,
                 "tenant_id": "global_public",
                 "access_role": "public",
-                "title": f"GDELT Event Metrics ({payload.get('group_by', 'day')})",
-                "event_date": None,
+                "title": f"GDELT Event Metrics ({enriched_payload.get('group_by', 'day')})",
+                "event_date": window_label,
                 "metric_dates": metric_dates,
-                "country": None,
+                "country": country_label,
                 "source_type": "gdelt_metrics",
                 "source_uri": "",
                 "snippet_hash": _snippet_sha256(metric_text),
@@ -502,6 +527,112 @@ def _select_multihop_post_rerank(
     return selected
 
 
+def _rerank_excerpt(text: str, exact_ids: Sequence[str], *, max_chars: int = 1600) -> str:
+    """Build a bounded excerpt for the cross-encoder without slicing off late exact-ID clauses."""
+    if len(text) <= max_chars:
+        return text
+    if exact_ids:
+        low = text.lower()
+        late_pos = -1
+        for ident in exact_ids:
+            pos = low.rfind(ident.lower())
+            if pos >= 400 and pos > late_pos:
+                late_pos = pos
+        if late_pos >= 400:
+            head_len = 400
+            tail_budget = max_chars - head_len - 5
+            start = max(head_len, late_pos - (tail_budget // 3))
+            end = min(len(text), start + tail_budget)
+            start = max(head_len, end - tail_budget)
+            return f"{text[:head_len]}\n...\n{text[start:end]}"
+    return text[:max_chars]
+
+
+def _item_exact_id_hits(
+    item: dict[str, Any],
+    *,
+    text_cache: dict[str, str],
+    exact_ids: Sequence[str],
+) -> tuple[list[str], list[str]]:
+    """Return `(body_hits, title_hits)` needles matched in an authorized retrieved item."""
+    if not exact_ids:
+        return [], []
+    cid = str(item.get("chunk_id", ""))
+    body_low = text_cache.get(cid, "").lower()
+    title_low = str(item.get("title", "")).lower()
+    body_hits: list[str] = []
+    title_hits: list[str] = []
+    for ident in exact_ids:
+        needle = ident.lower()
+        if needle in body_low:
+            body_hits.append(needle)
+        elif needle in title_low:
+            title_hits.append(needle)
+    return body_hits, title_hits
+
+
+def _pin_exact_id_matches(
+    items: list[dict[str, Any]],
+    *,
+    text_cache: dict[str, str],
+    exact_ids: Sequence[str],
+    keep_top_k: int,
+) -> list[dict[str, Any]]:
+    """Keep authorized exact-ID matches at the top of ranked results without altering ACLs."""
+    if not exact_ids or not items:
+        return items[:keep_top_k]
+
+    needles = [ident.lower() for ident in exact_ids]
+    hits_by_idx: list[tuple[list[str], list[str]]] = [
+        _item_exact_id_hits(it, text_cache=text_cache, exact_ids=needles) for it in items
+    ]
+    selected: list[dict[str, Any]] = []
+    seen_cids: set[str] = set()
+
+    def _add(item: dict[str, Any]) -> None:
+        cid = str(item.get("chunk_id", ""))
+        if cid and cid in seen_cids:
+            return
+        if cid:
+            seen_cids.add(cid)
+        selected.append(item)
+
+    # 1. Guarantee >= 1 top-ranked authorized chunk per requested exact ID (prefer body match).
+    for needle in needles:
+        picked = False
+        for item, (body_hits, _title_hits) in zip(items, hits_by_idx, strict=True):
+            if needle in body_hits:
+                _add(item)
+                picked = True
+                break
+        if not picked:
+            for item, (_body_hits, title_hits) in zip(items, hits_by_idx, strict=True):
+                if needle in title_hits:
+                    _add(item)
+                    break
+
+    # 2. Keep remaining authorized body matches (e.g., multi-chunk memos) in reranker order.
+    for item, (body_hits, _title_hits) in zip(items, hits_by_idx, strict=True):
+        if len(selected) >= keep_top_k:
+            break
+        if body_hits:
+            _add(item)
+
+    # 3. Keep remaining title-only matches, then non-matching items in reranker order.
+    for item, (_body_hits, title_hits) in zip(items, hits_by_idx, strict=True):
+        if len(selected) >= keep_top_k:
+            break
+        if title_hits:
+            _add(item)
+
+    for item in items:
+        if len(selected) >= keep_top_k:
+            break
+        _add(item)
+
+    return selected[:keep_top_k]
+
+
 async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
     """Hydrate full Postgres text, preserve per-hop diversity, cross-encoder rerank, and compact."""
     deps = extract_deps(config)
@@ -533,23 +664,53 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
     metric_items = [
         it for it in retrieved if it.get("source_type") in {"gdelt_metrics", "sandbox_sql"}
     ]
+    question_text = str(state.get("question", ""))
+    exact_ids = extract_exact_identifiers(question_text)
     is_timeline = str((state.get("intent") or {}).get("task", "")) == "timeline"
+    timeline_root_code = _extract_root_code(question_text) if is_timeline else None
     cand_limit = 20 if is_timeline else 12
-    keep_top_k = 10 if is_timeline else 5
+    keep_top_k = 15 if is_timeline else 5
     distinct_hops: list[str] = []
+    if is_timeline and timeline_root_code is not None:
+        # Chronological root_code retrieval already returned exact ACL-filtered event cards.
+        search_items = search_items[:keep_top_k]
+        budgets = dict(state.get("budgets") or {})
+        budgets["latency_ms"] = _elapsed_ms(deps)
+        await _emit(deps, "STEP_FINISHED", stepName="rerank_and_compact")
+        return {
+            "retrieved": search_items + metric_items,
+            "history_summary": history_summary,
+            "recent_turns": recent_turns,
+            "flags": flags,
+            "budgets": budgets,
+        }
     if is_timeline:
         candidates = _round_robin_by_date(search_items, limit=cand_limit)
     else:
         candidates, distinct_hops = _select_multihop_pre_rerank(search_items, cand_limit=cand_limit)
         if len(distinct_hops) >= 2:
             keep_top_k = max(keep_top_k, 2 * len(distinct_hops))
+        if exact_ids:
+            # Ensure authorized exact-ID matches are never dropped before cross-encoder scoring.
+            cand_cids = {str(it.get("chunk_id", "")) for it in candidates}
+            for it in search_items:
+                cid = str(it.get("chunk_id", ""))
+                if cid in cand_cids:
+                    continue
+                body_hits, title_hits = _item_exact_id_hits(
+                    it, text_cache=deps.text_cache, exact_ids=exact_ids
+                )
+                if body_hits or title_hits:
+                    candidates.append(it)
+                    cand_cids.add(cid)
 
     if deps.reranker is not None and candidates:
         chunk_models: list[RetrievedChunk] = []
         meta_by_cid: dict[str, dict[str, Any]] = {}
         for it in candidates:
             cid = str(it.get("chunk_id", ""))
-            text = deps.text_cache.get(cid, "")[:1024]
+            raw_text = deps.text_cache.get(cid, "")
+            text = _rerank_excerpt(raw_text, exact_ids, max_chars=1600)
             if not cid or not text:
                 continue
             try:
@@ -581,10 +742,12 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
             )
         if chunk_models:
             rerank_k = (
-                len(chunk_models) if len(distinct_hops) >= 2 else min(keep_top_k, len(chunk_models))
+                len(chunk_models)
+                if (len(distinct_hops) >= 2 or bool(exact_ids))
+                else min(keep_top_k, len(chunk_models))
             )
             reranked, _ = await deps.reranker.rerank(
-                query=str(state.get("question", "")),
+                query=question_text,
                 chunks=chunk_models,
                 top_k=rerank_k,
             )
@@ -597,6 +760,13 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
                 reranked_meta.append(meta)
             if is_timeline:
                 search_items = _round_robin_by_date(reranked_meta, limit=keep_top_k)
+            elif exact_ids:
+                search_items = _pin_exact_id_matches(
+                    reranked_meta,
+                    text_cache=deps.text_cache,
+                    exact_ids=exact_ids,
+                    keep_top_k=keep_top_k,
+                )
             elif len(distinct_hops) >= 2:
                 search_items = _select_multihop_post_rerank(
                     reranked_meta, distinct_hops=distinct_hops, keep_top_k=keep_top_k
@@ -607,6 +777,13 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
         search_items.sort(key=lambda it: -float(it.get("rerank_prob", it.get("score", 0.0))))
         if is_timeline:
             search_items = _round_robin_by_date(search_items, limit=keep_top_k)
+        elif exact_ids:
+            search_items = _pin_exact_id_matches(
+                search_items,
+                text_cache=deps.text_cache,
+                exact_ids=exact_ids,
+                keep_top_k=keep_top_k,
+            )
         elif len(distinct_hops) >= 2:
             search_items = _select_multihop_post_rerank(
                 search_items, distinct_hops=distinct_hops, keep_top_k=keep_top_k

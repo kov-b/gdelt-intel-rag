@@ -67,6 +67,16 @@ _DENSE_SQL_TEMPLATE = """
           AND (%s::date IS NULL OR c.event_date <= %s::date)
           AND (%s::text[] IS NULL OR TRIM(c.country_iso2) = ANY(%s::text[]))
           AND (%s::text[] IS NULL OR c.source_type = ANY(%s::text[]))
+          AND (
+              %s::text IS NULL
+              OR EXISTS (
+                  SELECT 1
+                  FROM documents d_rc
+                  JOIN events e_rc ON e_rc.cluster_id = d_rc.cluster_id
+                  WHERE d_rc.doc_id = c.doc_id
+                    AND e_rc.root_code = %s::text
+              )
+          )
         ORDER BY c.__EMBED_COL__ <=> %s::vector
         LIMIT %s
     )
@@ -129,6 +139,7 @@ async def dense_retrieve(
         else None
     )
     src_types = list(source_types) if source_types else None
+    root_code = filters.root_code if filters is not None else None
 
     sql = _DENSE_SQL_MAP[embed_column]
     params: tuple[Any, ...] = (
@@ -143,6 +154,8 @@ async def dense_retrieve(
         countries,
         src_types,
         src_types,
+        root_code,
+        root_code,
         vec,
         top_k,
     )

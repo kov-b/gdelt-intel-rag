@@ -138,6 +138,7 @@ class QueryResponse(BaseModel):
     stale_reason: str | None = None
     budgets: dict[str, Any]
     retrieved: list[dict[str, Any]]
+    metrics_results: list[dict[str, Any]] = Field(default_factory=list)
     artifact_handles: list[str] = Field(default_factory=list)
     flags: dict[str, Any]
 
@@ -730,6 +731,7 @@ def create_app(
                 stale_reason=answer_dict.get("stale_reason"),
                 budgets=dict(result.get("budgets") or {}),
                 retrieved=list(result.get("retrieved") or []),
+                metrics_results=list(result.get("metrics_results") or []),
                 artifact_handles=list(result.get("artifact_handles") or []),
                 flags=dict(result.get("flags") or {}),
             )

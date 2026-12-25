@@ -32,6 +32,7 @@ from gdelt_intel.agent.nodes._common import (
 )
 from gdelt_intel.agent.state import AgentState, Intent, extract_deps
 from gdelt_intel.retrieval.query_parser import parse_query_filters
+from gdelt_intel.retrieval.sparse import extract_exact_identifiers
 
 _CACHE_ENTITY_DICT: tuple[str, ...] = (
     "nato",
@@ -107,6 +108,7 @@ def _deterministic_intent(
         ents = " ".join(prev_entities[:2])
         query_rewrite = f"{question.strip()} {ents}".strip()[:512]
 
+    exact_ids = extract_exact_identifiers(question)
     task: Literal["lookup", "timeline", "compare", "metrics", "out_of_scope"] = "lookup"
     if any(kw in low for kw in _METRICS_KEYWORDS):
         task = "metrics"
@@ -114,7 +116,7 @@ def _deterministic_intent(
         task = "timeline"
     elif any(kw in low for kw in _COMPARE_KEYWORDS) and len(countries) >= 2:
         task = "compare"
-    elif date_from and date_to and date_from != date_to:
+    elif not exact_ids and date_from and date_to and date_from != date_to:
         task = "timeline"
 
     sub_queries: list[str] = []
@@ -242,10 +244,13 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
             budgets = _update_budget_tokens(budgets, usage.input_tokens, usage.output_tokens)
             merged_countries = det_intent.countries
             low_q = f" {question.lower()} "
+            exact_ids = extract_exact_identifiers(question)
             if det_intent.task == "metrics":
                 chosen_task: Any = "metrics"
             elif any(kw in low_q for kw in _TIMELINE_KEYWORDS):
                 chosen_task = "timeline"
+            elif exact_ids and det_intent.task == "lookup":
+                chosen_task = "lookup"
             elif llm_intent.task in {"lookup", "timeline", "compare"}:
                 chosen_task = llm_intent.task
             else:

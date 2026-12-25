@@ -82,6 +82,20 @@
             "description": "Optional corpus source type filter.",
             "title": "Source Types"
           },
+          "root_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional 2-digit CAMEO root event code filter.",
+            "title": "Root Code"
+          },
           "top_k": {
             "default": 10,
             "description": "Maximum items to return.",
@@ -322,6 +336,11 @@
                 "title": "Total Articles",
                 "type": "integer"
               },
+              "total_mentions": {
+                "default": 0,
+                "title": "Total Mentions",
+                "type": "integer"
+              },
               "mean_goldstein": {
                 "anyOf": [
                   {
@@ -378,6 +397,16 @@
           "total_events": {
             "title": "Total Events",
             "type": "integer"
+          },
+          "total_mentions": {
+            "default": 0,
+            "title": "Total Mentions",
+            "type": "integer"
+          },
+          "filters": {
+            "additionalProperties": true,
+            "title": "Filters",
+            "type": "object"
           }
         },
         "required": [
@@ -391,8 +420,8 @@
     }
   ],
   "tool_hashes": {
-    "hybrid_search": "45fd8af22b8fec91b66d6f9af0a24f46553cd0ae3a2265a89153d55fc1becf6c",
-    "query_event_metrics": "69c947cc4bf95c8af4bc858ecb32e7057e72e692e3ff6370a6c2e5a2ef197354"
+    "hybrid_search": "eb83c8fc55550463bf48f3f8527494446d492ae2d0264a507fa40dd264d27e2b",
+    "query_event_metrics": "627ba94d551b649e781b2507cf01bf58a7fe046c563e82c0fce5f7ebebfebc74"
   },
-  "manifest_sha256": "06c3e1a8803f12ac4597b58ac7e78be8fab84828be89d3bf8b1962ad1093041d"
+  "manifest_sha256": "d86c70af38f4c65d469433a296bdbc28e27c99cfee806648a97d06762f7b07d6"
 }

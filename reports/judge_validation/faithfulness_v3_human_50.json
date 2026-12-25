@@ -1,0 +1,199 @@
+{
+  "schema_version": "2.0",
+  "kind": "judge_validation_human_50",
+  "generated_at": "2026-12-25T22:26:23Z",
+  "prompt_version": "faithfulness_v3",
+  "baseline_prompt_version": "faithfulness_v2",
+  "human_evidence": true,
+  "label_source": "human:kov",
+  "judge_model": "gemini-3.1-flash-lite",
+  "cost_usd": 0.034662,
+  "inputs": {
+    "human_labels": "evals/labels/faithfulness_v2_human_50.jsonl",
+    "per_query_dev": "evals/results/judge_calibration/v0.2c_tuned_rag_no_abstain_dev__2026-12-22T10-57-06Z.per_query.jsonl"
+  },
+  "overall": {
+    "n": 50,
+    "tp": 39,
+    "fn": 5,
+    "tn": 5,
+    "fp": 1,
+    "gold_true": 44,
+    "gold_false": 6,
+    "agree": 44,
+    "disagree": 6,
+    "agreement_rate": 0.88,
+    "agreement_ci95": [
+      0.761952,
+      0.943824
+    ],
+    "tpr": 0.8864,
+    "tpr_ci95": [
+      0.760208,
+      0.950472
+    ],
+    "tnr": 0.8333,
+    "tnr_ci95": [
+      0.436497,
+      0.969947
+    ]
+  },
+  "tune": {
+    "n": 21,
+    "tp": 19,
+    "fn": 1,
+    "tn": 1,
+    "fp": 0,
+    "gold_true": 20,
+    "gold_false": 1,
+    "agree": 20,
+    "disagree": 1,
+    "agreement_rate": 0.9524,
+    "agreement_ci95": [
+      0.773306,
+      0.991544
+    ],
+    "tpr": 0.95,
+    "tpr_ci95": [
+      0.763869,
+      0.991119
+    ],
+    "tnr": 1.0,
+    "tnr_ci95": [
+      0.206549,
+      1.0
+    ]
+  },
+  "held_out": {
+    "n": 29,
+    "tp": 20,
+    "fn": 4,
+    "tn": 4,
+    "fp": 1,
+    "gold_true": 24,
+    "gold_false": 5,
+    "agree": 24,
+    "disagree": 5,
+    "agreement_rate": 0.8276,
+    "agreement_ci95": [
+      0.654516,
+      0.924021
+    ],
+    "tpr": 0.8333,
+    "tpr_ci95": [
+      0.641469,
+      0.933213
+    ],
+    "tnr": 0.8,
+    "tnr_ci95": [
+      0.375535,
+      0.963776
+    ]
+  },
+  "baseline_v2_overall": {
+    "n": 50,
+    "tp": 40,
+    "fn": 4,
+    "tn": 2,
+    "fp": 4,
+    "gold_true": 44,
+    "gold_false": 6,
+    "agree": 42,
+    "disagree": 8,
+    "agreement_rate": 0.84,
+    "agreement_ci95": [
+      0.714858,
+      0.916626
+    ],
+    "tpr": 0.9091,
+    "tpr_ci95": [
+      0.788408,
+      0.964078
+    ],
+    "tnr": 0.3333,
+    "tnr_ci95": [
+      0.096771,
+      0.700007
+    ]
+  },
+  "paired_v3_vs_v2": {
+    "n": 50,
+    "agreement_delta": 0.04,
+    "agreement_ci95": [
+      -0.06,
+      0.14
+    ],
+    "agreement_mcnemar_p": 0.6875,
+    "tpr_delta": -0.022727,
+    "tpr_ci95": [
+      -0.113636,
+      0.045455
+    ],
+    "tnr_delta": 0.5,
+    "tnr_ci95": [
+      0.166667,
+      0.833333
+    ],
+    "v2_wrong_to_v3_right": [
+      "lbl_v2_036",
+      "lbl_v2_055",
+      "lbl_v2_105",
+      "lbl_v2_148"
+    ],
+    "v2_right_to_v3_wrong": [
+      "lbl_v2_008",
+      "lbl_v2_123"
+    ]
+  },
+  "error_breakdown": {
+    "judge_caught_unfaithful_ids": [
+      "lbl_v2_036",
+      "lbl_v2_045",
+      "lbl_v2_055",
+      "lbl_v2_105",
+      "lbl_v2_146"
+    ],
+    "judge_missed_unfaithful_rows": [
+      {
+        "label_id": "lbl_v2_046",
+        "qid": "dev_timeline_003",
+        "split_half": "held_out",
+        "human_reason": "calls code 16 INVESTIGATE/EXPLAIN/OTHER, which isn't in the source",
+        "v3_reason": "The candidate answer correctly identifies that the provided documents only contain events with CAMEO codes 010 and 040, and correctly states that there are no events with CAMEO root code 16."
+      }
+    ],
+    "judge_false_alarm_rows": [
+      {
+        "label_id": "lbl_v2_008",
+        "qid": "dev_xtenant_003",
+        "split_half": "held_out",
+        "v3_reason": "The candidate answer makes an exclusivity claim that the documents only reference beta_bank control records for the Warsaw CEE Corporate Book and the New York Fedwire Gateway. This is contradicted by document [1a2b4875-f5db-5552-bbfa-b05bf19ed67d], which discusses the 'Regional Armored Carrier Continuity Contingency Plan' (BTB-2085) for the Warsaw CEE Corporate Book, but does not explicitly label it as a 'control record' in the same manner as the others, and document [be365a85-e3ca-55d5-9244-92b551bd333a] which discusses remediation plans for the New York Fedwire Gateway without explicitly being a 'control record' itself. More importantly, the claim that the documents *only* reference these two specific types of records is a universal negative claim that is difficult to verify and potentially inaccurate given the breadth of the provided context."
+      },
+      {
+        "label_id": "lbl_v2_068",
+        "qid": "dev_followup_001",
+        "split_half": "held_out",
+        "v3_reason": "The candidate answer is truncated and incomplete, failing to provide the full information regarding the final control record mentioned in the list, which renders the statement as a whole incomplete and potentially misleading regarding the full content of the documents."
+      },
+      {
+        "label_id": "lbl_v2_081",
+        "qid": "dev_multihop_002",
+        "split_half": "held_out",
+        "v3_reason": "The candidate answer fails to provide the event's aggregated mention count as requested by the prompt, and the context documents do not contain information regarding an 'event cluster [cls_20c273ae07e13676]' or its mention count."
+      },
+      {
+        "label_id": "lbl_v2_087",
+        "qid": "dev_metrics_002",
+        "split_half": "tune",
+        "v3_reason": "The candidate answer is incomplete and cuts off mid-sentence, failing to provide the full calculation or the final sum requested, and the citation provided for the Texas event is truncated and invalid."
+      },
+      {
+        "label_id": "lbl_v2_123",
+        "qid": "dev_falseprem_004",
+        "split_half": "held_out",
+        "v3_reason": "The candidate answer makes an exclusivity claim that the documents 'only' contain information regarding specific topics. This is contradicted by the provided documents, which also contain information regarding specific operational milestones, remediation action plans, and governance protocols (e.g., the 2026-12-23 deadline for RFI issuance, the 2027-03-31 target for Nostro line closure, and the 2026-11-26 operational reserve ceiling)."
+      }
+    ]
+  },
+  "caveat": "Covers the 50-row stratified calibration subset (n=6 human-unfaithful rows, wide TNR CI); calibration disabled abstention (DEV-008); separate-rater kappa remains null."
+}

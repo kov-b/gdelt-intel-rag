@@ -150,7 +150,7 @@ class Settings(BaseSettings):
 
     # ---------- Harness ----------
     harness_max_tool_bytes: int = Field(default=4096, ge=256)
-    harness_max_context_tokens: int = Field(default=2500, ge=128)
+    harness_max_context_tokens: int = Field(default=4000, ge=128)
     harness_compact_thread_tokens: int = Field(default=1500, ge=128)
     harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
     harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)

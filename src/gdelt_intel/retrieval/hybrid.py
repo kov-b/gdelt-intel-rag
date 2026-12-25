@@ -16,6 +16,7 @@ from gdelt_intel.ingestion.embedder import EmbedderProtocol
 from gdelt_intel.retrieval.dense import RetrievedChunk, dense_retrieve
 from gdelt_intel.retrieval.query_parser import QueryFilters, parse_query_filters
 from gdelt_intel.retrieval.sparse import (
+    chronological_event_retrieve,
     exact_id_retrieve,
     extract_exact_identifiers,
     fts_retrieve,
@@ -106,6 +107,29 @@ async def hybrid_retrieve(
     active_filters = filters
     if active_filters is None and use_query_parser:
         active_filters = parse_query_filters(query, reference_date=resolved_ref)
+
+    if (
+        active_filters is not None
+        and active_filters.root_code is not None
+        and source_types is not None
+        and list(source_types) == ["gdelt_event"]
+    ):
+        t_c0 = time.perf_counter()
+        chrono_hits = await chronological_event_retrieve(
+            conn,
+            auth_ctx=auth_ctx,
+            filters=active_filters,
+            top_k=top_k,
+        )
+        chrono_ms = round((time.perf_counter() - t_c0) * 1000.0, 2)
+        if chrono_hits:
+            return chrono_hits, {
+                "embed": 0.0,
+                "dense": 0.0,
+                "fts": 0.0,
+                "rrf": 0.0,
+                "chrono_event": chrono_ms,
+            }
 
     embed_input = f"{query_prefix}{query}" if query_prefix else query
     t_emb_0 = time.perf_counter()

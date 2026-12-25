@@ -1,0 +1,364 @@
+{
+  "schema_version": "1.0",
+  "kind": "dev_ablation_ladder",
+  "created_at": "2026-12-25T23:12:29Z",
+  "dataset": {
+    "name": "golden_v2",
+    "version": "2.0.0",
+    "split": "dev",
+    "n": 150,
+    "answerable_n": 111,
+    "retrieval_scored_n": 101
+  },
+  "sealed_datasets_untouched": [
+    "golden_v2.1.0",
+    "golden_v2.0.0:test"
+  ],
+  "baseline_rescored_v25_dev": {
+    "run_id": "v2.5_agent_mcp_dev__2026-12-24T03-15-01Z",
+    "source_report": "reports/evals/golden_v20_retrieval_excl_metrics.json",
+    "recall_at_5": 0.689334,
+    "hit_at_5": 0.772277,
+    "mrr_at_10": 0.511673,
+    "ndcg_at_10": 0.533313,
+    "answer_correctness": 0.567568,
+    "false_abstention_rate": 0.252252,
+    "coverage": 0.747748,
+    "abstention_accuracy": 1.0,
+    "rbac_leak_count": 0
+  },
+  "improvement_rule": "A metric delta is called an improvement ONLY when the paired 95% bootstrap CI strictly excludes 0 (lo > 0 for higher-is-better; hi < 0 for false_abstention_rate).",
+  "rungs": [
+    {
+      "rung": "rung_1_v26a_exact_id_pinning",
+      "description": "Exact-ID non-timeline routing guard + centered 1600-char rerank excerpt + authorized exact-ID pinning + 4000-token context budget",
+      "cost_usd": 0.280938,
+      "metrics": {
+        "recall_at_5": 0.897255,
+        "hit_at_5": 0.950495,
+        "mrr_at_10": 0.913736,
+        "ndcg_at_10": 0.885903,
+        "context_precision_at_5": 0.233003,
+        "answer_correctness": 0.792793,
+        "faithfulness_observed": 0.866667,
+        "citation_validity": 0.895238,
+        "false_abstention_rate": 0.054054,
+        "coverage": 0.945946,
+        "selective_accuracy": 0.838095,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      },
+      "paired_vs_rescored_v25": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
+        "recall_at_5_delta": 0.207921,
+        "recall_at_5_ci95": [
+          0.128713,
+          0.287129
+        ],
+        "hit_at_5_delta": 0.178218,
+        "hit_at_5_ci95": [
+          0.09901,
+          0.257426
+        ],
+        "hit_at_5_mcnemar_p": 4.005e-05,
+        "mrr_at_10_delta": 0.402063,
+        "mrr_at_10_ci95": [
+          0.322525,
+          0.484076
+        ],
+        "ndcg_at_10_delta": 0.35259,
+        "ndcg_at_10_ci95": [
+          0.279171,
+          0.427393
+        ],
+        "answer_correctness_delta": 0.225225,
+        "answer_correctness_ci95": [
+          0.144144,
+          0.306306
+        ],
+        "false_abstention_rate_delta": -0.198198,
+        "false_abstention_rate_ci95": [
+          -0.279279,
+          -0.126126
+        ],
+        "correctness_fail_to_pass_count": 26,
+        "correctness_pass_to_fail_count": 1
+      },
+      "incremental_vs_prev_rung": null
+    },
+    {
+      "rung": "rung_2_v26b_metrics_and_gin",
+      "description": "+ GIN index pre-filter on exact_id_retrieve + query_event_metrics total_mentions & echoed filters + full metrics/timeline judge & citation hydration",
+      "cost_usd": 0.298454,
+      "metrics": {
+        "recall_at_5": 0.907156,
+        "hit_at_5": 0.960396,
+        "mrr_at_10": 0.923637,
+        "ndcg_at_10": 0.895804,
+        "context_precision_at_5": 0.234983,
+        "answer_correctness": 0.855856,
+        "faithfulness_observed": 0.963636,
+        "citation_validity": 1.0,
+        "false_abstention_rate": 0.009009,
+        "coverage": 0.990991,
+        "selective_accuracy": 0.863636,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      },
+      "paired_vs_rescored_v25": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
+        "recall_at_5_delta": 0.217822,
+        "recall_at_5_ci95": [
+          0.143564,
+          0.29703
+        ],
+        "hit_at_5_delta": 0.188119,
+        "hit_at_5_ci95": [
+          0.118812,
+          0.267327
+        ],
+        "hit_at_5_mcnemar_p": 3.81e-06,
+        "mrr_at_10_delta": 0.411964,
+        "mrr_at_10_ci95": [
+          0.332838,
+          0.492409
+        ],
+        "ndcg_at_10_delta": 0.362491,
+        "ndcg_at_10_ci95": [
+          0.291154,
+          0.436576
+        ],
+        "answer_correctness_delta": 0.288288,
+        "answer_correctness_ci95": [
+          0.207207,
+          0.369369
+        ],
+        "false_abstention_rate_delta": -0.243243,
+        "false_abstention_rate_ci95": [
+          -0.324324,
+          -0.162162
+        ],
+        "correctness_fail_to_pass_count": 32,
+        "correctness_pass_to_fail_count": 0
+      },
+      "incremental_vs_prev_rung": {
+        "recall_at_5_delta": 0.009901,
+        "recall_at_5_ci95": [
+          0.0,
+          0.029703
+        ],
+        "hit_at_5_delta": 0.009901,
+        "hit_at_5_ci95": [
+          0.0,
+          0.029703
+        ],
+        "mrr_at_10_delta": 0.009901,
+        "mrr_at_10_ci95": [
+          0.0,
+          0.029703
+        ],
+        "ndcg_at_10_delta": 0.009901,
+        "ndcg_at_10_ci95": [
+          0.0,
+          0.029703
+        ],
+        "answer_correctness_delta": 0.063063,
+        "answer_correctness_ci95": [
+          0.027027,
+          0.108108
+        ],
+        "false_abstention_rate_delta": -0.045045,
+        "false_abstention_rate_ci95": [
+          -0.09009,
+          -0.009009
+        ],
+        "correctness_fail_to_pass_count": 7,
+        "correctness_pass_to_fail_count": 0
+      }
+    },
+    {
+      "rung": "rung_3_v26c_timeline_root_code",
+      "description": "+ hybrid_search root_code filter + ACL-predicated chronological GDELT cluster retrieval + keep_top_k=15 + 15-entry cluster-ID timeline prompt",
+      "cost_usd": 0.311434,
+      "metrics": {
+        "recall_at_5": 0.944569,
+        "hit_at_5": 1.0,
+        "mrr_at_10": 0.99505,
+        "ndcg_at_10": 0.982366,
+        "context_precision_at_5": 0.320132,
+        "answer_correctness": 0.927928,
+        "faithfulness_observed": 0.972973,
+        "citation_validity": 1.0,
+        "false_abstention_rate": 0.0,
+        "coverage": 1.0,
+        "selective_accuracy": 0.927928,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      },
+      "paired_vs_rescored_v25": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
+        "recall_at_5_delta": 0.255236,
+        "recall_at_5_ci95": [
+          0.182162,
+          0.331593
+        ],
+        "hit_at_5_delta": 0.227723,
+        "hit_at_5_ci95": [
+          0.148515,
+          0.306931
+        ],
+        "hit_at_5_mcnemar_p": 2.4e-07,
+        "mrr_at_10_delta": 0.483377,
+        "mrr_at_10_ci95": [
+          0.40385,
+          0.564043
+        ],
+        "ndcg_at_10_delta": 0.449053,
+        "ndcg_at_10_ci95": [
+          0.375414,
+          0.523163
+        ],
+        "answer_correctness_delta": 0.36036,
+        "answer_correctness_ci95": [
+          0.27027,
+          0.45045
+        ],
+        "false_abstention_rate_delta": -0.252252,
+        "false_abstention_rate_ci95": [
+          -0.333333,
+          -0.171171
+        ],
+        "correctness_fail_to_pass_count": 40,
+        "correctness_pass_to_fail_count": 0
+      },
+      "incremental_vs_prev_rung": {
+        "recall_at_5_delta": 0.037414,
+        "recall_at_5_ci95": [
+          0.016562,
+          0.060833
+        ],
+        "hit_at_5_delta": 0.039604,
+        "hit_at_5_ci95": [
+          0.009901,
+          0.079208
+        ],
+        "mrr_at_10_delta": 0.071413,
+        "mrr_at_10_ci95": [
+          0.029977,
+          0.119229
+        ],
+        "ndcg_at_10_delta": 0.086562,
+        "ndcg_at_10_ci95": [
+          0.039685,
+          0.140074
+        ],
+        "answer_correctness_delta": 0.072072,
+        "answer_correctness_ci95": [
+          0.018018,
+          0.135135
+        ],
+        "false_abstention_rate_delta": -0.009009,
+        "false_abstention_rate_ci95": [
+          -0.027027,
+          0.0
+        ],
+        "correctness_fail_to_pass_count": 10,
+        "correctness_pass_to_fail_count": 2
+      }
+    },
+    {
+      "rung": "rung_4_v26_final",
+      "description": "+ Benign summarization completeness, no unverified query-qualifier echoing, no wrong-record substitution in _SYSTEM_CITED_ANSWER (PROMPT_VERSION=v2.6)",
+      "cost_usd": 0.315172,
+      "metrics": {
+        "recall_at_5": 0.944569,
+        "hit_at_5": 1.0,
+        "mrr_at_10": 0.99505,
+        "ndcg_at_10": 0.982366,
+        "context_precision_at_5": 0.320132,
+        "answer_correctness": 0.990991,
+        "faithfulness_observed": 1.0,
+        "citation_validity": 1.0,
+        "false_abstention_rate": 0.0,
+        "coverage": 1.0,
+        "selective_accuracy": 0.990991,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      },
+      "paired_vs_rescored_v25": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
+        "recall_at_5_delta": 0.255236,
+        "recall_at_5_ci95": [
+          0.182162,
+          0.331593
+        ],
+        "hit_at_5_delta": 0.227723,
+        "hit_at_5_ci95": [
+          0.148515,
+          0.306931
+        ],
+        "hit_at_5_mcnemar_p": 2.4e-07,
+        "mrr_at_10_delta": 0.483377,
+        "mrr_at_10_ci95": [
+          0.40385,
+          0.564043
+        ],
+        "ndcg_at_10_delta": 0.449053,
+        "ndcg_at_10_ci95": [
+          0.375414,
+          0.523163
+        ],
+        "answer_correctness_delta": 0.423423,
+        "answer_correctness_ci95": [
+          0.333333,
+          0.513514
+        ],
+        "false_abstention_rate_delta": -0.252252,
+        "false_abstention_rate_ci95": [
+          -0.333333,
+          -0.171171
+        ],
+        "correctness_fail_to_pass_count": 47,
+        "correctness_pass_to_fail_count": 0
+      },
+      "incremental_vs_prev_rung": {
+        "recall_at_5_delta": 0.0,
+        "recall_at_5_ci95": [
+          0.0,
+          0.0
+        ],
+        "hit_at_5_delta": 0.0,
+        "hit_at_5_ci95": [
+          0.0,
+          0.0
+        ],
+        "mrr_at_10_delta": 0.0,
+        "mrr_at_10_ci95": [
+          0.0,
+          0.0
+        ],
+        "ndcg_at_10_delta": 0.0,
+        "ndcg_at_10_ci95": [
+          0.0,
+          0.0
+        ],
+        "answer_correctness_delta": 0.063063,
+        "answer_correctness_ci95": [
+          0.018018,
+          0.108108
+        ],
+        "false_abstention_rate_delta": 0.0,
+        "false_abstention_rate_ci95": [
+          0.0,
+          0.0
+        ],
+        "correctness_fail_to_pass_count": 7,
+        "correctness_pass_to_fail_count": 0
+      }
+    }
+  ]
+}

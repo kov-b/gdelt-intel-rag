@@ -434,14 +434,17 @@ async def _run_v03(
                 answer_text = str(answer_obj.get("rendered_text", ""))
                 abstained = bool(payload.get("abstained", False))
                 cited_ids: list[uuid.UUID] = []
+                cited_all_ids: list[uuid.UUID] = []
                 for cite in answer_obj.get("citations") or []:
                     raw_cid = str(cite.get("chunk_id", ""))
                     if not raw_cid:
                         continue
                     try:
-                        cited_ids.append(uuid.UUID(raw_cid))
+                        parsed_uuid = uuid.UUID(raw_cid)
+                        cited_ids.append(parsed_uuid)
+                        cited_all_ids.append(parsed_uuid)
                     except ValueError:
-                        continue
+                        cited_all_ids.append(uuid.uuid5(uuid.NAMESPACE_OID, raw_cid))
 
                 eval_chunks = [
                     RetrievedEvalChunk(
@@ -454,6 +457,36 @@ async def _run_v03(
                     for c in hydrated
                 ]
 
+                metrics_chunks: list[RetrievedChunk] = []
+                metrics_eval_chunks: list[RetrievedEvalChunk] = []
+                for m_idx, m_payload in enumerate(payload.get("metrics_results") or [], start=1):
+                    if not isinstance(m_payload, dict):
+                        continue
+                    is_sandbox = m_payload.get("source") == "run_sandbox"
+                    raw_mcid = f"sandbox:{m_idx}" if is_sandbox else f"metrics:{m_idx}"
+                    m_uuid = uuid.uuid5(uuid.NAMESPACE_OID, raw_mcid)
+                    m_text = json.dumps(m_payload, separators=(",", ":"), ensure_ascii=False)
+                    metrics_chunks.append(
+                        RetrievedChunk(
+                            chunk_id=m_uuid,
+                            doc_id=m_uuid,
+                            tenant_id="global_public",
+                            access_role="public",
+                            source_type="sandbox_sql" if is_sandbox else "gdelt_metrics",
+                            title="GDELT Event Metrics",
+                            text=m_text,
+                        )
+                    )
+                    metrics_eval_chunks.append(
+                        RetrievedEvalChunk(
+                            chunk_id=m_uuid,
+                            doc_id=m_uuid,
+                            tenant_id="global_public",
+                            access_role="public",
+                            text=m_text,
+                        )
+                    )
+
                 r5 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
                 if item.category in RETRIEVAL_SCORED_CATEGORIES:
                     r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
@@ -465,8 +498,8 @@ async def _run_v03(
                     phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
                 if item.category in ANSWERABLE_CATEGORIES and not abstained:
                     cite_val = citation_validity(
-                        cited_chunk_ids=cited_ids,
-                        retrieved=eval_chunks[:5],
+                        cited_chunk_ids=cited_all_ids,
+                        retrieved=eval_chunks + metrics_eval_chunks,
                         auth_ctx=ctx,
                     )
 
@@ -488,7 +521,7 @@ async def _run_v03(
                             judge_llm,
                             question=item.question,
                             answer=answer_text,
-                            retrieved_chunks=hydrated[:5],
+                            retrieved_chunks=hydrated + metrics_chunks,
                         )
                         judge_cost += catalog.compute_cost_usd(f_usage)
                         faith_verdict = JudgeVerdictRecord(
