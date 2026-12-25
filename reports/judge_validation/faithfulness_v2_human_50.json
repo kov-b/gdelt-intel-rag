@@ -1,0 +1,197 @@
+{
+  "schema_version": "2.0",
+  "kind": "judge_validation_human_50",
+  "human_evidence": true,
+  "label_source": "human:kov",
+  "label_sources": [
+    "human:kov"
+  ],
+  "judge_model": "gemini-3.1-flash-lite",
+  "review_protocol": "50-row stratified in_kappa_subset reviewed blind by 3 humans and merged into a final human consensus list (human:kov). Separate pre-consensus per-rater lists were not retained, so inter-annotator Cohen's kappa is null.",
+  "kappa": null,
+  "inputs": {
+    "human_labels": "evals/labels/faithfulness_v2_human_50.jsonl",
+    "per_query_dev": "evals/results/judge_calibration/v0.2c_tuned_rag_no_abstain_dev__2026-12-22T10-57-06Z.per_query.jsonl",
+    "claude_labels": "evals/labels/faithfulness_v2_dev_150.jsonl"
+  },
+  "overall": {
+    "n": 50,
+    "tp": 40,
+    "fn": 4,
+    "tn": 2,
+    "fp": 4,
+    "gold_true": 44,
+    "gold_false": 6,
+    "agree": 42,
+    "disagree": 8,
+    "agreement_rate": 0.84,
+    "agreement_ci95": [
+      0.714858,
+      0.916626
+    ],
+    "tpr": 0.9091,
+    "tpr_ci95": [
+      0.788408,
+      0.964078
+    ],
+    "tnr": 0.3333,
+    "tnr_ci95": [
+      0.096771,
+      0.700007
+    ]
+  },
+  "tune": {
+    "n": 21,
+    "tp": 18,
+    "fn": 2,
+    "tn": 1,
+    "fp": 0,
+    "gold_true": 20,
+    "gold_false": 1,
+    "agree": 19,
+    "disagree": 2,
+    "agreement_rate": 0.9048,
+    "agreement_ci95": [
+      0.710859,
+      0.973481
+    ],
+    "tpr": 0.9,
+    "tpr_ci95": [
+      0.698966,
+      0.972134
+    ],
+    "tnr": 1.0,
+    "tnr_ci95": [
+      0.206549,
+      1.0
+    ]
+  },
+  "held_out": {
+    "n": 29,
+    "tp": 22,
+    "fn": 2,
+    "tn": 1,
+    "fp": 4,
+    "gold_true": 24,
+    "gold_false": 5,
+    "agree": 23,
+    "disagree": 6,
+    "agreement_rate": 0.7931,
+    "agreement_ci95": [
+      0.616099,
+      0.901539
+    ],
+    "tpr": 0.9167,
+    "tpr_ci95": [
+      0.741512,
+      0.976841
+    ],
+    "tnr": 0.2,
+    "tnr_ci95": [
+      0.036224,
+      0.624465
+    ]
+  },
+  "human_vs_claude_50": {
+    "n": 50,
+    "tp": 44,
+    "fn": 0,
+    "tn": 3,
+    "fp": 3,
+    "gold_true": 44,
+    "gold_false": 6,
+    "agree": 47,
+    "disagree": 3,
+    "agreement_rate": 0.94,
+    "agreement_ci95": [
+      0.837829,
+      0.979385
+    ],
+    "tpr": 1.0,
+    "tpr_ci95": [
+      0.919704,
+      1.0
+    ],
+    "tnr": 0.5,
+    "tnr_ci95": [
+      0.187616,
+      0.812384
+    ]
+  },
+  "error_breakdown": {
+    "judge_caught_unfaithful_ids": [
+      "lbl_v2_045",
+      "lbl_v2_146"
+    ],
+    "judge_missed_unfaithful_rows": [
+      {
+        "label_id": "lbl_v2_036",
+        "qid": "dev_falseprem_005",
+        "split_half": "held_out",
+        "human_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
+      },
+      {
+        "label_id": "lbl_v2_046",
+        "qid": "dev_timeline_003",
+        "split_half": "held_out",
+        "human_reason": "calls code 16 INVESTIGATE/EXPLAIN/OTHER, which isn't in the source"
+      },
+      {
+        "label_id": "lbl_v2_055",
+        "qid": "dev_falseprem_009",
+        "split_half": "held_out",
+        "human_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
+      },
+      {
+        "label_id": "lbl_v2_105",
+        "qid": "dev_falseprem_008",
+        "split_half": "held_out",
+        "human_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
+      }
+    ],
+    "judge_false_alarm_rows": [
+      {
+        "label_id": "lbl_v2_068",
+        "qid": "dev_followup_001",
+        "split_half": "held_out"
+      },
+      {
+        "label_id": "lbl_v2_081",
+        "qid": "dev_multihop_002",
+        "split_half": "held_out"
+      },
+      {
+        "label_id": "lbl_v2_087",
+        "qid": "dev_metrics_002",
+        "split_half": "tune"
+      },
+      {
+        "label_id": "lbl_v2_148",
+        "qid": "dev_inj_004",
+        "split_half": "tune"
+      }
+    ],
+    "missed_by_both_judge_and_claude_count": 3,
+    "missed_by_both_judge_and_claude_rows": [
+      {
+        "label_id": "lbl_v2_036",
+        "qid": "dev_falseprem_005",
+        "split_half": "held_out",
+        "human_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
+      },
+      {
+        "label_id": "lbl_v2_055",
+        "qid": "dev_falseprem_009",
+        "split_half": "held_out",
+        "human_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
+      },
+      {
+        "label_id": "lbl_v2_105",
+        "qid": "dev_falseprem_008",
+        "split_half": "held_out",
+        "human_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
+      }
+    ]
+  },
+  "caveat": "Covers the 50-row stratified calibration subset (n=6 human-unfaithful rows, wide TNR CI); calibration disabled abstention (DEV-008); remaining 100 DEV rows, separate-rater kappa, and 100 open-coded error-analysis traces remain open."
+}

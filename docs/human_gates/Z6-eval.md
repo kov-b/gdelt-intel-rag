@@ -106,10 +106,29 @@ The number of unfaithful examples in every reference view below is small: **`10`
 
 Because the judge and Claude agreed on `136/150` rows (fixing 2-of-3 votes on those rows regardless of `gpt-6`), combining those `136` rows with the `14` `gpt-6`-tiebroken rows yields: `145/150` (`96.67%`, 95% CI `[92.43%, 98.57%]`) agreement, `9/11` (`81.82%`, 95% CI `[52.30%, 94.86%]`) majority-unfaithful rows caught (small sample: `n=11`), `2/11` missed (`lbl_v2_015`, `lbl_v2_046`), and `3` majority-faithful false alarms (`lbl_v2_081`, `lbl_v2_091`, `lbl_v2_139`). **Caveat:** the Gemini judge is one of the three voters and `gpt-6` only reviewed the `14` disagreements, so this figure is not independent human validation.
 
+## 50-Row 3-Reviewer Human Consensus (`human:kov`, 2026-12-25)
+
+All `50` stratified `in_kappa_subset` rows (`21` `tune`, `29` `held_out`) were reviewed blind by 3 humans using an offline review sheet (`judge_pred: null`, no Claude/GPT labels shown) and merged into a final human consensus (`evals/labels/faithfulness_v2_human_50.jsonl`, `label_source: "human:kov"`). Reproduce the summary with:
+
+```bash
+.venv/bin/python scripts/summarize_z6_human_50.py
+```
+
+Machine-readable output: `reports/judge_validation/faithfulness_v2_human_50.json` (`human_evidence: true`, `label_source: "human:kov"`). Separate pre-consensus per-rater lists were not retained, so inter-annotator Cohen's kappa remains `null`.
+
+| Split (`n = 50` blind subset) | Agreement | TPR (faithful kept, 95% Wilson CI) | TNR (unfaithful caught, 95% Wilson CI) |
+| --- | ---: | ---: | ---: |
+| Overall vs Gemini judge (`n =` 50[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.n]) | 42[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.agree] / 50[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.n] (84.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.agreement_rate]) | 90.91%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tpr] ([78.84%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tpr_ci95[0]], 96.41%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tpr_ci95[1]]]) | 33.33%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tnr] ([9.68%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tnr_ci95[0]], 70.00%[src:reports/judge_validation/faithfulness_v2_human_50.json#overall.tnr_ci95[1]]]) |
+| `tune` (`n =` 21[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.n]) | 19[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.agree] / 21[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.n] (90.48%[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.agreement_rate]) | 90.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.tpr] ([69.90%[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.tpr_ci95[0]], 97.21%[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.tpr_ci95[1]]]) | 100.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#tune.tnr] (`1/1`, wide CI) |
+| `held_out` (`n =` 29[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.n]) | 23[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.agree] / 29[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.n] (79.31%[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.agreement_rate]) | 91.67%[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.tpr] ([74.15%[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.tpr_ci95[0]], 97.68%[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.tpr_ci95[1]]]) | 20.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#held_out.tnr] (`1/5`, wide CI) |
+| Human consensus vs Claude (`n =` 50[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.n]) | 47[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.agree] / 50[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.n] (94.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.agreement_rate]) | 100.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.tpr] (`44/44`) | 50.0%[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.tnr] (`3/6`, [18.76%[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.tnr_ci95[0]], 81.24%[src:reports/judge_validation/faithfulness_v2_human_50.json#human_vs_claude_50.tnr_ci95[1]]]) |
+
+- **Key Failure Mode Exposed Only by Humans:** On 3[src:reports/judge_validation/faithfulness_v2_human_50.json#error_breakdown.missed_by_both_judge_and_claude_count] `false_premise` rows (`lbl_v2_036`, `lbl_v2_055`, `lbl_v2_105`), the answer falsely claimed the provided documents *"only"* discussed one topic while ignoring other chunks present in context (e.g., Warsaw CEE or Antwerp/Suez/Rotterdam). Both the Gemini judge and Claude marked all `3` as faithful (`true`), dragging Gemini judge human-gold `TNR` down to `33.33%` (`2/6`, catching `lbl_v2_045` and `lbl_v2_146`, missing `lbl_v2_036`, `lbl_v2_046`, `lbl_v2_055`, `lbl_v2_105`; `4` judge false alarms: `lbl_v2_068`, `lbl_v2_081`, `lbl_v2_087`, `lbl_v2_148`). This directly motivates a `faithfulness_v3` judge prompt update targeting false-exclusivity claims.
+
 ## Still Open (Why Status Remains `waiting`)
 
-- No human labels (`label_source: "human:<id>"`) on the `150` Z6 faithfulness calibration rows.
-- No independent human second labeller (`second_label_source: "human:<id>"`) on the `50` `in_kappa_subset` rows, so Cohen's kappa has not been computed.
+- Remaining `100` of `150` Z6 faithfulness calibration rows do not yet have human labels (`50`-row stratified human consensus completed above).
+- Separate pre-consensus per-rater human lists were not retained on the `50` `in_kappa_subset` rows, so Cohen's kappa has not been computed.
 - The `100` `Z6-coding` error-analysis traces (`evals/human/error_analysis_v2/`) are not yet coded by a human.
 
 - **Status:** waiting
