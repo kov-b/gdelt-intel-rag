@@ -244,3 +244,174 @@ async def test_run_evaluation_two_pass_and_redaction(
     assert report.metrics.faithfulness_observed == 1.0
     assert report.metrics.rbac_leak_count == 0
     _ = SimpleNamespace(report=report)
+
+
+@pytest.mark.unit
+async def test_metrics_rows_excluded_from_retrieval_scores_but_kept_in_correctness(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SQL-aggregate `metrics` items must be omitted from retrieval metrics (recall@k/nDCG/Hit)."""
+    from evals.run_eval import compute_paired_comparison
+    from evals.schemas import (
+        ANSWERABLE_CATEGORIES,
+        RETRIEVAL_SCORED_CATEGORIES,
+        PerQueryRecord,
+        TypedGoldAnswer,
+    )
+
+    from gdelt_intel.config import Settings
+
+    assert "metrics" in ANSWERABLE_CATEGORIES
+    assert "metrics" not in RETRIEVAL_SCORED_CATEGORIES
+
+    ds_dir = tmp_path / "ds_metrics"
+    ds_dir.mkdir()
+    fact_doc = uuid.uuid4()
+    fact_chunk = uuid.uuid4()
+    fact_span = "Port operations resumed cleanly in Hamburg on December 8."
+    metrics_docs = [uuid.uuid4() for _ in range(40)]
+    metrics_spans = [
+        GoldSpan(doc_id=did, text=f"Cluster {idx} occurred on 2026-12-16 in US.")
+        for idx, did in enumerate(metrics_docs)
+    ]
+
+    items = [
+        GoldenItem(
+            qid="test_fact_1",
+            split="test",
+            category="factual",
+            question="Which port resumed operations in early December?",
+            auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+            gold_doc_ids=[fact_doc],
+            gold_spans=[GoldSpan(doc_id=fact_doc, text=fact_span)],
+            expected_claims=["Hamburg port resumed operations"],
+            expected_behavior="answer",
+            created_by="test",
+        ),
+        GoldenItem(
+            qid="test_metrics_1",
+            split="test",
+            category="metrics",
+            question=(
+                "Using event metrics between 2026-12-15 and 2026-12-24, "
+                "how many clustered events occurred in US under CAMEO root code 04?"
+            ),
+            auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+            gold_doc_ids=metrics_docs,
+            gold_spans=metrics_spans,
+            expected_claims=["Count=40 clustered events for US root 04."],
+            expected_behavior="answer",
+            gold_answer=TypedGoldAnswer(value_type="number", value=40, unit="events"),
+            created_by="test",
+        ),
+    ]
+    (ds_dir / "test.jsonl").write_text(
+        "\n".join(it.model_dump_json() for it in items) + "\n", encoding="utf-8"
+    )
+
+    class _DummyEmbed:
+        model_name = "dummy"
+        dim = 4
+
+        def get_tokenizer(self) -> WhitespaceFallbackTokenizer:
+            return WhitespaceFallbackTokenizer()
+
+        async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0, 0.0, 0.0] for _ in texts]
+
+    async def _fake_dense(*_a: object, **_kw: object) -> list[RetrievedChunk]:
+        # Always returns only the factual chunk — 0 overlap with the 40 metrics docs!
+        return [
+            RetrievedChunk(
+                chunk_id=fact_chunk,
+                doc_id=fact_doc,
+                tenant_id="global_public",
+                access_role="public",
+                source_type="gdelt_event",
+                title="Hamburg Notice",
+                text=fact_span,
+                cosine_similarity=0.92,
+            )
+        ]
+
+    class _FakeConn:
+        async def __aenter__(self) -> _FakeConn:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    async def _fake_connect(*_a: object, **_kw: object) -> _FakeConn:
+        return _FakeConn()
+
+    monkeypatch.setattr("gdelt_intel.pipelines.naive.dense_retrieve", _fake_dense)
+    monkeypatch.setattr("evals.run_eval.psycopg.AsyncConnection.connect", _fake_connect)
+
+    gen_llm = FakeLLM(
+        text_responses=[
+            f"Hamburg resumed port operations [{fact_chunk}].",
+            f"There were 40 clustered events [{fact_chunk}].",
+        ]
+    )
+    judge_llm = FakeLLM(
+        structured_responses=[
+            FaithfulnessOutput(supported=True, unsupported_claims=[], reason="Grounded."),
+            CorrectnessOutput(correct=True, reason="Matches claim."),
+            FaithfulnessOutput(supported=True, unsupported_claims=[], reason="Grounded."),
+            CorrectnessOutput(correct=False, reason="Wrong total."),
+        ]
+    )
+
+    settings = Settings(_env_file=None, eval_llm_cache=False)
+    results_dir = tmp_path / "results_metrics"
+    report = await run_evaluation(
+        settings=settings,
+        split="test",
+        snapshot_id="snap_v21",
+        dataset_dir=ds_dir,
+        results_dir=results_dir,
+        judge_validation_path=tmp_path / "missing.json",
+        embedder=_DummyEmbed(),
+        gen_llm=gen_llm,
+        judge_llm=judge_llm,
+    )
+
+    # Headline retrieval scores must come strictly from `factual` (1.0), excluding `metrics`.
+    assert report.metrics.recall_at_5 == 1.0
+    assert report.metrics.recall_at_20 == 1.0
+    assert report.metrics.hit_at_5 == 1.0
+    assert report.metrics.mrr_at_10 == 1.0
+    assert report.metrics.ndcg_at_10 == 1.0
+    assert report.metrics.context_precision_at_5 == 1.0
+    # Correctness & faithfulness still include `metrics` (1/2 correct = 0.5, 2/2 faithful = 1.0).
+    assert report.metrics.answer_correctness == 0.5
+    assert report.metrics.faithfulness_observed == 1.0
+
+    # `by_category["metrics"]` omits retrieval keys while keeping correctness & faithfulness.
+    m_cat = report.by_category["metrics"]
+    for ret_key in ("recall_at_5", "hit_at_5", "mrr_at_10", "ndcg_at_10", "per_hop_recall_at_5"):
+        assert ret_key not in m_cat
+    assert m_cat["answer_correctness"] == 0.0
+    assert m_cat["faithfulness_observed"] == 1.0
+
+    # Per-query record for `metrics` has None for all retrieval scores.
+    pq_path = results_dir / "per_query" / f"{report.run_id}.jsonl"
+    pq_rows = [
+        PerQueryRecord.model_validate_json(line)
+        for line in pq_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    m_rec = next(r for r in pq_rows if r.category == "metrics")
+    assert m_rec.recall_at_5 is None
+    assert m_rec.hit_at_5 is None
+    assert m_rec.mrr_at_10 is None
+    assert m_rec.ndcg_at_10 is None
+    assert m_rec.context_precision_at_5 is None
+    assert m_rec.per_hop_recall_at_5 is None
+    assert "recall_at_20_val" not in m_rec.stage_latency_ms
+
+    # Paired comparison excludes `metrics` from retrieval deltas (`matched_retrieval_n == 1`).
+    paired = compute_paired_comparison(pq_path, pq_rows)
+    assert paired["matched_answerable_n"] == 2
+    assert paired["matched_retrieval_n"] == 1
+    assert paired["recall_at_5_delta"] == 0.0

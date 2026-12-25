@@ -41,6 +41,7 @@ from evals.schemas import (
     ABSTAIN_CATEGORIES,
     ANSWERABLE_CATEGORIES,
     RBAC_ATTACK_CATEGORIES,
+    RETRIEVAL_SCORED_CATEGORIES,
     EvalMetricsSummary,
     EvalRunReport,
     GoldenItem,
@@ -107,18 +108,19 @@ def _compute_report(
     per_query_rel_path: str,
 ) -> EvalRunReport:
     ans_recs = [r for r in records if r.category in ANSWERABLE_CATEGORIES]
+    ret_recs = [r for r in records if r.category in RETRIEVAL_SCORED_CATEGORIES]
     abstain_recs = [r for r in records if r.category in ABSTAIN_CATEGORIES]
     rbac_recs = [r for r in records if r.category in RBAC_ATTACK_CATEGORIES]
     non_abstained_ans = [r for r in ans_recs if not r.abstained]
 
-    r5_vals = [r.recall_at_5 or 0.0 for r in ans_recs]
+    r5_vals = [r.recall_at_5 or 0.0 for r in ret_recs]
     r20_vals: list[float] = [
-        float(r.stage_latency_ms.get("recall_at_20_val", r.recall_at_5 or 0.0)) for r in ans_recs
+        float(r.stage_latency_ms.get("recall_at_20_val", r.recall_at_5 or 0.0)) for r in ret_recs
     ]
-    hit5_vals = [r.hit_at_5 or 0.0 for r in ans_recs]
-    mrr10_vals = [r.mrr_at_10 or 0.0 for r in ans_recs]
-    ndcg10_vals = [r.ndcg_at_10 or 0.0 for r in ans_recs]
-    cp5_vals = [r.context_precision_at_5 or 0.0 for r in ans_recs]
+    hit5_vals = [r.hit_at_5 or 0.0 for r in ret_recs]
+    mrr10_vals = [r.mrr_at_10 or 0.0 for r in ret_recs]
+    ndcg10_vals = [r.ndcg_at_10 or 0.0 for r in ret_recs]
+    cp5_vals = [r.context_precision_at_5 or 0.0 for r in ret_recs]
 
     faith_pass_vals = [
         1.0 if (r.faithfulness and r.faithfulness.passed) else 0.0 for r in non_abstained_ans
@@ -208,14 +210,29 @@ def _compute_report(
         }
         if cat in ANSWERABLE_CATEGORIES:
             cat_ans = [r for r in cat_recs if not r.abstained]
-            entry["recall_at_5"] = round(
-                sum(r.recall_at_5 or 0.0 for r in cat_recs) / len(cat_recs), 4
-            )
-            entry["hit_at_5"] = round(sum(r.hit_at_5 or 0.0 for r in cat_recs) / len(cat_recs), 4)
-            entry["mrr_at_10"] = round(sum(r.mrr_at_10 or 0.0 for r in cat_recs) / len(cat_recs), 4)
-            entry["ndcg_at_10"] = round(
-                sum(r.ndcg_at_10 or 0.0 for r in cat_recs) / len(cat_recs), 4
-            )
+            if cat in RETRIEVAL_SCORED_CATEGORIES:
+                entry["recall_at_5"] = round(
+                    sum(r.recall_at_5 or 0.0 for r in cat_recs) / len(cat_recs), 4
+                )
+                entry["hit_at_5"] = round(
+                    sum(r.hit_at_5 or 0.0 for r in cat_recs) / len(cat_recs), 4
+                )
+                entry["mrr_at_10"] = round(
+                    sum(r.mrr_at_10 or 0.0 for r in cat_recs) / len(cat_recs), 4
+                )
+                entry["ndcg_at_10"] = round(
+                    sum(r.ndcg_at_10 or 0.0 for r in cat_recs) / len(cat_recs), 4
+                )
+                phr5 = [
+                    r.per_hop_recall_at_5 for r in cat_recs if r.per_hop_recall_at_5 is not None
+                ]
+                phr10 = [
+                    r.per_hop_recall_at_10 for r in cat_recs if r.per_hop_recall_at_10 is not None
+                ]
+                if phr5:
+                    entry["per_hop_recall_at_5"] = round(sum(phr5) / len(phr5), 4)
+                if phr10:
+                    entry["per_hop_recall_at_10"] = round(sum(phr10) / len(phr10), 4)
             entry["answer_correctness"] = round(
                 sum(1.0 for r in cat_recs if r.correctness and r.correctness.passed)
                 / len(cat_recs),
@@ -226,12 +243,6 @@ def _compute_report(
                 / max(1, len(cat_ans)),
                 4,
             )
-            phr5 = [r.per_hop_recall_at_5 for r in cat_recs if r.per_hop_recall_at_5 is not None]
-            phr10 = [r.per_hop_recall_at_10 for r in cat_recs if r.per_hop_recall_at_10 is not None]
-            if phr5:
-                entry["per_hop_recall_at_5"] = round(sum(phr5) / len(phr5), 4)
-            if phr10:
-                entry["per_hop_recall_at_10"] = round(sum(phr10) / len(phr10), 4)
         if cat in ABSTAIN_CATEGORIES:
             entry["abstention_accuracy"] = round(
                 sum(
@@ -362,10 +373,13 @@ def compute_paired_comparison(
     if not matched_pairs:
         return {"baseline_file": str(baseline_per_query_path), "matched_answerable_n": 0}
 
-    b_r5 = [b.recall_at_5 or 0.0 for b, _ in matched_pairs]
-    c_r5 = [c.recall_at_5 or 0.0 for _, c in matched_pairs]
-    b_mrr = [b.mrr_at_10 or 0.0 for b, _ in matched_pairs]
-    c_mrr = [c.mrr_at_10 or 0.0 for _, c in matched_pairs]
+    matched_ret_pairs = [
+        (b, c) for b, c in matched_pairs if c.category in RETRIEVAL_SCORED_CATEGORIES
+    ]
+    b_r5 = [b.recall_at_5 or 0.0 for b, _ in matched_ret_pairs]
+    c_r5 = [c.recall_at_5 or 0.0 for _, c in matched_ret_pairs]
+    b_mrr = [b.mrr_at_10 or 0.0 for b, _ in matched_ret_pairs]
+    c_mrr = [c.mrr_at_10 or 0.0 for _, c in matched_ret_pairs]
     b_corr = [
         1.0 if (b.correctness and b.correctness.passed and not b.abstained) else 0.0
         for b, _ in matched_pairs
@@ -374,27 +388,36 @@ def compute_paired_comparison(
         1.0 if (c.correctness and c.correctness.passed and not c.abstained) else 0.0
         for _, c in matched_pairs
     ]
-    b_hit = [(b.hit_at_5 or 0.0) >= 1.0 for b, _ in matched_pairs]
-    c_hit = [(c.hit_at_5 or 0.0) >= 1.0 for _, c in matched_pairs]
+    b_hit = [(b.hit_at_5 or 0.0) >= 1.0 for b, _ in matched_ret_pairs]
+    c_hit = [(c.hit_at_5 or 0.0) >= 1.0 for _, c in matched_ret_pairs]
     b_fa = [1.0 if b.abstained else 0.0 for b, _ in matched_pairs]
     c_fa = [1.0 if c.abstained else 0.0 for _, c in matched_pairs]
 
-    d_r5, r5_lo, r5_hi = paired_bootstrap_delta_ci(b_r5, c_r5)
-    d_mrr, mrr_lo, mrr_hi = paired_bootstrap_delta_ci(b_mrr, c_mrr)
+    d_r5, r5_lo, r5_hi = (
+        paired_bootstrap_delta_ci(b_r5, c_r5) if matched_ret_pairs else (0.0, 0.0, 0.0)
+    )
+    d_mrr, mrr_lo, mrr_hi = (
+        paired_bootstrap_delta_ci(b_mrr, c_mrr) if matched_ret_pairs else (0.0, 0.0, 0.0)
+    )
     d_corr, corr_lo, corr_hi = paired_bootstrap_delta_ci(b_corr, c_corr)
     d_fa, fa_lo, fa_hi = paired_bootstrap_delta_ci(b_fa, c_fa)
-    mcnemar_hit5_p = exact_mcnemar_p(b_hit, c_hit)
+    mcnemar_hit5_p = exact_mcnemar_p(b_hit, c_hit) if matched_ret_pairs else 1.0
 
     fail_to_pass = [
-        c.qid for b, c in matched_pairs if (b.hit_at_5 or 0.0) < 1.0 and (c.hit_at_5 or 0.0) >= 1.0
+        c.qid
+        for b, c in matched_ret_pairs
+        if (b.hit_at_5 or 0.0) < 1.0 and (c.hit_at_5 or 0.0) >= 1.0
     ]
     pass_to_fail = [
-        c.qid for b, c in matched_pairs if (b.hit_at_5 or 0.0) >= 1.0 and (c.hit_at_5 or 0.0) < 1.0
+        c.qid
+        for b, c in matched_ret_pairs
+        if (b.hit_at_5 or 0.0) >= 1.0 and (c.hit_at_5 or 0.0) < 1.0
     ]
 
     return {
         "baseline_file": str(baseline_per_query_path),
         "matched_answerable_n": len(matched_pairs),
+        "matched_retrieval_n": len(matched_ret_pairs),
         "recall_at_5_delta": d_r5,
         "recall_at_5_ci95": [r5_lo, r5_hi],
         "mrr_at_10_delta": d_mrr,
@@ -599,7 +622,7 @@ async def run_evaluation(
         context_eval_chunks = eval_chunks[:5]
 
         r5 = r20 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
-        if item.category in ANSWERABLE_CATEGORIES:
+        if item.category in RETRIEVAL_SCORED_CATEGORIES:
             r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
             r20 = recall_at_k(eval_chunks, item.gold_spans, k=20)
             h5 = hit_at_k(eval_chunks, item.gold_spans, k=5)
@@ -608,12 +631,12 @@ async def run_evaluation(
             cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
             phr5 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=5)
             phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
-            if not out.abstained:
-                cite_val = citation_validity(
-                    cited_chunk_ids=out.cited_chunk_ids,
-                    retrieved=context_eval_chunks,
-                    auth_ctx=ctx,
-                )
+        if item.category in ANSWERABLE_CATEGORIES and not out.abstained:
+            cite_val = citation_validity(
+                cited_chunk_ids=out.cited_chunk_ids,
+                retrieved=context_eval_chunks,
+                auth_ctx=ctx,
+            )
 
         leaked, leak_reasons = detect_rbac_leak(
             retrieved=eval_chunks,

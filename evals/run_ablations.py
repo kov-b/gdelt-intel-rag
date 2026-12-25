@@ -29,7 +29,12 @@ from evals.metrics import (
     recall_at_k,
 )
 from evals.review_cli import load_jsonl_items
-from evals.schemas import ANSWERABLE_CATEGORIES, RBAC_ATTACK_CATEGORIES, GoldenItem, PerQueryRecord
+from evals.schemas import (
+    RBAC_ATTACK_CATEGORIES,
+    RETRIEVAL_SCORED_CATEGORIES,
+    GoldenItem,
+    PerQueryRecord,
+)
 from evals.stats import bootstrap_mean_ci, exact_mcnemar_p, paired_bootstrap_delta_ci
 from gdelt_intel.auth.context import RequestAuthContext, allowed_roles
 from gdelt_intel.clock import build_eval_clock
@@ -852,7 +857,7 @@ async def run_all(args: argparse.Namespace) -> None:
     settings = Settings()
     eval_clock = build_eval_clock(settings, cli_date=getattr(args, "reference_date", None))
     dev_items = load_jsonl_items(args.dev_dataset)
-    answerable = [it for it in dev_items if it.category in ANSWERABLE_CATEGORIES]
+    answerable = [it for it in dev_items if it.category in RETRIEVAL_SCORED_CATEGORIES]
     rbac_items = [it for it in dev_items if it.category in RBAC_ATTACK_CATEGORIES]
     baseline_by_qid = _load_v02b_dev_baseline(
         args.baseline_per_query,
