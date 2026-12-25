@@ -140,7 +140,8 @@
     "recall_at_5": 0.344881,
     "answer_correctness": 0.243243,
     "rbac_leak_count": 0,
-    "superseded_by": null
+    "superseded_by": null,
+    "retrieval_scoring": "old_incl_metrics"
   },
   {
     "run_id": "v2.5_agent_mcp_dev__2026-12-24T03-15-01Z",
@@ -151,7 +152,8 @@
     "recall_at_5": 0.627232,
     "answer_correctness": 0.567568,
     "rbac_leak_count": 0,
-    "superseded_by": null
+    "superseded_by": null,
+    "retrieval_scoring": "old_incl_metrics"
   },
   {
     "run_id": "v2.5_agent_mcp__2026-12-24T05-46-26Z",
@@ -162,6 +164,7 @@
     "recall_at_5": 0.626803,
     "answer_correctness": 0.636792,
     "rbac_leak_count": 0,
-    "superseded_by": null
+    "superseded_by": null,
+    "retrieval_scoring": "old_incl_metrics"
   }
 ]

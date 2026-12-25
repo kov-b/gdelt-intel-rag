@@ -1,0 +1,175 @@
+{
+  "schema_version": "1.0",
+  "kind": "retrieval_rescore",
+  "created_at": "2026-12-25T22:02:23Z",
+  "deviation_ref": "DEV-011",
+  "scoring_rule": "RETRIEVAL_SCORED_CATEGORIES = ANSWERABLE_CATEGORIES - {'metrics'}",
+  "comparability_rule": "Do NOT compare pre-PR-#15 old retrieval scores (which included SQL-aggregate metrics rows in retrieval denominators as 0.0) against these post-PR-#15 scores.",
+  "runs": {
+    "v02c_dev": {
+      "source_report": "evals/results/v0.2c_tuned_rag_dev__2026-12-21T20-53-26Z.json",
+      "source_per_query": "evals/results/per_query/v0.2c_tuned_rag_dev__2026-12-21T20-53-26Z.jsonl",
+      "run_id": "v0.2c_tuned_rag_dev__2026-12-21T20-53-26Z",
+      "version": "v0.2c",
+      "split": "dev",
+      "dataset_version": "2.0.0",
+      "answerable_n": 111,
+      "retrieval_scored_n": 101,
+      "excluded_metrics_n": 10,
+      "retrieval_metrics_excl_metrics": {
+        "recall_at_5": 0.379028,
+        "hit_at_5": 0.445545,
+        "mrr_at_10": 0.305304,
+        "ndcg_at_10": 0.312463,
+        "context_precision_at_5": 0.089109
+      },
+      "ci95_excl_metrics": {
+        "recall_at_5": [
+          0.292883,
+          0.469037
+        ],
+        "hit_at_5": [
+          0.346535,
+          0.544554
+        ],
+        "mrr_at_10": [
+          0.22758,
+          0.385197
+        ]
+      },
+      "unchanged_non_retrieval_metrics": {
+        "answer_correctness": 0.243243,
+        "false_abstention_rate": 0.675676,
+        "coverage": 0.324324,
+        "selective_accuracy": 0.75,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      }
+    },
+    "v25_dev": {
+      "source_report": "evals/results/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.json",
+      "source_per_query": "evals/results/per_query/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.jsonl",
+      "run_id": "v2.5_agent_mcp_dev__2026-12-24T03-15-01Z",
+      "version": "v2.5_agent_mcp",
+      "split": "dev",
+      "dataset_version": "2.0.0",
+      "answerable_n": 111,
+      "retrieval_scored_n": 101,
+      "excluded_metrics_n": 10,
+      "retrieval_metrics_excl_metrics": {
+        "recall_at_5": 0.689334,
+        "hit_at_5": 0.772277,
+        "mrr_at_10": 0.511673,
+        "ndcg_at_10": 0.533313,
+        "context_precision_at_5": 0.185479
+      },
+      "ci95_excl_metrics": {
+        "recall_at_5": [
+          0.603765,
+          0.772577
+        ],
+        "hit_at_5": [
+          0.693069,
+          0.851485
+        ],
+        "mrr_at_10": [
+          0.430605,
+          0.591763
+        ]
+      },
+      "unchanged_non_retrieval_metrics": {
+        "answer_correctness": 0.567568,
+        "false_abstention_rate": 0.252252,
+        "coverage": 0.747748,
+        "selective_accuracy": 0.759036,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      }
+    },
+    "v25_test": {
+      "source_report": "evals/results/v2.5_agent_mcp__2026-12-24T05-46-26Z.json",
+      "source_per_query": "evals/results/per_query/v2.5_agent_mcp__2026-12-24T05-46-26Z.jsonl",
+      "run_id": "v2.5_agent_mcp__2026-12-24T05-46-26Z",
+      "version": "v2.5_agent_mcp",
+      "split": "test",
+      "dataset_version": "2.0.0",
+      "answerable_n": 212,
+      "retrieval_scored_n": 196,
+      "excluded_metrics_n": 16,
+      "retrieval_metrics_excl_metrics": {
+        "recall_at_5": 0.677971,
+        "hit_at_5": 0.765306,
+        "mrr_at_10": 0.516381,
+        "ndcg_at_10": 0.540868,
+        "context_precision_at_5": 0.191156
+      },
+      "ci95_excl_metrics": {
+        "recall_at_5": [
+          0.614478,
+          0.738062
+        ],
+        "hit_at_5": [
+          0.704082,
+          0.821429
+        ],
+        "mrr_at_10": [
+          0.459578,
+          0.572079
+        ]
+      },
+      "unchanged_non_retrieval_metrics": {
+        "answer_correctness": 0.636792,
+        "false_abstention_rate": 0.193396,
+        "coverage": 0.806604,
+        "selective_accuracy": 0.789474,
+        "abstention_accuracy": 1.0,
+        "rbac_leak_count": 0
+      }
+    }
+  },
+  "paired_dev_v02c_to_v25_excl_metrics": {
+    "baseline_file": "evals/results/per_query/v0.2c_tuned_rag_dev__2026-12-21T20-53-26Z.jsonl",
+    "matched_answerable_n": 111,
+    "matched_retrieval_n": 101,
+    "recall_at_5_delta": 0.310306,
+    "recall_at_5_ci95": [
+      0.21977,
+      0.400405
+    ],
+    "mrr_at_10_delta": 0.206369,
+    "mrr_at_10_ci95": [
+      0.123501,
+      0.290969
+    ],
+    "answer_correctness_delta": 0.324324,
+    "answer_correctness_ci95": [
+      0.234234,
+      0.414414
+    ],
+    "false_abstention_rate_delta": -0.423423,
+    "false_abstention_rate_ci95": [
+      -0.522523,
+      -0.315315
+    ],
+    "coverage_delta": 0.423423,
+    "hit_at_5_mcnemar_p": 1e-08,
+    "hit_at_5_fail_to_pass_count": 35,
+    "hit_at_5_pass_to_fail_count": 2,
+    "hit_at_5_fail_to_pass_qids": [
+      "dev_docfact_012",
+      "dev_multihop_006",
+      "dev_multihop_019",
+      "dev_evfact_006",
+      "dev_multihop_008",
+      "dev_multihop_013",
+      "dev_docfact_015",
+      "dev_evfact_018",
+      "dev_evfact_020",
+      "dev_evfact_003"
+    ],
+    "hit_at_5_pass_to_fail_qids": [
+      "dev_temporal_013",
+      "dev_temporal_005"
+    ]
+  }
+}
