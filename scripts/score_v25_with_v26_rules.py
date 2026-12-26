@@ -205,9 +205,11 @@ async def _rescore_async(args: argparse.Namespace) -> dict[str, Any]:
         per_query_rel_path=str(pq_out),
     )
     rep_dict = rep.model_dump(mode="json")
-    # Preserve the actual c469acb commit SHA and original agent_stats metadata.
+    # Preserve the actual c469acb commit SHA, config_summary, and original agent_stats metadata.
     rep_dict["git_sha"] = str(raw_report["git_sha"])
     rep_dict["config_hash"] = str(raw_report.get("config_hash") or rep_dict["config_hash"])
+    if isinstance(raw_report.get("config_summary"), dict):
+        rep_dict["config_summary"] = dict(raw_report["config_summary"])
     rep_dict["scored_with_v26_rules"] = True
     rep_dict["v26_scorer_versions"] = {
         "correctness": CORRECTNESS_PROMPT_VERSION,

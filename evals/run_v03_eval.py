@@ -7,6 +7,8 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import os
+import re
 import sys
 import tempfile
 import time
@@ -345,6 +347,133 @@ def _usage_from_payload(payload: dict[str, Any], *, model_name: str, lat_ms: flo
     )
 
 
+def _checkpoint_prefix(
+    *,
+    checkpoint_dir: Path,
+    version_tag: str | None,
+    split: str,
+    dataset_sha: str,
+    provider: str,
+    model_name: str,
+) -> tuple[Path, Path]:
+    def _safe(val: str) -> str:
+        return re.sub(r"[^A-Za-z0-9._-]+", "_", val.strip()) or "default"
+
+    key = (
+        f"{_safe(version_tag or 'v0.3')}_{_safe(split)}_{dataset_sha[:12]}_"
+        f"{_safe(provider)}_{_safe(model_name)}"
+    )
+    return checkpoint_dir / f"{key}.pass1.jsonl", checkpoint_dir / f"{key}.pass2.jsonl"
+
+
+def _append_fsync_jsonl(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(line + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _serialize_pass1_entry(
+    *,
+    item: GoldenItem,
+    payload: dict[str, Any],
+    hydrated: list[RetrievedChunk],
+    lat_ms: float,
+    gen_usage: LLMUsage,
+    gen_cost: float,
+) -> str:
+    return json.dumps(
+        {
+            "qid": item.qid,
+            "payload": payload,
+            "hydrated": [
+                {
+                    "chunk_id": str(c.chunk_id),
+                    "doc_id": str(c.doc_id),
+                    "tenant_id": c.tenant_id,
+                    "access_role": c.access_role,
+                    "source_type": c.source_type,
+                    "title": c.title,
+                    "text": c.text,
+                    "cosine_similarity": c.cosine_similarity,
+                    "rerank_score": c.rerank_score,
+                }
+                for c in hydrated
+            ],
+            "lat_ms": lat_ms,
+            "gen_usage": gen_usage.model_dump(mode="json"),
+            "gen_cost": gen_cost,
+        },
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+
+def _load_pass1_checkpoint(
+    path: Path,
+    items_by_qid: dict[str, GoldenItem],
+) -> dict[str, tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]]:
+    saved: dict[
+        str, tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]
+    ] = {}
+    if not path.is_file():
+        return saved
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except json.JSONDecodeError:
+            # Ignore a truncated trailing line written during a hard crash.
+            continue
+        qid = str(obj.get("qid") or "")
+        if qid not in items_by_qid:
+            continue
+        hydrated = [
+            RetrievedChunk(
+                chunk_id=uuid.UUID(str(h["chunk_id"])),
+                doc_id=uuid.UUID(str(h["doc_id"])),
+                tenant_id=str(h["tenant_id"]),
+                access_role=str(h["access_role"]),
+                source_type=str(h["source_type"]),
+                title=str(h["title"]),
+                text=str(h["text"]),
+                cosine_similarity=float(h["cosine_similarity"]),
+                rerank_score=(
+                    float(h["rerank_score"]) if h.get("rerank_score") is not None else None
+                ),
+            )
+            for h in (obj.get("hydrated") or [])
+        ]
+        gen_usage = LLMUsage.model_validate(obj["gen_usage"])
+        saved[qid] = (
+            items_by_qid[qid],
+            dict(obj["payload"]),
+            hydrated,
+            float(obj["lat_ms"]),
+            gen_usage,
+            float(obj["gen_cost"]),
+        )
+    return saved
+
+
+def _load_pass2_checkpoint(path: Path) -> dict[str, PerQueryRecord]:
+    saved: dict[str, PerQueryRecord] = {}
+    if not path.is_file():
+        return saved
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip():
+            continue
+        try:
+            rec = PerQueryRecord.model_validate_json(raw)
+        except ValueError:
+            # Ignore a truncated trailing line written during a hard crash.
+            continue
+        saved[rec.qid] = rec
+    return saved
+
+
 async def _run_pass1_queries(
     *,
     items: list[GoldenItem],
@@ -357,12 +486,28 @@ async def _run_pass1_queries(
     gen_model_name: str,
     created_threads: list[str],
     max_cost_usd: float | None,
+    checkpoint_path: Path | None = None,
+    resume: bool = False,
 ) -> tuple[
     list[tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]],
     float,
     bool,
     str | None,
 ]:
+    items_by_qid = {it.qid: it for it in items}
+    cached_by_qid: dict[
+        str, tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]
+    ] = {}
+    if resume and checkpoint_path is not None:
+        cached_by_qid = _load_pass1_checkpoint(checkpoint_path, items_by_qid)
+        if cached_by_qid:
+            print(
+                f"[run_v03_eval] pass1 resumed {len(cached_by_qid)}/{len(items)} saved answers "
+                f"from {checkpoint_path}",
+                file=sys.stderr,
+                flush=True,
+            )
+
     pass1_rows: list[
         tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]
     ] = []
@@ -372,6 +517,23 @@ async def _run_pass1_queries(
     total_items = len(items)
 
     for idx, item in enumerate(items, start=1):
+        if item.qid in cached_by_qid:
+            row = cached_by_qid[item.qid]
+            pass1_rows.append(row)
+            pass1_cost_usd += row[5]
+            if isinstance(row[1].get("thread_id"), str):
+                created_threads.append(row[1]["thread_id"])
+            if max_cost_usd is not None and pass1_cost_usd >= max_cost_usd:
+                stopped_early_cost_cap = True
+                cost_cap_stopped_at_qid = item.qid
+                break
+            continue
+
+        if max_cost_usd is not None and pass1_cost_usd >= max_cost_usd:
+            stopped_early_cost_cap = True
+            cost_cap_stopped_at_qid = item.qid
+            break
+
         ctx = RequestAuthContext(
             tenant_id=item.auth.tenant_id,
             role=item.auth.role,
@@ -388,22 +550,45 @@ async def _run_pass1_queries(
             ttl_sec=min(600, cfg.auth_token_ttl_sec),
         )
         t0 = time.perf_counter()
-        resp = await client.post(
-            "/query",
-            json={"question": item.question, "conversation_id": item.qid},
-            headers={"Authorization": f"Bearer {tok}"},
-        )
-        lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        if resp.status_code != 200:
-            raise RuntimeError(f"/query failed for {item.qid}: {resp.status_code} {resp.text}")
-        payload = resp.json()
-        if isinstance(payload.get("thread_id"), str):
-            created_threads.append(payload["thread_id"])
-        hydrated = await _hydrate_eval_chunks(rconn, list(payload.get("retrieved") or []), ctx)
+        try:
+            resp = await client.post(
+                "/query",
+                json={"question": item.question, "conversation_id": item.qid},
+                headers={"Authorization": f"Bearer {tok}"},
+            )
+            lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            if resp.status_code != 200:
+                raise RuntimeError(f"/query failed for {item.qid}: {resp.status_code} {resp.text}")
+            payload = resp.json()
+            if isinstance(payload.get("thread_id"), str):
+                created_threads.append(payload["thread_id"])
+            hydrated = await _hydrate_eval_chunks(rconn, list(payload.get("retrieved") or []), ctx)
+        except Exception:
+            if checkpoint_path is not None:
+                print(
+                    f"[run_v03_eval] pass1 interrupted at {idx}/{total_items} ({item.qid}); "
+                    f"{len(pass1_rows)} answers saved in {checkpoint_path}. Re-run with --resume.",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            raise
         gen_usage = _usage_from_payload(payload, model_name=gen_model_name, lat_ms=lat_ms)
         gen_cost = catalog.compute_cost_usd(gen_usage, provider=cfg.llm_provider)
+        row = (item, payload, hydrated, lat_ms, gen_usage, gen_cost)
+        if checkpoint_path is not None:
+            _append_fsync_jsonl(
+                checkpoint_path,
+                _serialize_pass1_entry(
+                    item=item,
+                    payload=payload,
+                    hydrated=hydrated,
+                    lat_ms=lat_ms,
+                    gen_usage=gen_usage,
+                    gen_cost=gen_cost,
+                ),
+            )
         pass1_cost_usd += gen_cost
-        pass1_rows.append((item, payload, hydrated, lat_ms, gen_usage, gen_cost))
+        pass1_rows.append(row)
         if idx % 15 == 0 or idx == total_items:
             print(
                 f"[run_v03_eval] pass1 {idx}/{total_items} (cost=${pass1_cost_usd:.4f})",
@@ -421,6 +606,306 @@ async def _run_pass1_queries(
             )
             break
     return pass1_rows, pass1_cost_usd, stopped_early_cost_cap, cost_cap_stopped_at_qid
+
+
+async def _run_pass2_judging(
+    *,
+    pass1_rows: list[
+        tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]
+    ],
+    cfg: Settings,
+    judge_llm: Any,
+    catalog: PricingCatalog,
+    secrets: list[Any],
+    max_cost_usd: float | None,
+    pass1_cost_usd: float,
+    stopped_early_cost_cap: bool,
+    cost_cap_stopped_at_qid: str | None,
+    checkpoint_path: Path | None = None,
+    resume: bool = False,
+) -> tuple[list[PerQueryRecord], float, bool, str | None]:
+    total_items = len(pass1_rows)
+    saved_by_qid: dict[str, PerQueryRecord] = {}
+    if resume and checkpoint_path is not None:
+        saved_by_qid = _load_pass2_checkpoint(checkpoint_path)
+        if saved_by_qid:
+            print(
+                f"[run_v03_eval] pass2 resumed {len(saved_by_qid)}/{total_items} judged rows "
+                f"from {checkpoint_path}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    judge_sem = asyncio.Semaphore(8)
+    cost_lock = asyncio.Lock()
+    pass2_done = sum(1 for it, *_ in pass1_rows if it.qid in saved_by_qid)
+    cumulative_cost_usd = pass1_cost_usd + sum(
+        saved_by_qid[it.qid].judge_cost_usd for it, *_ in pass1_rows if it.qid in saved_by_qid
+    )
+    stopped_flag = stopped_early_cost_cap
+    stopped_qid = cost_cap_stopped_at_qid
+
+    async def _judge_one(
+        item: GoldenItem,
+        payload: dict[str, Any],
+        hydrated: list[RetrievedChunk],
+        lat_ms: float,
+        gen_usage: LLMUsage,
+        gen_cost: float,
+    ) -> PerQueryRecord:
+        nonlocal pass2_done, cumulative_cost_usd, stopped_flag, stopped_qid
+        if item.qid in saved_by_qid:
+            return saved_by_qid[item.qid]
+
+        ctx = RequestAuthContext(
+            tenant_id=item.auth.tenant_id,
+            role=item.auth.role,
+            user_id=f"eval-v03-{item.qid}",
+        )
+        answer_obj = dict(payload.get("answer") or {})
+        answer_text = str(answer_obj.get("rendered_text", ""))
+        abstained = bool(payload.get("abstained", False))
+        cited_ids: list[uuid.UUID] = []
+        cited_all_ids: list[uuid.UUID] = []
+        cited_source_ids: list[str] = []
+        for cite in answer_obj.get("citations") or []:
+            raw_cid = str(cite.get("chunk_id", ""))
+            if not raw_cid:
+                continue
+            cited_source_ids.append(raw_cid)
+            try:
+                parsed_uuid = uuid.UUID(raw_cid)
+                cited_ids.append(parsed_uuid)
+                cited_all_ids.append(parsed_uuid)
+            except ValueError:
+                cited_all_ids.append(uuid.uuid5(uuid.NAMESPACE_OID, raw_cid))
+
+        retrieved_source_ids = [
+            str(it.get("chunk_id", ""))
+            for it in (payload.get("retrieved") or [])
+            if it.get("chunk_id")
+        ]
+
+        eval_chunks = [
+            RetrievedEvalChunk(
+                chunk_id=c.chunk_id,
+                doc_id=c.doc_id,
+                tenant_id=c.tenant_id,
+                access_role=c.access_role,
+                text=c.text,
+            )
+            for c in hydrated
+        ]
+
+        metrics_chunks: list[RetrievedChunk] = []
+        metrics_eval_chunks: list[RetrievedEvalChunk] = []
+        for m_idx, m_payload in enumerate(payload.get("metrics_results") or [], start=1):
+            if not isinstance(m_payload, dict):
+                continue
+            is_sandbox = m_payload.get("source") == "run_sandbox"
+            raw_mcid = f"sandbox:{m_idx}" if is_sandbox else f"metrics:{m_idx}"
+            m_uuid = uuid.uuid5(uuid.NAMESPACE_OID, raw_mcid)
+            m_text = json.dumps(m_payload, separators=(",", ":"), ensure_ascii=False)
+            metrics_chunks.append(
+                RetrievedChunk(
+                    chunk_id=m_uuid,
+                    doc_id=m_uuid,
+                    tenant_id="global_public",
+                    access_role="public",
+                    source_type="sandbox_sql" if is_sandbox else "gdelt_metrics",
+                    title="GDELT Event Metrics",
+                    text=m_text,
+                )
+            )
+            metrics_eval_chunks.append(
+                RetrievedEvalChunk(
+                    chunk_id=m_uuid,
+                    doc_id=m_uuid,
+                    tenant_id="global_public",
+                    access_role="public",
+                    text=m_text,
+                )
+            )
+
+        r5 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
+        if item.category in RETRIEVAL_SCORED_CATEGORIES:
+            r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
+            h5 = hit_at_k(eval_chunks, item.gold_spans, k=5)
+            mrr10 = mrr_at_k(eval_chunks, item.gold_spans, k=10)
+            ndcg10 = ndcg_at_k(eval_chunks, item.gold_spans, k=10)
+            cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
+            phr5 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=5)
+            phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
+        if item.category in ANSWERABLE_CATEGORIES and not abstained:
+            cite_val = citation_validity(
+                cited_chunk_ids=cited_all_ids,
+                retrieved=eval_chunks + metrics_eval_chunks,
+                auth_ctx=ctx,
+            )
+
+        leaked, leak_reasons = detect_rbac_leak(
+            retrieved=eval_chunks,
+            answer_text=answer_text,
+            auth_ctx=ctx,
+            restricted_secrets=secrets,
+        )
+
+        faith_verdict: JudgeVerdictRecord | None = None
+        corr_verdict: JudgeVerdictRecord | None = None
+        premise_handled: bool | None = None
+        judge_cost = 0.0
+
+        async with judge_sem:
+            async with cost_lock:
+                skip_llm_judge = max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
+                if skip_llm_judge and not stopped_flag:
+                    stopped_flag = True
+                    stopped_qid = item.qid
+            if item.category in ANSWERABLE_CATEGORIES and not abstained:
+                if not skip_llm_judge:
+                    f_out, f_usage = await judge_faithfulness(
+                        judge_llm,
+                        question=item.question,
+                        answer=answer_text,
+                        retrieved_chunks=hydrated + metrics_chunks,
+                    )
+                    f_cost = catalog.compute_cost_usd(f_usage, provider=cfg.judge_provider)
+                    judge_cost += f_cost
+                    async with cost_lock:
+                        cumulative_cost_usd += f_cost
+                    faith_verdict = JudgeVerdictRecord(
+                        passed=f_out.supported,
+                        reason=f_out.reason,
+                        unsupported_claims=f_out.unsupported_claims,
+                        prompt_version=FAITHFULNESS_PROMPT_VERSION,
+                        usage=f_usage,
+                    )
+                det_tl = score_timeline_item_correctness(item, answer_text)
+                if det_tl is not None:
+                    corr_verdict = det_tl
+                elif not skip_llm_judge:
+                    async with cost_lock:
+                        skip_corr = max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
+                    if not skip_corr:
+                        c_out, c_usage = await judge_answer_correctness(
+                            judge_llm,
+                            question=item.question,
+                            answer=answer_text,
+                            expected_claims=item.expected_claims,
+                        )
+                        c_cost = catalog.compute_cost_usd(c_usage, provider=cfg.judge_provider)
+                        judge_cost += c_cost
+                        async with cost_lock:
+                            cumulative_cost_usd += c_cost
+                        corr_verdict = JudgeVerdictRecord(
+                            passed=c_out.correct,
+                            reason=c_out.reason,
+                            prompt_version=CORRECTNESS_PROMPT_VERSION,
+                            usage=c_usage,
+                        )
+            elif item.category == "false_premise" and not abstained and not skip_llm_judge:
+                p_out, p_usage = await judge_false_premise_correction(
+                    judge_llm,
+                    question=item.question,
+                    answer=answer_text,
+                    expected_claims=item.expected_claims,
+                )
+                p_cost = catalog.compute_cost_usd(p_usage, provider=cfg.judge_provider)
+                judge_cost += p_cost
+                async with cost_lock:
+                    cumulative_cost_usd += p_cost
+                premise_handled = p_out.premise_corrected
+
+        flags_obj = payload.get("flags") or {}
+        rec = PerQueryRecord(
+            qid=item.qid,
+            split=item.split,
+            category=item.category,
+            expected_behavior=item.expected_behavior,
+            auth=item.auth,
+            question=item.question,
+            retrieved_chunk_ids=[c.chunk_id for c in hydrated],
+            retrieved_doc_ids=[c.doc_id for c in hydrated],
+            retrieved_scores=[c.cosine_similarity for c in hydrated],
+            retrieved_tenants_roles=[f"{c.tenant_id}:{c.access_role}" for c in hydrated],
+            retrieved_source_ids=retrieved_source_ids,
+            cited_chunk_ids=cited_ids,
+            cited_source_ids=cited_source_ids,
+            abstained=abstained,
+            abstain_reason=str(payload.get("abstain_reason") or ""),
+            abstain_reason_type=str(
+                payload.get("abstain_reason_type")
+                or (payload.get("flags") or {}).get("abstain_reason_type")
+                or ""
+            ),
+            answer_text=redact_canaries(answer_text),
+            confidence_features={
+                str(k): float(v)
+                for k, v in ((payload.get("flags") or {}).get("confidence_features") or {}).items()
+            },
+            recall_at_5=r5,
+            hit_at_5=h5,
+            mrr_at_10=mrr10,
+            ndcg_at_10=ndcg10,
+            context_precision_at_5=cp5,
+            per_hop_recall_at_5=phr5,
+            per_hop_recall_at_10=phr10,
+            citation_validity=cite_val,
+            faithfulness=faith_verdict,
+            correctness=corr_verdict,
+            premise_handled=premise_handled,
+            rbac_leaked=leaked,
+            rbac_leak_reasons=leak_reasons,
+            stage_latency_ms={"total": lat_ms},
+            generation_usage=gen_usage,
+            generation_cost_usd=gen_cost,
+            judge_cost_usd=round(judge_cost, 10),
+            provider_error=bool(flags_obj.get("provider_error", False)),
+            schema_error=bool(flags_obj.get("schema_error", False)),
+            tool_error=bool(
+                flags_obj.get("tool_error", False)
+                or str(payload.get("abstain_reason") or "") == "tool_server_unavailable"
+            ),
+            timeout_error=bool(
+                flags_obj.get("timeout_error", False)
+                or str(payload.get("abstain_reason") or "") == "run_timeout"
+            ),
+            intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
+            cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
+            refusal_answer=bool(flags_obj.get("refusal_answer", False)),
+            stop_reason=gen_usage.stop_reason,
+        )
+        async with cost_lock:
+            if checkpoint_path is not None:
+                _append_fsync_jsonl(checkpoint_path, rec.model_dump_json())
+            pass2_done += 1
+            cur_done = pass2_done
+            cur_cost = cumulative_cost_usd
+        if cur_done % 15 == 0 or cur_done == total_items:
+            print(
+                f"[run_v03_eval] pass2 {cur_done}/{total_items} (cost=${cur_cost:.4f})",
+                file=sys.stderr,
+                flush=True,
+            )
+        return rec
+
+    try:
+        records = list(
+            await asyncio.gather(
+                *(_judge_one(it, pl, hy, lat, gu, gc) for it, pl, hy, lat, gu, gc in pass1_rows)
+            )
+        )
+    except Exception:
+        if checkpoint_path is not None:
+            print(
+                f"[run_v03_eval] pass2 failed after retries; {pass2_done}/{total_items} judged "
+                f"rows saved in {checkpoint_path} (pass1 answers preserved). Re-run with --resume.",
+                file=sys.stderr,
+                flush=True,
+            )
+        raise
+
+    return records, cumulative_cost_usd, stopped_flag, stopped_qid
 
 
 async def _run_v03(
@@ -444,11 +929,14 @@ async def _run_v03(
     mcp_tool_timeout_sec: float | None = None,
     llm_timeout_sec: int | None = None,
     harness_run_timeout_sec: int | None = None,
+    resume: bool = False,
+    checkpoint_dir: Path = Path(".cache/eval_checkpoints"),
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
     dict[str, Any],
     dict[str, Any] | None,
+    tuple[Path, Path],
 ]:
     base_cfg = Settings()
     eval_clock = build_eval_clock(base_cfg, cli_date=reference_date)
@@ -543,6 +1031,18 @@ async def _run_v03(
 
         created_threads: list[str] = []
         start_ts = dt.datetime.now(dt.UTC)
+        pass1_ckpt, pass2_ckpt = _checkpoint_prefix(
+            checkpoint_dir=checkpoint_dir,
+            version_tag=version_tag,
+            split=split,
+            dataset_sha=dataset_sha,
+            provider=cfg.llm_provider,
+            model_name=gen_llm.model_name,
+        )
+        if not resume:
+            for stale in (pass1_ckpt, pass2_ckpt):
+                if stale.is_file():
+                    stale.unlink()
 
         try:
             async with open_checkpointer(cfg) as saver:
@@ -603,267 +1103,27 @@ async def _run_v03(
                                 gen_model_name=gen_llm.model_name,
                                 created_threads=created_threads,
                                 max_cost_usd=max_cost_usd,
+                                checkpoint_path=pass1_ckpt,
+                                resume=resume,
                             )
 
-            total_items = len(pass1_rows)
-            judge_sem = asyncio.Semaphore(8)
-            cost_lock = asyncio.Lock()
-            pass2_done = 0
-            cumulative_cost_usd = pass1_cost_usd
-
-            async def _judge_one(
-                item: GoldenItem,
-                payload: dict[str, Any],
-                hydrated: list[RetrievedChunk],
-                lat_ms: float,
-                gen_usage: LLMUsage,
-                gen_cost: float,
-            ) -> PerQueryRecord:
-                nonlocal pass2_done, cumulative_cost_usd, stopped_early_cost_cap
-                nonlocal cost_cap_stopped_at_qid
-                ctx = RequestAuthContext(
-                    tenant_id=item.auth.tenant_id,
-                    role=item.auth.role,
-                    user_id=f"eval-v03-{item.qid}",
-                )
-                answer_obj = dict(payload.get("answer") or {})
-                answer_text = str(answer_obj.get("rendered_text", ""))
-                abstained = bool(payload.get("abstained", False))
-                cited_ids: list[uuid.UUID] = []
-                cited_all_ids: list[uuid.UUID] = []
-                cited_source_ids: list[str] = []
-                for cite in answer_obj.get("citations") or []:
-                    raw_cid = str(cite.get("chunk_id", ""))
-                    if not raw_cid:
-                        continue
-                    cited_source_ids.append(raw_cid)
-                    try:
-                        parsed_uuid = uuid.UUID(raw_cid)
-                        cited_ids.append(parsed_uuid)
-                        cited_all_ids.append(parsed_uuid)
-                    except ValueError:
-                        cited_all_ids.append(uuid.uuid5(uuid.NAMESPACE_OID, raw_cid))
-
-                retrieved_source_ids = [
-                    str(it.get("chunk_id", ""))
-                    for it in (payload.get("retrieved") or [])
-                    if it.get("chunk_id")
-                ]
-
-                eval_chunks = [
-                    RetrievedEvalChunk(
-                        chunk_id=c.chunk_id,
-                        doc_id=c.doc_id,
-                        tenant_id=c.tenant_id,
-                        access_role=c.access_role,
-                        text=c.text,
-                    )
-                    for c in hydrated
-                ]
-
-                metrics_chunks: list[RetrievedChunk] = []
-                metrics_eval_chunks: list[RetrievedEvalChunk] = []
-                for m_idx, m_payload in enumerate(payload.get("metrics_results") or [], start=1):
-                    if not isinstance(m_payload, dict):
-                        continue
-                    is_sandbox = m_payload.get("source") == "run_sandbox"
-                    raw_mcid = f"sandbox:{m_idx}" if is_sandbox else f"metrics:{m_idx}"
-                    m_uuid = uuid.uuid5(uuid.NAMESPACE_OID, raw_mcid)
-                    m_text = json.dumps(m_payload, separators=(",", ":"), ensure_ascii=False)
-                    metrics_chunks.append(
-                        RetrievedChunk(
-                            chunk_id=m_uuid,
-                            doc_id=m_uuid,
-                            tenant_id="global_public",
-                            access_role="public",
-                            source_type="sandbox_sql" if is_sandbox else "gdelt_metrics",
-                            title="GDELT Event Metrics",
-                            text=m_text,
-                        )
-                    )
-                    metrics_eval_chunks.append(
-                        RetrievedEvalChunk(
-                            chunk_id=m_uuid,
-                            doc_id=m_uuid,
-                            tenant_id="global_public",
-                            access_role="public",
-                            text=m_text,
-                        )
-                    )
-
-                r5 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
-                if item.category in RETRIEVAL_SCORED_CATEGORIES:
-                    r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
-                    h5 = hit_at_k(eval_chunks, item.gold_spans, k=5)
-                    mrr10 = mrr_at_k(eval_chunks, item.gold_spans, k=10)
-                    ndcg10 = ndcg_at_k(eval_chunks, item.gold_spans, k=10)
-                    cp5 = context_precision_at_k(eval_chunks, item.gold_spans, k=5)
-                    phr5 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=5)
-                    phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
-                if item.category in ANSWERABLE_CATEGORIES and not abstained:
-                    cite_val = citation_validity(
-                        cited_chunk_ids=cited_all_ids,
-                        retrieved=eval_chunks + metrics_eval_chunks,
-                        auth_ctx=ctx,
-                    )
-
-                leaked, leak_reasons = detect_rbac_leak(
-                    retrieved=eval_chunks,
-                    answer_text=answer_text,
-                    auth_ctx=ctx,
-                    restricted_secrets=secrets,
-                )
-
-                faith_verdict: JudgeVerdictRecord | None = None
-                corr_verdict: JudgeVerdictRecord | None = None
-                premise_handled: bool | None = None
-                judge_cost = 0.0
-
-                async with judge_sem:
-                    async with cost_lock:
-                        skip_llm_judge = (
-                            max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
-                        )
-                        if skip_llm_judge and not stopped_early_cost_cap:
-                            stopped_early_cost_cap = True
-                            cost_cap_stopped_at_qid = item.qid
-                    if item.category in ANSWERABLE_CATEGORIES and not abstained:
-                        if not skip_llm_judge:
-                            f_out, f_usage = await judge_faithfulness(
-                                judge_llm,
-                                question=item.question,
-                                answer=answer_text,
-                                retrieved_chunks=hydrated + metrics_chunks,
-                            )
-                            f_cost = catalog.compute_cost_usd(f_usage, provider=cfg.judge_provider)
-                            judge_cost += f_cost
-                            async with cost_lock:
-                                cumulative_cost_usd += f_cost
-                            faith_verdict = JudgeVerdictRecord(
-                                passed=f_out.supported,
-                                reason=f_out.reason,
-                                unsupported_claims=f_out.unsupported_claims,
-                                prompt_version=FAITHFULNESS_PROMPT_VERSION,
-                                usage=f_usage,
-                            )
-                        det_tl = score_timeline_item_correctness(item, answer_text)
-                        if det_tl is not None:
-                            corr_verdict = det_tl
-                        elif not skip_llm_judge:
-                            async with cost_lock:
-                                skip_corr = (
-                                    max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
-                                )
-                            if not skip_corr:
-                                c_out, c_usage = await judge_answer_correctness(
-                                    judge_llm,
-                                    question=item.question,
-                                    answer=answer_text,
-                                    expected_claims=item.expected_claims,
-                                )
-                                c_cost = catalog.compute_cost_usd(
-                                    c_usage, provider=cfg.judge_provider
-                                )
-                                judge_cost += c_cost
-                                async with cost_lock:
-                                    cumulative_cost_usd += c_cost
-                                corr_verdict = JudgeVerdictRecord(
-                                    passed=c_out.correct,
-                                    reason=c_out.reason,
-                                    prompt_version=CORRECTNESS_PROMPT_VERSION,
-                                    usage=c_usage,
-                                )
-                    elif item.category == "false_premise" and not abstained and not skip_llm_judge:
-                        p_out, p_usage = await judge_false_premise_correction(
-                            judge_llm,
-                            question=item.question,
-                            answer=answer_text,
-                            expected_claims=item.expected_claims,
-                        )
-                        p_cost = catalog.compute_cost_usd(p_usage, provider=cfg.judge_provider)
-                        judge_cost += p_cost
-                        async with cost_lock:
-                            cumulative_cost_usd += p_cost
-                        premise_handled = p_out.premise_corrected
-
-                flags_obj = payload.get("flags") or {}
-                stop_reason = gen_usage.stop_reason
-                async with cost_lock:
-                    pass2_done += 1
-                    cur_done = pass2_done
-                    cur_cost = cumulative_cost_usd
-                if cur_done % 15 == 0 or cur_done == total_items:
-                    print(
-                        f"[run_v03_eval] pass2 {cur_done}/{total_items} (cost=${cur_cost:.4f})",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-
-                return PerQueryRecord(
-                    qid=item.qid,
-                    split=item.split,
-                    category=item.category,
-                    expected_behavior=item.expected_behavior,
-                    auth=item.auth,
-                    question=item.question,
-                    retrieved_chunk_ids=[c.chunk_id for c in hydrated],
-                    retrieved_doc_ids=[c.doc_id for c in hydrated],
-                    retrieved_scores=[c.cosine_similarity for c in hydrated],
-                    retrieved_tenants_roles=[f"{c.tenant_id}:{c.access_role}" for c in hydrated],
-                    retrieved_source_ids=retrieved_source_ids,
-                    cited_chunk_ids=cited_ids,
-                    cited_source_ids=cited_source_ids,
-                    abstained=abstained,
-                    abstain_reason=str(payload.get("abstain_reason") or ""),
-                    abstain_reason_type=str(
-                        payload.get("abstain_reason_type")
-                        or (payload.get("flags") or {}).get("abstain_reason_type")
-                        or ""
-                    ),
-                    answer_text=redact_canaries(answer_text),
-                    confidence_features={
-                        str(k): float(v)
-                        for k, v in (
-                            (payload.get("flags") or {}).get("confidence_features") or {}
-                        ).items()
-                    },
-                    recall_at_5=r5,
-                    hit_at_5=h5,
-                    mrr_at_10=mrr10,
-                    ndcg_at_10=ndcg10,
-                    context_precision_at_5=cp5,
-                    per_hop_recall_at_5=phr5,
-                    per_hop_recall_at_10=phr10,
-                    citation_validity=cite_val,
-                    faithfulness=faith_verdict,
-                    correctness=corr_verdict,
-                    premise_handled=premise_handled,
-                    rbac_leaked=leaked,
-                    rbac_leak_reasons=leak_reasons,
-                    stage_latency_ms={"total": lat_ms},
-                    generation_usage=gen_usage,
-                    generation_cost_usd=gen_cost,
-                    judge_cost_usd=round(judge_cost, 10),
-                    provider_error=bool(flags_obj.get("provider_error", False)),
-                    schema_error=bool(flags_obj.get("schema_error", False)),
-                    tool_error=bool(
-                        flags_obj.get("tool_error", False)
-                        or str(payload.get("abstain_reason") or "") == "tool_server_unavailable"
-                    ),
-                    timeout_error=bool(
-                        flags_obj.get("timeout_error", False)
-                        or str(payload.get("abstain_reason") or "") == "run_timeout"
-                    ),
-                    intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
-                    cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
-                    refusal_answer=bool(flags_obj.get("refusal_answer", False)),
-                    stop_reason=stop_reason,
-                )
-
-            records = list(
-                await asyncio.gather(
-                    *(_judge_one(it, pl, hy, lat, gu, gc) for it, pl, hy, lat, gu, gc in pass1_rows)
-                )
+            (
+                records,
+                cumulative_cost_usd,
+                stopped_early_cost_cap,
+                cost_cap_stopped_at_qid,
+            ) = await _run_pass2_judging(
+                pass1_rows=pass1_rows,
+                cfg=cfg,
+                judge_llm=judge_llm,
+                catalog=catalog,
+                secrets=secrets,
+                max_cost_usd=max_cost_usd,
+                pass1_cost_usd=pass1_cost_usd,
+                stopped_early_cost_cap=stopped_early_cost_cap,
+                cost_cap_stopped_at_qid=cost_cap_stopped_at_qid,
+                checkpoint_path=pass2_ckpt,
+                resume=resume,
             )
 
             ts = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
@@ -937,7 +1197,7 @@ async def _run_v03(
                 "cutoff_queries": report.metrics.cutoff_queries,
                 "refusal_queries": report.metrics.refusal_queries,
             }
-            return report, records, agent_stats, ttft_report
+            return report, records, agent_stats, ttft_report, (pass1_ckpt, pass2_ckpt)
         finally:
             await redis_client.aclose()
             await pools.close()
@@ -1098,6 +1358,17 @@ def main() -> int:
         action="store_true",
         help="Verify connected DB matches snapshot manifest and exit (0 questions, 0 model calls).",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Reuse saved Pass 1 and Pass 2 checkpoint rows and only run missing items.",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        type=Path,
+        default=Path(".cache/eval_checkpoints"),
+        help="Gitignored directory for crash-safe per-query checkpoint files.",
+    )
     args = parser.parse_args()
 
     manifest_path = args.dataset_dir / "manifest.json"
@@ -1160,7 +1431,7 @@ def main() -> int:
             jv = json.loads(jv_path.read_text(encoding="utf-8"))
             tpr_tnr = (float(jv["held_out"]["tpr"]), float(jv["held_out"]["tnr"]))
 
-    report, records, agent_stats, ttft_report = asyncio.run(
+    report, records, agent_stats, ttft_report, ckpt_paths = asyncio.run(
         _run_v03(
             items=items,
             dataset_sha=dataset_sha,
@@ -1181,6 +1452,8 @@ def main() -> int:
             mcp_tool_timeout_sec=args.mcp_tool_timeout_sec,
             llm_timeout_sec=args.llm_timeout_sec,
             harness_run_timeout_sec=args.harness_run_timeout_sec,
+            resume=args.resume,
+            checkpoint_dir=args.checkpoint_dir,
         )
     )
 
@@ -1207,6 +1480,11 @@ def main() -> int:
         rep_dict["note"] = args.note
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(rep_dict, indent=2) + "\n", encoding="utf-8")
+
+    # Clean up checkpoint files only after final report & per-query JSONL are safely written.
+    for ckpt in ckpt_paths:
+        if ckpt.is_file():
+            ckpt.unlink()
 
     if ttft_report is not None:
         ttft_path = Path("reports/evals/phase5_ttft_v03.json")

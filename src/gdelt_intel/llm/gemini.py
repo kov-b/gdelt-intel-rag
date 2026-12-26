@@ -9,6 +9,7 @@ import re
 import time
 from typing import Any, Literal, TypeVar
 
+import httpx
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
@@ -20,6 +21,13 @@ from gdelt_intel.llm.cache import EvalDiskCache
 T = TypeVar("T", bound=BaseModel)
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_RETRYABLE_TRANSPORT_ERRORS = (
+    httpx.TransportError,
+    httpx.TimeoutException,
+    TimeoutError,
+    ConnectionError,
+    OSError,
+)
 _GEMINI_REFUSAL_REASONS = frozenset({"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"})
 
 
@@ -150,6 +158,12 @@ class GeminiLLMClient:
                         delay = min(65.0, (4.0 * (2**attempt)) + random.uniform(0.5, 2.0))  # noqa: S311
                 else:
                     delay = min(30.0, (1.0 * (2**attempt)) + random.uniform(0.0, 0.5))  # noqa: S311
+                attempt += 1
+                await asyncio.sleep(delay)
+            except _RETRYABLE_TRANSPORT_ERRORS:
+                if attempt >= self._max_retries:
+                    raise
+                delay = min(30.0, (1.0 * (2**attempt)) + random.uniform(0.0, 0.5))  # noqa: S311
                 attempt += 1
                 await asyncio.sleep(delay)
 
