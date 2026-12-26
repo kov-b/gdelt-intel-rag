@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from evals.schemas import GoldSpan
@@ -345,3 +346,113 @@ def compute_cost_summary(
     per_1k = round((total / n) * 1000.0, 6)
     per_success = round((total / successful_answers), 6) if successful_answers > 0 else 0.0
     return per_1k, per_success
+
+
+TIMELINE_SCORER_VERSION = "deterministic_timeline_v1"
+_CLUSTER_ID_RE = re.compile(r"\bcls_[0-9a-f]{16}\b", re.IGNORECASE)
+_ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_DATE_RANGE_HEADER_RE = re.compile(
+    r"\bbetween\s+\d{4}-\d{2}-\d{2}\s+and\s+\d{4}-\d{2}-\d{2}\b", re.IGNORECASE
+)
+
+
+def extract_gold_timeline_spec(
+    *,
+    gold_answer_value_type: str | None,
+    gold_answer_value: object,
+    gold_spans: Sequence[GoldSpan],
+    expected_claims: Sequence[str],
+) -> tuple[list[str], dict[str, str]]:
+    """Return `(gold_cluster_ids, gold_cluster_dates)` for deterministic timeline scoring."""
+    gold_ids: list[str] = []
+    if gold_answer_value_type == "cluster_id_list" and isinstance(gold_answer_value, list):
+        for raw in gold_answer_value:
+            cid = str(raw).strip().lower()
+            if cid and cid not in gold_ids:
+                gold_ids.append(cid)
+    if not gold_ids:
+        for claim in expected_claims:
+            for match in _CLUSTER_ID_RE.findall(claim):
+                cid = match.lower()
+                if cid not in gold_ids:
+                    gold_ids.append(cid)
+
+    gold_dates: dict[str, str] = {}
+    for span in gold_spans:
+        cids = _CLUSTER_ID_RE.findall(span.text)
+        dates = _ISO_DATE_RE.findall(span.text)
+        if cids and dates:
+            cid = cids[0].lower()
+            gold_dates.setdefault(cid, dates[0])
+            if cid not in gold_ids:
+                gold_ids.append(cid)
+    return gold_ids, gold_dates
+
+
+def score_timeline_answer(
+    *,
+    answer_text: str,
+    gold_cluster_ids: Sequence[str],
+    gold_cluster_dates: Mapping[str, str],
+) -> tuple[bool, str]:
+    """Score timelines in code: exact cluster-ID set, dates in order, any intra-day order."""
+    gold_norm = [c.strip().lower() for c in gold_cluster_ids if c.strip()]
+    gold_set = set(gold_norm)
+    if not gold_set:
+        return False, "No gold cluster IDs available for deterministic timeline scoring."
+
+    found_ordered: list[str] = []
+    written_date_errors: list[str] = []
+    for line in answer_text.splitlines():
+        line_cids = [m.lower() for m in _CLUSTER_ID_RE.findall(line)]
+        if not line_cids:
+            continue
+        line_dates = _ISO_DATE_RE.findall(line)
+        is_range_header = bool(_DATE_RANGE_HEADER_RE.search(line))
+        for cid in line_cids:
+            if cid not in found_ordered:
+                found_ordered.append(cid)
+                if (
+                    len(line_cids) == 1
+                    and line_dates
+                    and not is_range_header
+                    and cid in gold_cluster_dates
+                ):
+                    expected_date = gold_cluster_dates[cid]
+                    if line_dates[0] != expected_date:
+                        written_date_errors.append(
+                            f"{cid}: listed {line_dates[0]} != gold {expected_date}"
+                        )
+
+    found_set = set(found_ordered)
+    if found_set != gold_set:
+        missing = sorted(gold_set - found_set)
+        extra = sorted(found_set - gold_set)
+        parts: list[str] = []
+        if missing:
+            parts.append(f"missing={len(missing)} ({', '.join(missing[:5])})")
+        if extra:
+            parts.append(f"extra={len(extra)} ({', '.join(extra[:5])})")
+        return False, f"Cluster ID set mismatch: {'; '.join(parts)}."
+
+    if written_date_errors:
+        return False, f"Date mismatch on entry: {'; '.join(written_date_errors[:3])}."
+
+    if any(cid not in gold_cluster_dates for cid in found_ordered):
+        if found_ordered != gold_norm:
+            return False, "Cluster sequence does not match gold order (gold dates unavailable)."
+        return True, f"All {len(gold_set)} clusters present in exact gold order."
+
+    for prev_cid, next_cid in itertools.pairwise(found_ordered):
+        prev_d = gold_cluster_dates[prev_cid]
+        next_d = gold_cluster_dates[next_cid]
+        if prev_d > next_d:
+            return (
+                False,
+                f"Dates out of order: {prev_cid} ({prev_d}) appeared before {next_cid} ({next_d}).",
+            )
+
+    return (
+        True,
+        f"Deterministic timeline match: all {len(gold_set)} cluster IDs present in date order.",
+    )

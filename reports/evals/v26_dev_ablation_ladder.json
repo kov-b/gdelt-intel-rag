@@ -1,7 +1,8 @@
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "kind": "dev_ablation_ladder",
-  "created_at": "2026-12-26T00:25:56Z",
+  "created_at": "2026-12-26T01:14:21Z",
+  "timeline_scorer_version": "deterministic_timeline_v1",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -10,7 +11,7 @@
     "answerable_n": 111,
     "retrieval_scored_n": 101
   },
-  "scope_note": "All v2.6 DEV gains are on templated questions: exact-ID lookup (ACM-####, BTB-####, cls_<hex>), SQL metrics aggregates, plus a structured country / CAMEO root code / date query for timelines. Rungs 1-3 per-query JSONL logs are committed under evals/results/per_query/v26_ablation/ so every CI can be independently rechecked; Rung 4 is the clean-commit (a300ffb) final v2.6 DEV run.",
+  "scope_note": "All v2.6 DEV gains are on templated questions: exact-ID lookup (ACM-####, BTB-####, cls_<hex>), SQL metrics aggregates, plus a structured country / CAMEO root code / date query for timelines. All 4 rungs and the v2.5 baseline are scored under identical deterministic timeline code scoring (deterministic_timeline_v1) and RETRIEVAL_SCORED_CATEGORIES (excl. metrics). Rung 4 is the frozen-commit (9a5f965) final v2.6 DEV run.",
   "sealed_datasets_untouched": [
     "golden_v2.1.0",
     "golden_v2.0.0:test"
@@ -18,7 +19,7 @@
   "baseline_rescored_v25_dev": {
     "run_id": "v2.5_agent_mcp_dev__2026-12-24T03-15-01Z",
     "per_query_file": "evals/results/per_query/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.jsonl",
-    "source_report": "reports/evals/golden_v20_retrieval_excl_metrics.json",
+    "source_report": "reports/evals/v25_vs_v26_dev_code_timelines.json",
     "recall_at_5": 0.689334,
     "hit_at_5": 0.772277,
     "mrr_at_10": 0.511673,
@@ -286,23 +287,23 @@
     },
     {
       "rung": "rung_4_v26_final",
-      "per_query_file": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T00-25-03Z.jsonl",
-      "git_sha": "a300ffb",
-      "report_file": "evals/results/v2.6_agent_mcp_dev__2026-12-26T00-25-03Z.json",
-      "description": "+ Benign summarization completeness, no unverified query-qualifier echoing, no wrong-record substitution, full per-query ID logging, and >15 timeline truncation notice (clean commit a300ffb, PROMPT_VERSION=v2.6)",
-      "cost_usd": 0.314811,
+      "per_query_file": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T01-12-11Z.jsonl",
+      "git_sha": "9a5f965",
+      "report_file": "evals/results/v2.6_agent_mcp_dev__2026-12-26T01-12-11Z.json",
+      "description": "+ Benign summarization completeness, no unverified query-qualifier echoing, no wrong-record substitution, full per-query ID logging, non-root-code truncation notice, and deterministic code timeline scoring (frozen commit 9a5f965, PROMPT_VERSION=v2.6)",
+      "cost_usd": 0.311499,
       "metrics": {
         "recall_at_5": 0.944569,
         "hit_at_5": 1.0,
         "mrr_at_10": 0.99505,
         "ndcg_at_10": 0.982366,
         "context_precision_at_5": 0.320132,
-        "answer_correctness": 0.990991,
-        "faithfulness_observed": 0.990991,
+        "answer_correctness": 1.0,
+        "faithfulness_observed": 1.0,
         "citation_validity": 1.0,
         "false_abstention_rate": 0.0,
         "coverage": 1.0,
-        "selective_accuracy": 0.990991,
+        "selective_accuracy": 1.0,
         "abstention_accuracy": 1.0,
         "rbac_leak_count": 0
       },
@@ -330,17 +331,17 @@
           0.376852,
           0.524254
         ],
-        "answer_correctness_delta": 0.423423,
+        "answer_correctness_delta": 0.432432,
         "answer_correctness_ci95": [
-          0.333333,
-          0.513514
+          0.342342,
+          0.522748
         ],
         "false_abstention_rate_delta": -0.252252,
         "false_abstention_rate_ci95": [
           -0.333333,
           -0.171171
         ],
-        "correctness_fail_to_pass_count": 47,
+        "correctness_fail_to_pass_count": 48,
         "correctness_pass_to_fail_count": 0
       },
       "incremental_vs_prev_rung": {
@@ -366,10 +367,10 @@
           0.0,
           0.0
         ],
-        "answer_correctness_delta": 0.063063,
+        "answer_correctness_delta": 0.072072,
         "answer_correctness_ci95": [
-          0.018018,
-          0.117117
+          0.027027,
+          0.126126
         ],
         "false_abstention_rate_delta": 0.0,
         "false_abstention_rate_ci95": [
@@ -377,7 +378,7 @@
           0.0
         ],
         "correctness_fail_to_pass_count": 8,
-        "correctness_pass_to_fail_count": 1
+        "correctness_pass_to_fail_count": 0
       }
     }
   ]

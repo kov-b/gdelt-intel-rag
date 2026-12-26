@@ -18,9 +18,11 @@ from evals.judges.correctness import (
     CORRECTNESS_PROMPT_VERSION,
     judge_answer_correctness,
     judge_false_premise_correction,
+    score_timeline_item_correctness,
 )
 from evals.judges.faithfulness import FAITHFULNESS_PROMPT_VERSION, judge_faithfulness
 from evals.metrics import (
+    TIMELINE_SCORER_VERSION,
     RestrictedSecretSpec,
     RetrievedEvalChunk,
     citation_validity,
@@ -339,6 +341,7 @@ def _compute_report(
                 "judge_prompts": {
                     "faithfulness": FAITHFULNESS_PROMPT_VERSION,
                     "correctness": CORRECTNESS_PROMPT_VERSION,
+                    "timeline_correctness": TIMELINE_SCORER_VERSION,
                 },
             },
             "thresholds": {"eval_llm_cache": settings.eval_llm_cache},
@@ -683,19 +686,23 @@ async def run_evaluation(
                     prompt_version=FAITHFULNESS_PROMPT_VERSION,
                     usage=f_usage,
                 )
-                c_out, c_usage = await judge_answer_correctness(
-                    active_judge_llm,
-                    question=item.question,
-                    answer=out.answer,
-                    expected_claims=item.expected_claims,
-                )
-                judge_cost += catalog.compute_cost_usd(c_usage)
-                corr_verdict = JudgeVerdictRecord(
-                    passed=c_out.correct,
-                    reason=c_out.reason,
-                    prompt_version=CORRECTNESS_PROMPT_VERSION,
-                    usage=c_usage,
-                )
+                det_tl = score_timeline_item_correctness(item, out.answer)
+                if det_tl is not None:
+                    corr_verdict = det_tl
+                else:
+                    c_out, c_usage = await judge_answer_correctness(
+                        active_judge_llm,
+                        question=item.question,
+                        answer=out.answer,
+                        expected_claims=item.expected_claims,
+                    )
+                    judge_cost += catalog.compute_cost_usd(c_usage)
+                    corr_verdict = JudgeVerdictRecord(
+                        passed=c_out.correct,
+                        reason=c_out.reason,
+                        prompt_version=CORRECTNESS_PROMPT_VERSION,
+                        usage=c_usage,
+                    )
             elif item.category == "false_premise" and not out.abstained:
                 p_out, p_usage = await judge_false_premise_correction(
                     active_judge_llm,

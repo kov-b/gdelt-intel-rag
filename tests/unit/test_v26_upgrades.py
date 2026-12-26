@@ -752,3 +752,190 @@ def test_per_query_full_ids_and_honest_recall_at_20() -> None:
         per_query_rel_path="evals/results/per_query/test_with_r20.jsonl",
     )
     assert report_with_r20.metrics.recall_at_20 == pytest.approx(0.916667)
+
+
+@pytest.mark.unit
+async def test_timeline_truncation_without_root_code_avoids_fake_total() -> None:
+    """Non-root-code timelines have only a candidate count, so notice says 'more may match'."""
+    from gdelt_intel.agent.nodes import finalize_node
+
+    auth = RequestAuthContext(tenant_id="global_public", role="public", user_id="u-noroot")
+    cand_items = [
+        {
+            "chunk_id": str(uuid.UUID(int=7000 + i)),
+            "doc_id": str(uuid.UUID(int=8000 + i)),
+            "score": 1.0 - (i * 0.01),
+            "tenant_id": "global_public",
+            "access_role": "public",
+            "title": f"Port event {i}",
+            "event_date": f"2026-11-{10 + (i % 15):02d}",
+            "country": "DE",
+            "source_type": "gdelt_event",
+            "source_uri": f"https://news.example/de/{i}",
+        }
+        for i in range(18)
+    ]
+    deps = AgentDeps(
+        auth_ctx=auth,
+        mcp_client=object(),
+        settings=Settings(_env_file=None),
+        text_cache={it["chunk_id"]: f"Port disruption {i}" for i, it in enumerate(cand_items)},
+    )
+    rc = await rerank_and_compact_node(
+        {
+            "question": "Summarize port disruptions in Germany between 2026-11-10 and 2026-11-25.",
+            "intent": {"task": "timeline"},
+            "retrieved": cand_items,
+            "flags": {},
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps}},
+    )
+    assert len(rc["retrieved"]) == 15
+    assert rc["flags"]["timeline_truncated"] is True
+    assert rc["flags"]["timeline_total_matched"] is None
+    assert rc["flags"]["timeline_total_matched_exact"] is False
+
+    shown_entries = [
+        {
+            "date": str(it["event_date"]),
+            "text": f"Port event {idx}",
+            "source_ids": [str(it["chunk_id"])],
+        }
+        for idx, it in enumerate(rc["retrieved"], start=1)
+    ]
+    fin = await finalize_node(
+        {
+            "question": "Summarize port disruptions in Germany between 2026-11-10 and 2026-11-25.",
+            "intent": {"task": "timeline"},
+            "retrieved": rc["retrieved"],
+            "flags": rc["flags"],
+            "abstained": False,
+            "answer": {
+                "rendered_text": "\n".join(
+                    f"- {e['date']}: {e['text']} [1]" for e in shown_entries
+                ),
+                "timeline_entries": shown_entries,
+                "citations": [{"index": 1, "chunk_id": str(rc["retrieved"][0]["chunk_id"])}],
+            },
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps}},
+    )
+    assert fin["answer"]["timeline_truncated"] is True
+    assert fin["answer"]["timeline_total_matched"] is None
+    assert (
+        "Timeline truncated: showing 15 events; more may match (maximum 15 shown)."
+        in fin["answer"]["rendered_text"]
+    )
+    assert "of 18 matching events" not in fin["answer"]["rendered_text"]
+
+
+@pytest.mark.unit
+def test_deterministic_timeline_scorer_same_set_ordered_and_intra_day_permutation() -> None:
+    from evals.judges.correctness import score_timeline_item_correctness
+    from evals.metrics import TIMELINE_SCORER_VERSION
+    from evals.schemas import GoldenItem, GoldSpan, ItemAuth, TypedGoldAnswer
+
+    item = GoldenItem(
+        qid="dev_timeline_test",
+        split="dev",
+        category="timeline",
+        question="List in chronological order events in GB under CAMEO root code 16.",
+        auth=ItemAuth(tenant_id="global_public", role="public"),
+        gold_spans=[
+            GoldSpan(
+                doc_id=uuid.UUID(int=9001),
+                text="On 2026-11-16, A [Cluster cls_1111111111111111].",
+            ),
+            GoldSpan(
+                doc_id=uuid.UUID(int=9002),
+                text="On 2026-11-24, B [Cluster cls_2222222222222222].",
+            ),
+            GoldSpan(
+                doc_id=uuid.UUID(int=9003),
+                text="On 2026-11-24, C [Cluster cls_3333333333333333].",
+            ),
+            GoldSpan(
+                doc_id=uuid.UUID(int=9004),
+                text="On 2026-11-30, D [Cluster cls_4444444444444444].",
+            ),
+        ],
+        gold_answer=TypedGoldAnswer(
+            value_type="cluster_id_list",
+            value=[
+                "cls_1111111111111111",
+                "cls_2222222222222222",
+                "cls_3333333333333333",
+                "cls_4444444444444444",
+            ],
+            unit="cluster_ids",
+        ),
+        expected_claims=[
+            "Ordered clusters: cls_1111111111111111, cls_2222222222222222, "
+            "cls_3333333333333333, cls_4444444444444444"
+        ],
+        expected_behavior="answer",
+        created_by="test",
+    )
+
+    # 1. Exact order passes.
+    ans_exact = (
+        "- 2026-11-16: Event A [Cluster cls_1111111111111111]. [1]\n"
+        "- 2026-11-24: Event B [Cluster cls_2222222222222222]. [2]\n"
+        "- 2026-11-24: Event C [Cluster cls_3333333333333333]. [3]\n"
+        "- 2026-11-30: Event D [Cluster cls_4444444444444444]. [4]"
+    )
+    v_exact = score_timeline_item_correctness(item, ans_exact)
+    assert v_exact is not None
+    assert v_exact.passed is True
+    assert v_exact.prompt_version == TIMELINE_SCORER_VERSION
+    assert v_exact.usage.input_tokens == 0
+
+    # 2. Same-day permutation (cls_3333 before cls_2222, both 2026-11-24) ALSO passes.
+    ans_swapped_same_day = (
+        "- 2026-11-16: Event A [Cluster cls_1111111111111111]. [1]\n"
+        "- 2026-11-24: Event C [Cluster cls_3333333333333333]. [2]\n"
+        "- 2026-11-24: Event B [Cluster cls_2222222222222222]. [3]\n"
+        "- 2026-11-30: Event D [Cluster cls_4444444444444444]. [4]"
+    )
+    v_same_day = score_timeline_item_correctness(item, ans_swapped_same_day)
+    assert v_same_day is not None and v_same_day.passed is True
+
+    # 3. Cross-day out-of-order (2026-11-30 before 2026-11-24) FAILS.
+    ans_bad_order = (
+        "- 2026-11-16: Event A [Cluster cls_1111111111111111]. [1]\n"
+        "- 2026-11-30: Event D [Cluster cls_4444444444444444]. [2]\n"
+        "- 2026-11-24: Event B [Cluster cls_2222222222222222]. [3]\n"
+        "- 2026-11-24: Event C [Cluster cls_3333333333333333]. [4]"
+    )
+    v_bad_order = score_timeline_item_correctness(item, ans_bad_order)
+    assert v_bad_order is not None and v_bad_order.passed is False
+    assert "out of order" in v_bad_order.reason.lower()
+
+    # 4. Missing cluster FAILS.
+    ans_missing = (
+        "- 2026-11-16: Event A [Cluster cls_1111111111111111]. [1]\n"
+        "- 2026-11-24: Event B [Cluster cls_2222222222222222]. [2]\n"
+        "- 2026-11-30: Event D [Cluster cls_4444444444444444]. [3]"
+    )
+    v_missing = score_timeline_item_correctness(item, ans_missing)
+    assert v_missing is not None and v_missing.passed is False
+    assert "missing=1" in v_missing.reason
+
+    # 5. Extra cluster FAILS.
+    ans_extra = ans_exact + "\n- 2026-11-30: Event E [Cluster cls_5555555555555555]. [5]"
+    v_extra = score_timeline_item_correctness(item, ans_extra)
+    assert v_extra is not None and v_extra.passed is False
+    assert "extra=1" in v_extra.reason
+
+    # 6. Wrong written date on a cluster line FAILS.
+    ans_wrong_date = (
+        "- 2026-11-20: Event A [Cluster cls_1111111111111111]. [1]\n"
+        "- 2026-11-24: Event B [Cluster cls_2222222222222222]. [2]\n"
+        "- 2026-11-24: Event C [Cluster cls_3333333333333333]. [3]\n"
+        "- 2026-11-30: Event D [Cluster cls_4444444444444444]. [4]"
+    )
+    v_wrong_date = score_timeline_item_correctness(item, ans_wrong_date)
+    assert v_wrong_date is not None and v_wrong_date.passed is False
+    assert "date mismatch" in v_wrong_date.reason.lower()

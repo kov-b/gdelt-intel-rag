@@ -1,0 +1,211 @@
+{
+  "schema_version": "1.0",
+  "kind": "dev_rescore_code_timelines",
+  "created_at": "2026-12-26T01:12:30Z",
+  "timeline_scorer_version": "deterministic_timeline_v1",
+  "dataset": "evals/datasets/golden_v2.0.0/dev.jsonl",
+  "v25_per_query": "evals/results/per_query/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.jsonl",
+  "v26_per_query": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T01-12-11Z.jsonl",
+  "v26_report": "evals/results/v2.6_agent_mcp_dev__2026-12-26T01-12-11Z.json",
+  "v26_git_sha": "9a5f965",
+  "v25_dev_rescored": {
+    "n": 150,
+    "retrieval_scored_n": 101,
+    "answerable_n": 111,
+    "timeline_n": 10,
+    "recall_at_5": 0.689334,
+    "recall_at_5_ci95": [
+      0.601634,
+      0.772684
+    ],
+    "hit_at_5": 0.772277,
+    "mrr_at_10": 0.511673,
+    "ndcg_at_10": 0.533313,
+    "answer_correctness": 0.567568,
+    "answer_correctness_ci95": [
+      0.477252,
+      0.657658
+    ],
+    "timeline_correct_count": 0,
+    "timeline_answer_correctness": 0.0,
+    "false_abstention_rate": 0.252252,
+    "coverage": 0.747748,
+    "selective_accuracy": 0.759036,
+    "abstention_accuracy": 1.0,
+    "rbac_leak_count": 0,
+    "timeline_rows": [
+      {
+        "qid": "dev_timeline_001",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=12 (cls_09b89503154230c9, cls_0a7a8447e61ac2fc, cls_15b39a096e012494, cls_1879ff612dfe2070, cls_22832c92e9bd092c)."
+      },
+      {
+        "qid": "dev_timeline_002",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=10 (cls_0c8bb845f8532870, cls_62b506ea257dcae5, cls_64119a74c6109bcd, cls_8361908b85e17d31, cls_87e99d650348eec7)."
+      },
+      {
+        "qid": "dev_timeline_003",
+        "abstained": true,
+        "passed": false,
+        "reason": "abstained"
+      },
+      {
+        "qid": "dev_timeline_004",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=11 (cls_2ad390afa9ebe6f1, cls_2e3ebdc9a7192cf7, cls_4b954838e7932638, cls_5637d56ce52b6af3, cls_5ce8bde62eb6e63d)."
+      },
+      {
+        "qid": "dev_timeline_005",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=11 (cls_09b8059a9083a84d, cls_0d3d92eb46f43271, cls_2b8b61ea54cb5bcb, cls_414017b72449da28, cls_6de58cd6be43ec98)."
+      },
+      {
+        "qid": "dev_timeline_006",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=12 (cls_2c51e5c1be4f0a15, cls_40b2a4508a8a669c, cls_448f90487db0322d, cls_84d4e753a4582cb1, cls_97d54d1f2b2be882)."
+      },
+      {
+        "qid": "dev_timeline_007",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=12 (cls_34a2f997c4e4f9f9, cls_3eb10e582192d4b1, cls_65acd59317a00887, cls_813d271543e90bad, cls_88d3f6e3ec0fa7b5)."
+      },
+      {
+        "qid": "dev_timeline_008",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=12 (cls_203b0b7603074c6b, cls_3391b2e332fd3075, cls_45aab1afc201b7e4, cls_5449672d2ded1cba, cls_6371a3a7502e1c1b)."
+      },
+      {
+        "qid": "dev_timeline_009",
+        "abstained": true,
+        "passed": false,
+        "reason": "abstained"
+      },
+      {
+        "qid": "dev_timeline_010",
+        "abstained": false,
+        "passed": false,
+        "reason": "Cluster ID set mismatch: missing=11 (cls_19f747902d0a1ef3, cls_1fef53fa5f257d5e, cls_36edc23fcca77df7, cls_371f0b8b4dca3d41, cls_410b74f3477affe0)."
+      }
+    ]
+  },
+  "v26_dev_rescored": {
+    "n": 150,
+    "retrieval_scored_n": 101,
+    "answerable_n": 111,
+    "timeline_n": 10,
+    "recall_at_5": 0.944569,
+    "recall_at_5_ci95": [
+      0.911116,
+      0.973147
+    ],
+    "hit_at_5": 1.0,
+    "mrr_at_10": 0.99505,
+    "ndcg_at_10": 0.982366,
+    "answer_correctness": 1.0,
+    "answer_correctness_ci95": [
+      1.0,
+      1.0
+    ],
+    "timeline_correct_count": 10,
+    "timeline_answer_correctness": 1.0,
+    "false_abstention_rate": 0.0,
+    "coverage": 1.0,
+    "selective_accuracy": 1.0,
+    "abstention_accuracy": 1.0,
+    "rbac_leak_count": 0,
+    "timeline_rows": [
+      {
+        "qid": "dev_timeline_001",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 12 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_002",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 10 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_003",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 12 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_004",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 11 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_005",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 11 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_006",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 12 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_007",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 12 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_008",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 12 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_009",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 11 cluster IDs present in date order."
+      },
+      {
+        "qid": "dev_timeline_010",
+        "abstained": false,
+        "passed": true,
+        "reason": "Deterministic timeline match: all 11 cluster IDs present in date order."
+      }
+    ]
+  },
+  "paired_v25_to_v26": {
+    "matched_retrieval_n": 101,
+    "matched_answerable_n": 111,
+    "matched_timeline_n": 10,
+    "recall_at_5_delta": 0.255236,
+    "recall_at_5_ci95": [
+      0.181787,
+      0.33413
+    ],
+    "hit_at_5_mcnemar_p": 2.4e-07,
+    "answer_correctness_delta": 0.432432,
+    "answer_correctness_ci95": [
+      0.342342,
+      0.522748
+    ],
+    "answer_correctness_mcnemar_p": 0.0,
+    "correctness_fail_to_pass_count": 48,
+    "correctness_pass_to_fail_count": 0,
+    "timeline_correctness_delta": 1.0,
+    "timeline_correctness_ci95": [
+      1.0,
+      1.0
+    ]
+  }
+}

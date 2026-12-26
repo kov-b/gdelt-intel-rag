@@ -173,22 +173,30 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         recent_turns[-1]["cited_chunk_ids"] = list(cited_chunk_ids)
 
     flags = dict(state.get("flags") or {})
-    if (
-        not abstained
-        and bool(flags.get("timeline_truncated"))
-        and int(flags.get("timeline_total_matched", 0)) > 15
-    ):
+    if not abstained and bool(flags.get("timeline_truncated")):
         shown_count = len(answer.get("timeline_entries") or []) or int(
             flags.get("timeline_shown_count", 15)
         )
-        total_matched = int(flags["timeline_total_matched"])
-        notice = (
-            f"Timeline truncated: showing {shown_count} of {total_matched} matching events "
-            "(maximum 15 shown)."
-        )
+        exact_total_raw = flags.get("timeline_total_matched")
+        if (
+            bool(flags.get("timeline_total_matched_exact"))
+            and isinstance(exact_total_raw, int)
+            and exact_total_raw > 15
+        ):
+            total_matched = exact_total_raw
+            notice = (
+                f"Timeline truncated: showing {shown_count} of {total_matched} matching events "
+                "(maximum 15 shown)."
+            )
+            answer["timeline_total_matched"] = total_matched
+        else:
+            notice = (
+                f"Timeline truncated: showing {shown_count} events; more may match "
+                "(maximum 15 shown)."
+            )
+            answer["timeline_total_matched"] = None
         answer["timeline_truncated"] = True
         answer["timeline_shown_count"] = shown_count
-        answer["timeline_total_matched"] = total_matched
         answer["truncation_notice"] = notice
         existing_rendered = str(answer.get("rendered_text", "")).rstrip()
         if notice not in existing_rendered:

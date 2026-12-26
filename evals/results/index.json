@@ -176,6 +176,18 @@
     "recall_at_5": 0.944569,
     "answer_correctness": 0.990991,
     "rbac_leak_count": 0,
+    "superseded_by": "v2.6_agent_mcp_dev__2026-12-26T01-12-11Z",
+    "retrieval_scoring": "new_excl_metrics"
+  },
+  {
+    "run_id": "v2.6_agent_mcp_dev__2026-12-26T01-12-11Z",
+    "version": "v2.6_agent_mcp",
+    "split": "dev",
+    "snapshot_id": "snap_v2",
+    "created_at": "2026-12-26T01:12:12Z",
+    "recall_at_5": 0.944569,
+    "answer_correctness": 1.0,
+    "rbac_leak_count": 0,
     "superseded_by": null,
     "retrieval_scoring": "new_excl_metrics"
   }

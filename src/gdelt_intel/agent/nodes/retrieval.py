@@ -132,6 +132,7 @@ def _ingest_tool_results(
                     int(flags.get("timeline_total_matched", 0)),
                     raw_total,
                 )
+                flags["timeline_total_matched_exact"] = True
             for item in payload.get("items", []):
                 cid = str(item.get("source_id", ""))
                 if not cid:
@@ -678,12 +679,20 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
     keep_top_k = 15 if is_timeline else 5
     distinct_hops: list[str] = []
     if is_timeline:
-        raw_total_matched = max(
-            len(search_items),
-            int(flags.get("timeline_total_matched", 0)),
+        has_exact_total = (
+            bool(flags.get("timeline_total_matched_exact"))
+            and int(flags.get("timeline_total_matched", 0)) > 0
         )
-        flags["timeline_total_matched"] = raw_total_matched
-        flags["timeline_truncated"] = raw_total_matched > keep_top_k
+        if has_exact_total:
+            exact_total = max(len(search_items), int(flags["timeline_total_matched"]))
+            flags["timeline_total_matched"] = exact_total
+            flags["timeline_truncated"] = exact_total > keep_top_k
+        else:
+            # Without a root_code SQL COUNT(*) OVER(), len(search_items) is only
+            # the fetched candidate count, not the true corpus-wide match count.
+            flags["timeline_total_matched"] = None
+            flags["timeline_total_matched_exact"] = False
+            flags["timeline_truncated"] = len(search_items) > keep_top_k
         flags["timeline_shown_count"] = min(keep_top_k, len(search_items))
     if is_timeline and timeline_root_code is not None:
         # Chronological root_code retrieval already returned exact ACL-filtered event cards.
