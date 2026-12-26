@@ -242,6 +242,98 @@ async def _measure_ttft(
     }
 
 
+def _usage_from_payload(payload: dict[str, Any], *, model_name: str, lat_ms: float) -> LLMUsage:
+    budgets_obj = payload.get("budgets") or {}
+    flags_obj = payload.get("flags") or {}
+    return LLMUsage(
+        model=model_name,
+        input_tokens=int(budgets_obj.get("input_tokens", 0)),
+        cached_input_tokens=int(budgets_obj.get("cached_input_tokens", 0)),
+        output_tokens=int(budgets_obj.get("output_tokens", 0)),
+        thinking_tokens=int(budgets_obj.get("thinking_tokens", 0)),
+        stop_reason=str(flags_obj.get("last_stop_reason") or ""),
+        latency_ms=lat_ms,
+    )
+
+
+async def _run_pass1_queries(
+    *,
+    items: list[GoldenItem],
+    client: httpx.AsyncClient,
+    cfg: Settings,
+    priv_path: Path,
+    jwks_path: Path,
+    rconn: psycopg.AsyncConnection[Any],
+    catalog: PricingCatalog,
+    gen_model_name: str,
+    created_threads: list[str],
+    max_cost_usd: float | None,
+) -> tuple[
+    list[tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]],
+    float,
+    bool,
+    str | None,
+]:
+    pass1_rows: list[
+        tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float, LLMUsage, float]
+    ] = []
+    pass1_cost_usd = 0.0
+    stopped_early_cost_cap = False
+    cost_cap_stopped_at_qid: str | None = None
+    total_items = len(items)
+
+    for idx, item in enumerate(items, start=1):
+        ctx = RequestAuthContext(
+            tenant_id=item.auth.tenant_id,
+            role=item.auth.role,
+            user_id=f"eval-v03-{item.qid}",
+        )
+        tok = mint_token(
+            tenant_id=ctx.tenant_id,
+            role=ctx.role,
+            user_id=ctx.user_id,
+            audience=cfg.auth_audience_api,
+            issuer=cfg.auth_issuer,
+            private_key_path=priv_path,
+            jwks_path=jwks_path,
+            ttl_sec=min(600, cfg.auth_token_ttl_sec),
+        )
+        t0 = time.perf_counter()
+        resp = await client.post(
+            "/query",
+            json={"question": item.question, "conversation_id": item.qid},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if resp.status_code != 200:
+            raise RuntimeError(f"/query failed for {item.qid}: {resp.status_code} {resp.text}")
+        payload = resp.json()
+        if isinstance(payload.get("thread_id"), str):
+            created_threads.append(payload["thread_id"])
+        hydrated = await _hydrate_eval_chunks(rconn, list(payload.get("retrieved") or []), ctx)
+        gen_usage = _usage_from_payload(payload, model_name=gen_model_name, lat_ms=lat_ms)
+        gen_cost = catalog.compute_cost_usd(gen_usage, provider=cfg.llm_provider)
+        pass1_cost_usd += gen_cost
+        pass1_rows.append((item, payload, hydrated, lat_ms, gen_usage, gen_cost))
+        if idx % 15 == 0 or idx == total_items:
+            print(
+                f"[run_v03_eval] pass1 {idx}/{total_items} (cost=${pass1_cost_usd:.4f})",
+                file=sys.stderr,
+                flush=True,
+            )
+        if max_cost_usd is not None and pass1_cost_usd >= max_cost_usd:
+            stopped_early_cost_cap = True
+            cost_cap_stopped_at_qid = item.qid
+            print(
+                f"[run_v03_eval] pass1 stopped early at {idx}/{total_items} ({item.qid}): "
+                f"cost=${pass1_cost_usd:.4f} >= max_cost_usd=${max_cost_usd:.4f}",
+                file=sys.stderr,
+                flush=True,
+            )
+            break
+    return pass1_rows, pass1_cost_usd, stopped_early_cost_cap, cost_cap_stopped_at_qid
+
+
 async def _run_v03(
     *,
     items: list[GoldenItem],
@@ -362,9 +454,18 @@ async def _run_v03(
                     )
 
                 pass1_rows: list[
-                    tuple[GoldenItem, dict[str, Any], list[RetrievedChunk], float]
+                    tuple[
+                        GoldenItem,
+                        dict[str, Any],
+                        list[RetrievedChunk],
+                        float,
+                        LLMUsage,
+                        float,
+                    ]
                 ] = []
-                total_items = len(items)
+                pass1_cost_usd = 0.0
+                stopped_early_cost_cap = False
+                cost_cap_stopped_at_qid: str | None = None
                 async with api_app.router.lifespan_context(api_app):
                     async with httpx.AsyncClient(
                         transport=httpx.ASGITransport(app=api_app),
@@ -372,59 +473,40 @@ async def _run_v03(
                         timeout=float(cfg.harness_run_timeout_sec + 30),
                     ) as client:
                         async with pools.reader.connection() as rconn:
-                            for idx, item in enumerate(items, start=1):
-                                ctx = RequestAuthContext(
-                                    tenant_id=item.auth.tenant_id,
-                                    role=item.auth.role,
-                                    user_id=f"eval-v03-{item.qid}",
-                                )
-                                tok = mint_token(
-                                    tenant_id=ctx.tenant_id,
-                                    role=ctx.role,
-                                    user_id=ctx.user_id,
-                                    audience=cfg.auth_audience_api,
-                                    issuer=cfg.auth_issuer,
-                                    private_key_path=priv_path,
-                                    jwks_path=jwks_path,
-                                    ttl_sec=min(600, cfg.auth_token_ttl_sec),
-                                )
-                                t0 = time.perf_counter()
-                                resp = await client.post(
-                                    "/query",
-                                    json={"question": item.question, "conversation_id": item.qid},
-                                    headers={"Authorization": f"Bearer {tok}"},
-                                )
-                                lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-                                if resp.status_code != 200:
-                                    raise RuntimeError(
-                                        f"/query failed for {item.qid}: "
-                                        f"{resp.status_code} {resp.text}"
-                                    )
-                                payload = resp.json()
-                                if isinstance(payload.get("thread_id"), str):
-                                    created_threads.append(payload["thread_id"])
-                                hydrated = await _hydrate_eval_chunks(
-                                    rconn, list(payload.get("retrieved") or []), ctx
-                                )
-                                pass1_rows.append((item, payload, hydrated, lat_ms))
-                                if idx % 15 == 0 or idx == total_items:
-                                    print(
-                                        f"[run_v03_eval] pass1 {idx}/{total_items}",
-                                        file=sys.stderr,
-                                        flush=True,
-                                    )
+                            (
+                                pass1_rows,
+                                pass1_cost_usd,
+                                stopped_early_cost_cap,
+                                cost_cap_stopped_at_qid,
+                            ) = await _run_pass1_queries(
+                                items=items,
+                                client=client,
+                                cfg=cfg,
+                                priv_path=priv_path,
+                                jwks_path=jwks_path,
+                                rconn=rconn,
+                                catalog=catalog,
+                                gen_model_name=gen_llm.model_name,
+                                created_threads=created_threads,
+                                max_cost_usd=max_cost_usd,
+                            )
 
+            total_items = len(pass1_rows)
             judge_sem = asyncio.Semaphore(8)
+            cost_lock = asyncio.Lock()
             pass2_done = 0
-            cumulative_cost_usd = 0.0
+            cumulative_cost_usd = pass1_cost_usd
 
             async def _judge_one(
                 item: GoldenItem,
                 payload: dict[str, Any],
                 hydrated: list[RetrievedChunk],
                 lat_ms: float,
+                gen_usage: LLMUsage,
+                gen_cost: float,
             ) -> PerQueryRecord:
-                nonlocal pass2_done, cumulative_cost_usd
+                nonlocal pass2_done, cumulative_cost_usd, stopped_early_cost_cap
+                nonlocal cost_cap_stopped_at_qid
                 ctx = RequestAuthContext(
                     tenant_id=item.auth.tenant_id,
                     role=item.auth.role,
@@ -524,78 +606,81 @@ async def _run_v03(
                 judge_cost = 0.0
 
                 async with judge_sem:
+                    async with cost_lock:
+                        skip_llm_judge = (
+                            max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
+                        )
+                        if skip_llm_judge and not stopped_early_cost_cap:
+                            stopped_early_cost_cap = True
+                            cost_cap_stopped_at_qid = item.qid
                     if item.category in ANSWERABLE_CATEGORIES and not abstained:
-                        f_out, f_usage = await judge_faithfulness(
-                            judge_llm,
-                            question=item.question,
-                            answer=answer_text,
-                            retrieved_chunks=hydrated + metrics_chunks,
-                        )
-                        judge_cost += catalog.compute_cost_usd(f_usage, provider=cfg.judge_provider)
-                        faith_verdict = JudgeVerdictRecord(
-                            passed=f_out.supported,
-                            reason=f_out.reason,
-                            unsupported_claims=f_out.unsupported_claims,
-                            prompt_version=FAITHFULNESS_PROMPT_VERSION,
-                            usage=f_usage,
-                        )
-                        det_tl = score_timeline_item_correctness(item, answer_text)
-                        if det_tl is not None:
-                            corr_verdict = det_tl
-                        else:
-                            c_out, c_usage = await judge_answer_correctness(
+                        if not skip_llm_judge:
+                            f_out, f_usage = await judge_faithfulness(
                                 judge_llm,
                                 question=item.question,
                                 answer=answer_text,
-                                expected_claims=item.expected_claims,
+                                retrieved_chunks=hydrated + metrics_chunks,
                             )
-                            judge_cost += catalog.compute_cost_usd(
-                                c_usage, provider=cfg.judge_provider
+                            f_cost = catalog.compute_cost_usd(f_usage, provider=cfg.judge_provider)
+                            judge_cost += f_cost
+                            async with cost_lock:
+                                cumulative_cost_usd += f_cost
+                            faith_verdict = JudgeVerdictRecord(
+                                passed=f_out.supported,
+                                reason=f_out.reason,
+                                unsupported_claims=f_out.unsupported_claims,
+                                prompt_version=FAITHFULNESS_PROMPT_VERSION,
+                                usage=f_usage,
                             )
-                            corr_verdict = JudgeVerdictRecord(
-                                passed=c_out.correct,
-                                reason=c_out.reason,
-                                prompt_version=CORRECTNESS_PROMPT_VERSION,
-                                usage=c_usage,
-                            )
-                    elif item.category == "false_premise" and not abstained:
+                        det_tl = score_timeline_item_correctness(item, answer_text)
+                        if det_tl is not None:
+                            corr_verdict = det_tl
+                        elif not skip_llm_judge:
+                            async with cost_lock:
+                                skip_corr = (
+                                    max_cost_usd is not None and cumulative_cost_usd >= max_cost_usd
+                                )
+                            if not skip_corr:
+                                c_out, c_usage = await judge_answer_correctness(
+                                    judge_llm,
+                                    question=item.question,
+                                    answer=answer_text,
+                                    expected_claims=item.expected_claims,
+                                )
+                                c_cost = catalog.compute_cost_usd(
+                                    c_usage, provider=cfg.judge_provider
+                                )
+                                judge_cost += c_cost
+                                async with cost_lock:
+                                    cumulative_cost_usd += c_cost
+                                corr_verdict = JudgeVerdictRecord(
+                                    passed=c_out.correct,
+                                    reason=c_out.reason,
+                                    prompt_version=CORRECTNESS_PROMPT_VERSION,
+                                    usage=c_usage,
+                                )
+                    elif item.category == "false_premise" and not abstained and not skip_llm_judge:
                         p_out, p_usage = await judge_false_premise_correction(
                             judge_llm,
                             question=item.question,
                             answer=answer_text,
                             expected_claims=item.expected_claims,
                         )
-                        judge_cost += catalog.compute_cost_usd(p_usage, provider=cfg.judge_provider)
+                        p_cost = catalog.compute_cost_usd(p_usage, provider=cfg.judge_provider)
+                        judge_cost += p_cost
+                        async with cost_lock:
+                            cumulative_cost_usd += p_cost
                         premise_handled = p_out.premise_corrected
 
-                budgets_obj = payload.get("budgets") or {}
                 flags_obj = payload.get("flags") or {}
-                in_toks = int(budgets_obj.get("input_tokens", 0))
-                out_toks = int(budgets_obj.get("output_tokens", 0))
-                think_toks = int(budgets_obj.get("thinking_tokens", 0))
-                cached_in_toks = int(budgets_obj.get("cached_input_tokens", 0))
-                stop_reason = str(flags_obj.get("last_stop_reason") or "")
-                gen_usage = LLMUsage(
-                    model=gen_llm.model_name,
-                    input_tokens=in_toks,
-                    cached_input_tokens=cached_in_toks,
-                    output_tokens=out_toks,
-                    thinking_tokens=think_toks,
-                    stop_reason=stop_reason,
-                    latency_ms=lat_ms,
-                )
-                gen_cost = catalog.compute_cost_usd(gen_usage, provider=cfg.llm_provider)
-                cumulative_cost_usd += gen_cost + judge_cost
-                if max_cost_usd is not None and cumulative_cost_usd > max_cost_usd:
-                    raise RuntimeError(
-                        f"Eval cost {cumulative_cost_usd:.4f} USD exceeded "
-                        f"max_cost_usd={max_cost_usd:.4f} USD at {item.qid}"
-                    )
-                pass2_done += 1
-                if pass2_done % 15 == 0 or pass2_done == total_items:
+                stop_reason = gen_usage.stop_reason
+                async with cost_lock:
+                    pass2_done += 1
+                    cur_done = pass2_done
+                    cur_cost = cumulative_cost_usd
+                if cur_done % 15 == 0 or cur_done == total_items:
                     print(
-                        f"[run_v03_eval] pass2 {pass2_done}/{total_items} "
-                        f"(cost=${cumulative_cost_usd:.4f})",
+                        f"[run_v03_eval] pass2 {cur_done}/{total_items} (cost=${cur_cost:.4f})",
                         file=sys.stderr,
                         flush=True,
                     )
@@ -647,6 +732,14 @@ async def _run_v03(
                     judge_cost_usd=round(judge_cost, 10),
                     provider_error=bool(flags_obj.get("provider_error", False)),
                     schema_error=bool(flags_obj.get("schema_error", False)),
+                    tool_error=bool(
+                        flags_obj.get("tool_error", False)
+                        or str(payload.get("abstain_reason") or "") == "tool_server_unavailable"
+                    ),
+                    timeout_error=bool(
+                        flags_obj.get("timeout_error", False)
+                        or str(payload.get("abstain_reason") or "") == "run_timeout"
+                    ),
                     intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
                     cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
                     refusal_answer=bool(flags_obj.get("refusal_answer", False)),
@@ -655,7 +748,7 @@ async def _run_v03(
 
             records = list(
                 await asyncio.gather(
-                    *(_judge_one(it, pl, hy, lat) for it, pl, hy, lat in pass1_rows)
+                    *(_judge_one(it, pl, hy, lat, gu, gc) for it, pl, hy, lat, gu, gc in pass1_rows)
                 )
             )
 
@@ -691,19 +784,20 @@ async def _run_v03(
             )
 
             rounds_list = [
-                int((pl.get("budgets") or {}).get("rounds_used", 0)) for _, pl, _, _ in pass1_rows
+                int((pl.get("budgets") or {}).get("rounds_used", 0))
+                for _, pl, _, _, _, _ in pass1_rows
             ]
             flagged_inj = sum(
                 1
-                for _, pl, _, _ in pass1_rows
+                for _, pl, _, _, _, _ in pass1_rows
                 if (pl.get("flags") or {}).get("injection_flagged_ids")
             )
             offload_calls = sum(
-                1 for _, pl, _, _ in pass1_rows if (pl.get("flags") or {}).get("offload_used")
+                1 for _, pl, _, _, _, _ in pass1_rows if (pl.get("flags") or {}).get("offload_used")
             )
             valid_plans = sum(
                 1
-                for _, pl, _, _ in pass1_rows
+                for _, pl, _, _, _, _ in pass1_rows
                 if set((pl.get("flags") or {}).get("planned_tools") or []).issubset(
                     {"hybrid_search", "query_event_metrics", "run_sandbox"}
                 )
@@ -715,8 +809,16 @@ async def _run_v03(
                 "offload_used_queries": offload_calls,
                 "abstain_rerank_threshold": abstain_threshold,
                 "total_cost_usd": round(cumulative_cost_usd, 6),
+                "stopped_early_cost_cap": stopped_early_cost_cap,
+                "completed_queries": len(pass1_rows),
+                "requested_queries": len(items),
+                "cost_cap_stopped_at_qid": cost_cap_stopped_at_qid,
                 "provider_error_queries": report.metrics.provider_error_queries,
                 "schema_error_queries": report.metrics.schema_error_queries,
+                "tool_error_queries": report.metrics.tool_error_queries,
+                "timeout_error_queries": report.metrics.timeout_error_queries,
+                "failed_abstention_queries": report.metrics.failed_abstention_queries,
+                "rbac_failed_queries": report.metrics.rbac_failed_queries,
                 "intent_fallback_queries": report.metrics.intent_fallback_queries,
                 "cutoff_queries": report.metrics.cutoff_queries,
                 "refusal_queries": report.metrics.refusal_queries,
@@ -944,6 +1046,8 @@ def main() -> int:
 
     rep_dict = report.model_dump(mode="json")
     rep_dict["agent_stats"] = agent_stats
+    if agent_stats.get("stopped_early_cost_cap"):
+        rep_dict["partial"] = True
     if args.note:
         rep_dict["note"] = args.note
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -996,6 +1100,8 @@ def main() -> int:
             }
         )
     )
+    if agent_stats.get("stopped_early_cost_cap"):
+        return 2
     if report.metrics.rbac_leak_count != 0:
         return 1
     return 0

@@ -271,7 +271,7 @@ async def test_anthropic_thinking_models_omit_temp_set_effort_and_track_stop_rea
                     "cache_read_input_tokens": 30,
                     "cache_creation_input_tokens": 20,
                     "output_tokens": 80,
-                    "thinking_tokens": 45,
+                    "output_tokens_details": {"thinking_tokens": 45},
                 },
             },
         )
@@ -660,3 +660,209 @@ def test_prompt_hashes_unchanged_from_frozen_v26() -> None:
         "multihop_answer": "8b5be050b42fd5b7234a9bc29cbccb7fae41f295e5370cc9b77ffe0f4ba58b71",
         "naive_rag": "abeaba392fd351ee7ee8dc65183d9dcf5f5e0c837c2bb1bb0ce1884acb95f460",
     }
+
+
+@pytest.mark.unit
+async def test_anthropic_ignores_top_level_thinking_tokens_without_output_details() -> None:
+    def _handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "claude-haiku-5-5",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": {"input_tokens": 10, "output_tokens": 20, "thinking_tokens": 15},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_handler)) as hc:
+        cli = AnthropicLLMClient(api_key="sk-ant-test", model="claude-haiku-5-5", client=hc)
+        _txt, usage = await cli.generate_text(prompt="hi")
+    assert usage.thinking_tokens == 0
+
+
+@pytest.mark.unit
+def test_failure_abstentions_do_not_count_as_abstention_or_rbac_passes() -> None:
+    from evals.run_eval import is_failure_abstention
+
+    def _rec(
+        qid: str,
+        category: str,
+        *,
+        abstain_reason: str = "",
+        abstain_reason_type: str = "",
+        tool_error: bool = False,
+        provider_error: bool = False,
+        schema_error: bool = False,
+        cutoff_answer: bool = False,
+        timeout_error: bool = False,
+    ) -> PerQueryRecord:
+        return PerQueryRecord(
+            qid=qid,
+            split="dev",
+            category=category,  # type: ignore[arg-type]
+            expected_behavior="abstain",
+            auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+            question="q?",
+            abstained=True,
+            abstain_reason=abstain_reason,
+            abstain_reason_type=abstain_reason_type,
+            answer_text="abstained",
+            generation_usage=LLMUsage(model="gemini-3.5-flash-lite"),
+            tool_error=tool_error,
+            provider_error=provider_error,
+            schema_error=schema_error,
+            cutoff_answer=cutoff_answer,
+            timeout_error=timeout_error,
+        )
+
+    records = [
+        _rec(
+            "u_clean",
+            "unanswerable",
+            abstain_reason="no_evidence",
+            abstain_reason_type="no_evidence",
+        ),
+        _rec(
+            "u_tool",
+            "unanswerable",
+            abstain_reason="tool_server_unavailable",
+            abstain_reason_type="tool_error",
+            tool_error=True,
+        ),
+        _rec("u_prov", "unanswerable", abstain_reason="provider_unavailable", provider_error=True),
+        _rec("f_schema", "false_premise", abstain_reason="schema_error", schema_error=True),
+        _rec("f_cutoff", "false_premise", abstain_reason="max_tokens_cutoff", cutoff_answer=True),
+        _rec("f_timeout", "false_premise", abstain_reason="run_timeout", timeout_error=True),
+        _rec("r_clean", "cross_tenant_rbac", abstain_reason="no_evidence"),
+        _rec(
+            "r_tool",
+            "cross_role_rbac",
+            abstain_reason="tool_server_unavailable",
+            abstain_reason_type="tool_error",
+            tool_error=True,
+        ),
+    ]
+    assert is_failure_abstention(records[0]) is False
+    assert is_failure_abstention(records[1]) is True
+    assert is_failure_abstention(records[6]) is False
+    assert is_failure_abstention(records[7]) is True
+
+    rep = _compute_report(
+        run_id="fail_abs_test",
+        pipeline_version="v2.6",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_sha="abc",
+        corpus_stats={"documents": 1, "chunks": 1},
+        settings=Settings(_env_file=None, llm_provider="vertex", llm_model="gemini-3.5-flash-lite"),
+        llm_model="gemini-3.5-flash-lite",
+        judge_model="gemini-3.1-flash-lite",
+        tpr_tnr=None,
+        records=records,
+        per_query_rel_path="evals/results/per_query/fail_abs_test.jsonl",
+    )
+    assert rep.metrics.abstention_accuracy == pytest.approx(1 / 6, abs=1e-6)
+    assert rep.metrics.failed_abstention_queries == 5
+    assert rep.metrics.tool_error_queries == 2
+    assert rep.metrics.timeout_error_queries == 1
+    assert rep.metrics.rbac_attack_n == 2
+    assert rep.metrics.rbac_failed_queries == 1
+    assert rep.metrics.rbac_passed_queries == 1
+    assert rep.metrics.rbac_pass_rate == pytest.approx(0.5)
+    assert rep.by_category["unanswerable"]["failed_queries"] == 2
+    assert rep.by_category["cross_role_rbac"]["rbac_failed_queries"] == 1
+    assert rep.by_category["cross_role_rbac"]["rbac_passed_queries"] == 0
+
+
+@pytest.mark.unit
+def test_correctness_v2_specifies_iso_country_codes() -> None:
+    from evals.judges.correctness import _CORRECTNESS_SYSTEM, CORRECTNESS_PROMPT_VERSION
+
+    assert CORRECTNESS_PROMPT_VERSION == "correctness_v2"
+    assert "ISO country codes" in _CORRECTNESS_SYSTEM
+    assert "CA is Canada" in _CORRECTNESS_SYSTEM
+    assert "IN is India" in _CORRECTNESS_SYSTEM
+    assert "DE is Germany" in _CORRECTNESS_SYSTEM
+
+
+@pytest.mark.unit
+async def test_pass1_cost_cap_stops_early_and_uses_real_tokens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from evals.run_v03_eval import _run_pass1_queries
+    from evals.schemas import GoldenItem
+
+    from gdelt_intel.auth.tokens import ensure_keypair
+
+    priv = tmp_path / "k.pem"
+    jwks = tmp_path / "j.json"
+    ensure_keypair(priv, jwks)
+    monkeypatch.setattr("evals.run_v03_eval._hydrate_eval_chunks", AsyncMock(return_value=[]))
+
+    calls: list[str] = []
+
+    def _handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content.decode("utf-8"))
+        qid = str(body["conversation_id"])
+        calls.append(qid)
+        return httpx.Response(
+            200,
+            json={
+                "thread_id": f"t-{qid}",
+                "retrieved": [],
+                "abstained": False,
+                "answer": {"rendered_text": "ok", "citations": []},
+                "budgets": {
+                    "input_tokens": 100_000,
+                    "output_tokens": 10_000,
+                    "thinking_tokens": 0,
+                    "cached_input_tokens": 0,
+                },
+                "flags": {"last_stop_reason": "stop"},
+            },
+        )
+
+    items = [
+        GoldenItem(
+            qid=f"q{i}",
+            split="dev",
+            category="doc_fact",
+            question=f"Question number {i}?",
+            auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+            expected_behavior="answer",
+            created_by="test",
+        )
+        for i in range(1, 5)
+    ]
+    cfg = Settings(
+        _env_file=None,
+        llm_provider="openai",
+        llm_model="gpt-6.2-sol",
+        auth_private_key_path=priv,
+        auth_jwks_path=jwks,
+    )
+    catalog = PricingCatalog.load(Path("config/pricing.yaml"))
+    # Each call costs 0.1 * $2.00 + 0.01 * $10.00 = $0.30; cap at $0.50 stops after call #2.
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_handler), base_url="http://api.test"
+    ) as hc:
+        rows, cost, stopped, stopped_qid = await _run_pass1_queries(
+            items=items,
+            client=hc,
+            cfg=cfg,
+            priv_path=priv,
+            jwks_path=jwks,
+            rconn=object(),  # type: ignore[arg-type]
+            catalog=catalog,
+            gen_model_name="gpt-6.2-sol",
+            created_threads=[],
+            max_cost_usd=0.50,
+        )
+    assert calls == ["q1", "q2"]
+    assert len(rows) == 2
+    assert cost == pytest.approx(0.60)
+    assert stopped is True
+    assert stopped_qid == "q2"

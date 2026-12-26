@@ -38,8 +38,11 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
 
     budget_err = _check_budget(state, deps)
     if budget_err is not None:
+        flags = dict(state.get("flags") or {})
+        if budget_err == "run_timeout":
+            flags["timeout_error"] = True
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
-        return {"abstained": True, "abstain_reason": budget_err}
+        return {"abstained": True, "abstain_reason": budget_err, "flags": flags}
 
     retrieved = list(state.get("retrieved") or [])
     if not retrieved:

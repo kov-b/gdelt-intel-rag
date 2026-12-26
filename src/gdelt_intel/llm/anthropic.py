@@ -126,7 +126,8 @@ class AnthropicLLMClient:
                 cache_create = int(usage_raw.get("cache_creation_input_tokens") or 0)
                 in_tok = int(usage_raw.get("input_tokens") or 0) + cache_read + cache_create
                 out_tok = int(usage_raw.get("output_tokens") or 0)
-                thinking_tok = int(usage_raw.get("thinking_tokens") or 0)
+                output_details = usage_raw.get("output_tokens_details") or {}
+                thinking_tok = int(output_details.get("thinking_tokens") or 0)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 usage = LLMUsage(
                     model=str(body.get("model") or self._model),

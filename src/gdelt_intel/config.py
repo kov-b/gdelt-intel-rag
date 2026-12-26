@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     db_pool_min: int = Field(default=1, ge=1, le=50)
     db_pool_max: int = Field(default=10, ge=1, le=100)
-    db_statement_timeout_ms: int = Field(default=3000, ge=100, le=60_000)
+    db_statement_timeout_ms: int = Field(default=15_000, ge=100, le=60_000)
     langgraph_strict_msgpack: bool = True
     checkpoint_ttl_hours: int = Field(default=168, ge=1, le=8760)
     kill_switch_disable_cache_and_tools: bool = False
@@ -145,7 +145,7 @@ class Settings(BaseSettings):
     mcp_server_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:8001/mcp"))
     mcp_use_google_id_token: bool = False
     mcp_allowed_tools: str = "hybrid_search,query_event_metrics"
-    mcp_tool_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
+    mcp_tool_timeout_sec: float = Field(default=20.0, gt=0.0, le=60.0)
     mcp_max_top_k: int = Field(default=20, ge=1, le=100)
     mcp_max_window_days: int = Field(default=31, ge=1, le=365)
     mcp_rate_limit_per_min: int = Field(default=120, ge=1)

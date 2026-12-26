@@ -186,6 +186,8 @@ async def input_guard_node(state: AgentState, config: RunnableConfig) -> dict[st
         "intent_llm_fallback_reason": "",
         "provider_error": False,
         "schema_error": False,
+        "tool_error": False,
+        "timeout_error": False,
         "cutoff_answer": False,
         "refusal_answer": False,
         "stop_reasons": [],

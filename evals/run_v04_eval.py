@@ -514,6 +514,14 @@ async def _run_pass(
                     judge_cost_usd=round(judge_cost, 10),
                     provider_error=bool(flags_obj.get("provider_error", False)),
                     schema_error=bool(flags_obj.get("schema_error", False)),
+                    tool_error=bool(
+                        flags_obj.get("tool_error", False)
+                        or str(payload.get("abstain_reason") or "") == "tool_server_unavailable"
+                    ),
+                    timeout_error=bool(
+                        flags_obj.get("timeout_error", False)
+                        or str(payload.get("abstain_reason") or "") == "run_timeout"
+                    ),
                     intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
                     cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
                     refusal_answer=bool(flags_obj.get("refusal_answer", False)),
