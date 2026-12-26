@@ -85,15 +85,104 @@ def _superuser_eval_dsn(cfg: Settings, target_db: str) -> str:
     return urlunparse(parsed._replace(netloc=netloc, path=f"/{target_db}"))
 
 
-async def _fetch_corpus_stats_async(conn: psycopg.AsyncConnection[Any]) -> dict[str, int]:
+async def _fetch_corpus_stats_async(conn: psycopg.AsyncConnection[Any]) -> dict[str, Any]:
     async with conn.cursor() as cur:
+        await cur.execute("SELECT current_database()")
+        row_db = await cur.fetchone()
+        db_name = str(row_db[0]) if row_db else ""
         await cur.execute("SELECT COUNT(*)::int FROM documents")
         row = await cur.fetchone()
         docs = int(row[0]) if row else 0
         await cur.execute("SELECT COUNT(*)::int FROM chunks")
         row_c = await cur.fetchone()
         chunks = int(row_c[0]) if row_c else 0
-    return {"documents": docs, "chunks": chunks}
+        await cur.execute("SELECT MAX(event_date)::text FROM events")
+        row_d = await cur.fetchone()
+        latest_event_date = str(row_d[0]) if (row_d and row_d[0] is not None) else ""
+    return {
+        "database_name": db_name,
+        "documents": docs,
+        "chunks": chunks,
+        "latest_event_date": latest_event_date,
+    }
+
+
+def load_snapshot_manifest(
+    snapshot_id: str,
+    snapshots_dir: Path = Path("data/snapshots"),
+) -> dict[str, Any]:
+    """Load expected database metadata from `data/snapshots/<snapshot_id>.manifest.json`."""
+    manifest_path = snapshots_dir / f"{snapshot_id}.manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Snapshot manifest not found: {manifest_path}")
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    source_db = str(raw.get("source_db") or "").strip()
+    table_counts = raw.get("table_counts") or {}
+    if "documents" not in table_counts:
+        raise RuntimeError(f"Snapshot manifest missing table_counts.documents: {manifest_path}")
+    expected_docs = int(table_counts["documents"])
+    gdelt_fetch = raw.get("gdelt_fetch") or {}
+    expected_latest = str(gdelt_fetch.get("end_date") or "").strip()
+    if not expected_latest:
+        windows = raw.get("windows") or {}
+        to_dates = [
+            str(w["to"]).strip() for w in windows.values() if isinstance(w, dict) and w.get("to")
+        ]
+        if to_dates:
+            expected_latest = max(to_dates)
+    return {
+        "snapshot_id": snapshot_id,
+        "manifest_path": str(manifest_path),
+        "expected_database_name": source_db,
+        "expected_documents": expected_docs,
+        "expected_latest_event_date": expected_latest,
+    }
+
+
+async def verify_database_matches_snapshot(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    snapshot_id: str,
+    snapshots_dir: Path = Path("data/snapshots"),
+) -> dict[str, Any]:
+    """Verify connected DB matches snapshot manifest (name, document count, latest event date)."""
+    expected = load_snapshot_manifest(snapshot_id, snapshots_dir=snapshots_dir)
+    actual = await _fetch_corpus_stats_async(conn)
+    mismatches: list[str] = []
+    if (
+        expected["expected_database_name"]
+        and actual["database_name"] != expected["expected_database_name"]
+    ):
+        mismatches.append(
+            f"database_name: expected {expected['expected_database_name']!r}, "
+            f"got {actual['database_name']!r}"
+        )
+    if actual["documents"] != expected["expected_documents"]:
+        mismatches.append(
+            f"documents: expected {expected['expected_documents']}, got {actual['documents']}"
+        )
+    if (
+        expected["expected_latest_event_date"]
+        and actual["latest_event_date"] != expected["expected_latest_event_date"]
+    ):
+        mismatches.append(
+            f"latest_event_date: expected {expected['expected_latest_event_date']!r}, "
+            f"got {actual['latest_event_date']!r}"
+        )
+    if mismatches:
+        raise RuntimeError(
+            f"Database mismatch for snapshot {snapshot_id!r} ({expected['manifest_path']}): "
+            + "; ".join(mismatches)
+        )
+    return {
+        "snapshot_id": snapshot_id,
+        "manifest_path": expected["manifest_path"],
+        "database_name": actual["database_name"],
+        "documents": actual["documents"],
+        "chunks": actual["chunks"],
+        "latest_event_date": actual["latest_event_date"],
+        "verified": True,
+    }
 
 
 async def _hydrate_eval_chunks(
@@ -347,6 +436,7 @@ async def _run_v03(
     version_tag: str | None = None,
     drop_policy: Literal["keep_supported", "legacy_ratio"] | None = None,
     snapshot_id: str = "snap_20261209",
+    snapshots_dir: Path = Path("data/snapshots"),
     dataset_name: str = "golden",
     dataset_version: str = "1.0.0",
     max_cost_usd: float | None = None,
@@ -398,6 +488,21 @@ async def _run_v03(
             cfg_updates["harness_run_timeout_sec"] = harness_run_timeout_sec
 
         cfg = base_cfg.model_copy(update=cfg_updates)
+        # Verify database matches snapshot manifest BEFORE loading models or making any LLM call.
+        # Use maintenance/superuser DSN so RLS does not hide tenant documents from COUNT(*).
+        verify_dsn = _superuser_eval_dsn(cfg, eval_db)
+        async with await psycopg.AsyncConnection.connect(verify_dsn) as verify_conn:
+            verified_db = await verify_database_matches_snapshot(
+                verify_conn,
+                snapshot_id=snapshot_id,
+                snapshots_dir=snapshots_dir,
+            )
+        corpus_stats: dict[str, Any] = {
+            "database_name": verified_db["database_name"],
+            "documents": verified_db["documents"],
+            "chunks": verified_db["chunks"],
+            "latest_event_date": verified_db["latest_event_date"],
+        }
         catalog = PricingCatalog.load()
         embedder = FastEmbedder(model_name=cfg.embedding_model, cache_dir=cfg.fastembed_cache_dir)
         await embedder.embed_texts(["warmup"])
@@ -440,9 +545,6 @@ async def _run_v03(
         start_ts = dt.datetime.now(dt.UTC)
 
         try:
-            async with pools.reader.connection() as stats_conn:
-                corpus_stats = await _fetch_corpus_stats_async(stats_conn)
-
             async with open_checkpointer(cfg) as saver:
                 api_app = create_app(
                     cfg,
@@ -985,9 +1087,19 @@ def main() -> int:
     parser.add_argument("--mcp-tool-timeout-sec", type=float, default=None)
     parser.add_argument("--llm-timeout-sec", type=int, default=None)
     parser.add_argument("--harness-run-timeout-sec", type=int, default=None)
+    parser.add_argument(
+        "--snapshots-dir",
+        type=Path,
+        default=Path("data/snapshots"),
+        help="Directory containing <snapshot_id>.manifest.json files.",
+    )
+    parser.add_argument(
+        "--check-db-only",
+        action="store_true",
+        help="Verify connected DB matches snapshot manifest and exit (0 questions, 0 model calls).",
+    )
     args = parser.parse_args()
 
-    eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
     manifest_path = args.dataset_dir / "manifest.json"
     ds_name = "golden"
     ds_ver = "1.0.0"
@@ -997,6 +1109,28 @@ def main() -> int:
         ds_name = str(m_data.get("dataset_name") or ds_name)
         ds_ver = str(m_data.get("dataset_version") or ds_ver)
         snap_id = str(m_data.get("snapshot_id") or snap_id)
+
+    if args.check_db_only:
+        check_cfg = Settings()
+        check_db = (
+            urlparse(check_cfg.eval_database_url.get_secret_value()).path.lstrip("/")
+            or "gdelt_rag_eval"
+        )
+        check_dsn = _superuser_eval_dsn(check_cfg, check_db)
+
+        async def _check_only() -> dict[str, Any]:
+            async with await psycopg.AsyncConnection.connect(check_dsn) as conn:
+                return await verify_database_matches_snapshot(
+                    conn,
+                    snapshot_id=snap_id,
+                    snapshots_dir=args.snapshots_dir,
+                )
+
+        verified = asyncio.run(_check_only())
+        print(json.dumps(verified))
+        return 0
+
+    eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
     split_path = args.dataset_dir / f"{args.split}.jsonl"
     dataset_sha = hashlib.sha256(split_path.read_bytes()).hexdigest()
     items = load_jsonl_items(split_path)
@@ -1039,6 +1173,7 @@ def main() -> int:
             version_tag=args.version_tag,
             drop_policy=args.drop_policy,
             snapshot_id=snap_id,
+            snapshots_dir=args.snapshots_dir,
             dataset_name=ds_name,
             dataset_version=ds_ver,
             max_cost_usd=args.max_cost_usd,

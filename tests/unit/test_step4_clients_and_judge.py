@@ -802,14 +802,131 @@ def test_failure_abstentions_do_not_count_as_abstention_or_rbac_passes() -> None
 
 
 @pytest.mark.unit
-def test_correctness_v2_specifies_iso_country_codes() -> None:
+def test_correctness_v3_specifies_iso_country_codes_and_extra_details() -> None:
     from evals.judges.correctness import _CORRECTNESS_SYSTEM, CORRECTNESS_PROMPT_VERSION
 
-    assert CORRECTNESS_PROMPT_VERSION == "correctness_v2"
+    assert CORRECTNESS_PROMPT_VERSION == "correctness_v3"
     assert "ISO country codes" in _CORRECTNESS_SYSTEM
     assert "CA is Canada" in _CORRECTNESS_SYSTEM
     assert "IN is India" in _CORRECTNESS_SYSTEM
     assert "DE is Germany" in _CORRECTNESS_SYSTEM
+    assert (
+        "Extra details that are not in the Expected Claims are not a reason to mark false, "
+        "unless they contradict an Expected Claim."
+    ) in _CORRECTNESS_SYSTEM
+
+
+@pytest.mark.unit
+async def test_verify_database_matches_snapshot_and_report_persists_db_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from evals.run_v03_eval import verify_database_matches_snapshot
+
+    snap_dir = tmp_path / "snapshots"
+    snap_dir.mkdir()
+    (snap_dir / "snap_test.manifest.json").write_text(
+        json.dumps(
+            {
+                "snapshot_id": "snap_test",
+                "source_db": "gdelt_rag_v21",
+                "table_counts": {"documents": 3360, "chunks": 8328},
+                "gdelt_fetch": {"end_date": "2026-12-24"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "evals.run_v03_eval._fetch_corpus_stats_async",
+        AsyncMock(
+            return_value={
+                "database_name": "gdelt_rag_v21",
+                "documents": 3360,
+                "chunks": 8328,
+                "latest_event_date": "2026-12-24",
+            }
+        ),
+    )
+    ok = await verify_database_matches_snapshot(
+        object(),  # type: ignore[arg-type]
+        snapshot_id="snap_test",
+        snapshots_dir=snap_dir,
+    )
+    assert ok["verified"] is True
+    assert ok["database_name"] == "gdelt_rag_v21"
+    assert ok["documents"] == 3360
+    assert ok["latest_event_date"] == "2026-12-24"
+
+    for bad_stats, match_msg in [
+        (
+            {
+                "database_name": "gdelt_rag_v2",
+                "documents": 3360,
+                "chunks": 8328,
+                "latest_event_date": "2026-12-24",
+            },
+            "database_name",
+        ),
+        (
+            {
+                "database_name": "gdelt_rag_v21",
+                "documents": 51857,
+                "chunks": 8328,
+                "latest_event_date": "2026-12-24",
+            },
+            "documents",
+        ),
+        (
+            {
+                "database_name": "gdelt_rag_v21",
+                "documents": 3360,
+                "chunks": 8328,
+                "latest_event_date": "2026-12-13",
+            },
+            "latest_event_date",
+        ),
+    ]:
+        monkeypatch.setattr(
+            "evals.run_v03_eval._fetch_corpus_stats_async",
+            AsyncMock(return_value=bad_stats),
+        )
+        with pytest.raises(RuntimeError, match=match_msg):
+            await verify_database_matches_snapshot(
+                object(),  # type: ignore[arg-type]
+                snapshot_id="snap_test",
+                snapshots_dir=snap_dir,
+            )
+
+    rec = PerQueryRecord(
+        qid="q1",
+        split="dev",
+        category="doc_fact",
+        expected_behavior="answer",
+        auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+        question="Q?",
+        abstained=False,
+        answer_text="A",
+        generation_usage=LLMUsage(model="gemini-3.5-flash-lite", input_tokens=10, output_tokens=5),
+    )
+    rep = _compute_report(
+        run_id="r1",
+        pipeline_version="v2.6",
+        split="dev",
+        snapshot_id="snap_test",
+        dataset_sha="abc",
+        corpus_stats=ok,
+        settings=Settings(_env_file=None),
+        llm_model="gemini-3.5-flash-lite",
+        judge_model="gemini-3.1-flash-lite",
+        tpr_tnr=None,
+        records=[rec],
+        per_query_rel_path="evals/results/per_query/r1.jsonl",
+    )
+    assert rep.corpus["database_name"] == "gdelt_rag_v21"
+    assert rep.corpus["latest_event_date"] == "2026-12-24"
 
 
 @pytest.mark.unit

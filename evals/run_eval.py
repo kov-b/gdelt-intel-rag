@@ -121,7 +121,7 @@ def _compute_report(
     dataset_name: str = "golden",
     dataset_version: str = "1.0.0",
     dataset_sha: str,
-    corpus_stats: dict[str, int],
+    corpus_stats: dict[str, Any],
     settings: Settings,
     llm_model: str,
     judge_model: str,
