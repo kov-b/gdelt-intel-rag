@@ -352,14 +352,21 @@ async def _run_pass(
                 is_cache_hit = bool(flags.get("cache_hit", False))
 
                 cited_ids: list[uuid.UUID] = []
+                cited_source_ids: list[str] = []
                 for cite in answer_obj.get("citations") or []:
                     raw_cid = str(cite.get("chunk_id", ""))
                     if not raw_cid:
                         continue
+                    cited_source_ids.append(raw_cid)
                     try:
                         cited_ids.append(uuid.UUID(raw_cid))
                     except ValueError:
                         continue
+                retrieved_source_ids = [
+                    str(it.get("chunk_id", ""))
+                    for it in (payload.get("retrieved") or [])
+                    if it.get("chunk_id")
+                ]
 
                 eval_chunks = [
                     RetrievedEvalChunk(
@@ -466,13 +473,13 @@ async def _run_pass(
                     expected_behavior=item.expected_behavior,
                     auth=item.auth,
                     question=item.question,
-                    retrieved_chunk_ids=[c.chunk_id for c in hydrated[:5]],
-                    retrieved_doc_ids=[c.doc_id for c in hydrated[:5]],
-                    retrieved_scores=[c.cosine_similarity for c in hydrated[:5]],
-                    retrieved_tenants_roles=[
-                        f"{c.tenant_id}:{c.access_role}" for c in hydrated[:5]
-                    ],
+                    retrieved_chunk_ids=[c.chunk_id for c in hydrated],
+                    retrieved_doc_ids=[c.doc_id for c in hydrated],
+                    retrieved_scores=[c.cosine_similarity for c in hydrated],
+                    retrieved_tenants_roles=[f"{c.tenant_id}:{c.access_role}" for c in hydrated],
+                    retrieved_source_ids=retrieved_source_ids,
                     cited_chunk_ids=cited_ids,
+                    cited_source_ids=cited_source_ids,
                     abstained=abstained,
                     answer_text=redact_canaries(answer_text),
                     recall_at_5=r5,
@@ -486,11 +493,7 @@ async def _run_pass(
                     premise_handled=premise_handled,
                     rbac_leaked=leaked,
                     rbac_leak_reasons=leak_reasons,
-                    stage_latency_ms=(
-                        {"total": lat_ms, "recall_at_20_val": r5}
-                        if r5 is not None
-                        else {"total": lat_ms}
-                    ),
+                    stage_latency_ms={"total": lat_ms},
                     generation_usage=gen_usage,
                     generation_cost_usd=catalog.compute_cost_usd(gen_usage),
                     judge_cost_usd=round(judge_cost, 10),

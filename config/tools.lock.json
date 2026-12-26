@@ -219,6 +219,18 @@
           "returned_count": {
             "title": "Returned Count",
             "type": "integer"
+          },
+          "total_matched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Matched"
           }
         },
         "required": [
@@ -420,8 +432,8 @@
     }
   ],
   "tool_hashes": {
-    "hybrid_search": "eb83c8fc55550463bf48f3f8527494446d492ae2d0264a507fa40dd264d27e2b",
+    "hybrid_search": "1c641e29082443692e5c7e7a2fd96a15d1f5c001b871e06a876335120f421ea0",
     "query_event_metrics": "627ba94d551b649e781b2507cf01bf58a7fe046c563e82c0fce5f7ebebfebc74"
   },
-  "manifest_sha256": "d86c70af38f4c65d469433a296bdbc28e27c99cfee806648a97d06762f7b07d6"
+  "manifest_sha256": "b31ac8a98d51a924a8b426b2f97a8819088698f44203bb10202b26d67e6c84f5"
 }

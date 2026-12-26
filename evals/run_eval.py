@@ -115,7 +115,9 @@ def _compute_report(
 
     r5_vals = [r.recall_at_5 or 0.0 for r in ret_recs]
     r20_vals: list[float] = [
-        float(r.stage_latency_ms.get("recall_at_20_val", r.recall_at_5 or 0.0)) for r in ret_recs
+        float(r.stage_latency_ms["recall_at_20_val"])
+        for r in ret_recs
+        if "recall_at_20_val" in r.stage_latency_ms
     ]
     hit5_vals = [r.hit_at_5 or 0.0 for r in ret_recs]
     mrr10_vals = [r.mrr_at_10 or 0.0 for r in ret_recs]
@@ -271,7 +273,7 @@ def _compute_report(
 
     summary = EvalMetricsSummary(
         recall_at_5=round(sum(r5_vals) / max(1, len(r5_vals)), 6),
-        recall_at_20=round(sum(r20_vals) / max(1, len(r20_vals)), 6),
+        recall_at_20=(round(sum(r20_vals) / len(r20_vals), 6) if r20_vals else None),
         hit_at_5=round(sum(hit5_vals) / max(1, len(hit5_vals)), 6),
         mrr_at_10=round(sum(mrr10_vals) / max(1, len(mrr10_vals)), 6),
         ndcg_at_10=round(sum(ndcg10_vals) / max(1, len(ndcg10_vals)), 6),

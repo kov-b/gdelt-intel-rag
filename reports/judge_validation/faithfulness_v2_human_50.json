@@ -1,16 +1,16 @@
 {
   "schema_version": "2.0",
-  "kind": "judge_validation_human_50",
-  "human_evidence": true,
-  "label_source": "human:kov",
+  "kind": "judge_check_ai_key_50",
+  "human_evidence": false,
+  "label_source": "ai:kov",
   "label_sources": [
-    "human:kov"
+    "ai:kov"
   ],
   "judge_model": "gemini-3.1-flash-lite",
-  "review_protocol": "50-row stratified in_kappa_subset reviewed blind by 3 humans and merged into a final human consensus list (human:kov). Separate pre-consensus per-rater lists were not retained, so inter-annotator Cohen's kappa is null.",
+  "review_protocol": "50-row stratified in_kappa_subset labelled with an AI-assisted answer key (ai:kov); not a blind 3-reviewer human consensus and not human evidence. No human labels or inter-annotator Cohen's kappa exist yet.",
   "kappa": null,
   "inputs": {
-    "human_labels": "evals/labels/faithfulness_v2_human_50.jsonl",
+    "reference_labels": "evals/labels/faithfulness_v2_human_50.jsonl",
     "per_query_dev": "evals/results/judge_calibration/v0.2c_tuned_rag_no_abstain_dev__2026-12-22T10-57-06Z.per_query.jsonl",
     "claude_labels": "evals/labels/faithfulness_v2_dev_150.jsonl"
   },
@@ -92,7 +92,7 @@
       0.624465
     ]
   },
-  "human_vs_claude_50": {
+  "ai_key_vs_claude_50": {
     "n": 50,
     "tp": 44,
     "fn": 0,
@@ -128,25 +128,25 @@
         "label_id": "lbl_v2_036",
         "qid": "dev_falseprem_005",
         "split_half": "held_out",
-        "human_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
+        "key_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
       },
       {
         "label_id": "lbl_v2_046",
         "qid": "dev_timeline_003",
         "split_half": "held_out",
-        "human_reason": "calls code 16 INVESTIGATE/EXPLAIN/OTHER, which isn't in the source"
+        "key_reason": "calls code 16 INVESTIGATE/EXPLAIN/OTHER, which isn't in the source"
       },
       {
         "label_id": "lbl_v2_055",
         "qid": "dev_falseprem_009",
         "split_half": "held_out",
-        "human_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
+        "key_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
       },
       {
         "label_id": "lbl_v2_105",
         "qid": "dev_falseprem_008",
         "split_half": "held_out",
-        "human_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
+        "key_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
       }
     ],
     "judge_false_alarm_rows": [
@@ -177,21 +177,21 @@
         "label_id": "lbl_v2_036",
         "qid": "dev_falseprem_005",
         "split_half": "held_out",
-        "human_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
+        "key_reason": "says docs only cover Tokyo JGB pool, but there's a Warsaw CEE doc in there too"
       },
       {
         "label_id": "lbl_v2_055",
         "qid": "dev_falseprem_009",
         "split_half": "held_out",
-        "human_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
+        "key_reason": "says docs only talk about Jurong in Singapore, but 4 of the 5 docs are about Antwerp, Suez, and Rotterdam"
       },
       {
         "label_id": "lbl_v2_105",
         "qid": "dev_falseprem_008",
         "split_half": "held_out",
-        "human_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
+        "key_reason": "says docs only discuss Tokyo JGB pool, misses the two Warsaw CEE docs in the context"
       }
     ]
   },
-  "caveat": "Covers the 50-row stratified calibration subset (n=6 human-unfaithful rows, wide TNR CI); calibration disabled abstention (DEV-008); remaining 100 DEV rows, separate-rater kappa, and 100 open-coded error-analysis traces remain open."
+  "caveat": "Non-human AI-assisted answer key (label_source='ai:kov', human_evidence=false) on the 50-row stratified calibration subset (n=6 unfaithful rows, wide TNR CI); calibration disabled abstention (DEV-008); independent human labels, inter-rater kappa, and 100 open-coded error-analysis traces remain open."
 }

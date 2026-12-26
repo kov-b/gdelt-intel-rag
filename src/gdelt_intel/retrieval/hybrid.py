@@ -16,7 +16,7 @@ from gdelt_intel.ingestion.embedder import EmbedderProtocol
 from gdelt_intel.retrieval.dense import RetrievedChunk, dense_retrieve
 from gdelt_intel.retrieval.query_parser import QueryFilters, parse_query_filters
 from gdelt_intel.retrieval.sparse import (
-    chronological_event_retrieve,
+    chronological_event_retrieve_with_total,
     exact_id_retrieve,
     extract_exact_identifiers,
     fts_retrieve,
@@ -115,7 +115,7 @@ async def hybrid_retrieve(
         and list(source_types) == ["gdelt_event"]
     ):
         t_c0 = time.perf_counter()
-        chrono_hits = await chronological_event_retrieve(
+        chrono_hits, chrono_total = await chronological_event_retrieve_with_total(
             conn,
             auth_ctx=auth_ctx,
             filters=active_filters,
@@ -129,6 +129,7 @@ async def hybrid_retrieve(
                 "fts": 0.0,
                 "rrf": 0.0,
                 "chrono_event": chrono_ms,
+                "chrono_total_matched": float(chrono_total),
             }
 
     embed_input = f"{query_prefix}{query}" if query_prefix else query

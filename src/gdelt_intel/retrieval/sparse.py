@@ -243,7 +243,8 @@ _CHRONO_EVENT_SQL = """
         c.event_date,
         c.country_iso2,
         d.untrusted_text,
-        d.is_adversarial
+        d.is_adversarial,
+        COUNT(*) OVER()::int AS total_matched
     FROM chunks c
     JOIN documents d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
     WHERE c.deleted_at IS NULL
@@ -266,18 +267,18 @@ _CHRONO_EVENT_SQL = """
 """
 
 
-async def chronological_event_retrieve(
+async def chronological_event_retrieve_with_total(
     conn: psycopg.AsyncConnection[Any],
     *,
     auth_ctx: RequestAuthContext,
     filters: QueryFilters,
     top_k: int = 20,
-) -> list[RetrievedChunk]:
-    """Retrieve ACL-authorized GDELT event cards for a CAMEO root_code in chronological order."""
+) -> tuple[list[RetrievedChunk], int]:
+    """Retrieve ACL-authorized GDELT event cards chronologically alongside exact match count."""
     if top_k <= 0:
         raise ValueError("top_k must be >= 1")
     if not filters.root_code:
-        return []
+        return [], 0
     roles = list(allowed_roles(auth_ctx.role))
     countries = [c.strip().upper() for c in filters.countries] if filters.countries else None
     params: tuple[Any, ...] = (
@@ -298,7 +299,10 @@ async def chronological_event_retrieve(
             rows = await cur.fetchall()
 
     out: list[RetrievedChunk] = []
+    total_matched = len(rows)
     for row in rows:
+        if len(row) > 14 and row[14] is not None:
+            total_matched = max(total_matched, int(row[14]))
         out.append(
             RetrievedChunk(
                 chunk_id=row[0],
@@ -319,7 +323,24 @@ async def chronological_event_retrieve(
                 is_adversarial=bool(row[13]),
             )
         )
-    return out
+    return out, total_matched
+
+
+async def chronological_event_retrieve(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    auth_ctx: RequestAuthContext,
+    filters: QueryFilters,
+    top_k: int = 20,
+) -> list[RetrievedChunk]:
+    """Retrieve ACL-authorized GDELT event cards for a CAMEO root_code in chronological order."""
+    hits, _ = await chronological_event_retrieve_with_total(
+        conn,
+        auth_ctx=auth_ctx,
+        filters=filters,
+        top_k=top_k,
+    )
+    return hits
 
 
 _FTS_SQL_TEMPLATE = """

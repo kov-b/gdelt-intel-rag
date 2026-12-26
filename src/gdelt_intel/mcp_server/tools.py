@@ -102,6 +102,7 @@ class HybridSearchOutput(BaseModel):
 
     items: list[HybridSearchItem]
     returned_count: int
+    total_matched: int | None = None
 
 
 class QueryEventMetricsInput(BaseModel):
@@ -306,7 +307,7 @@ async def execute_hybrid_search(
         # MCP returns RRF-fused candidates sorted by relevance without cross-encoder reranking.
         del reranker
         candidate_k = max(params.top_k, 20)
-        fused, _ = await hybrid_retrieve(
+        fused, stage_timings = await hybrid_retrieve(
             conn,
             query=params.query,
             embedder=embedder,
@@ -324,6 +325,8 @@ async def execute_hybrid_search(
         )
 
         ordered = fused
+        raw_total_matched = stage_timings.get("chrono_total_matched")
+        total_matched = int(raw_total_matched) if raw_total_matched is not None else None
         span.set_attribute("gdelt.returned_count", min(len(ordered), params.top_k))
 
     items: list[HybridSearchItem] = []
@@ -347,7 +350,7 @@ async def execute_hybrid_search(
                 snippet=chunk.text[:_SNIPPET_MAX_CHARS],
             )
         )
-    out = HybridSearchOutput(items=items, returned_count=len(items))
+    out = HybridSearchOutput(items=items, returned_count=len(items), total_matched=total_matched)
     return out.model_dump(mode="json")
 
 

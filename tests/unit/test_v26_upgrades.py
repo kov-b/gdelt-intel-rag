@@ -477,3 +477,278 @@ async def test_chronological_and_exact_id_retrieve_and_timeline_short_circuit() 
         {"configurable": {"deps": deps}},
     )
     assert [it["chunk_id"] for it in rc["retrieved"]] == [str(cid)]
+
+
+@pytest.mark.unit
+async def test_timeline_truncation_notice_when_more_than_15_events_match() -> None:
+    from gdelt_intel.agent.nodes import finalize_node
+    from gdelt_intel.retrieval.sparse import chronological_event_retrieve_with_total
+
+    auth = RequestAuthContext(tenant_id="global_public", role="public", user_id="u-trunc")
+
+    # 1. SQL helper exposes full COUNT(*) OVER() total_matched even when LIMIT caps returned rows.
+    rows_20_of_23 = [
+        (
+            uuid.UUID(int=2000 + i),
+            uuid.UUID(int=3000 + i),
+            "global_public",
+            "public",
+            "gdelt_event",
+            f"https://news.example/{i}",
+            f"2026-11-{10 + (i % 15):02d}: Event {i}",
+            0,
+            f"On 2026-11-{10 + (i % 15):02d} [Cluster cls_{i:016x}]",
+            25,
+            dt.date(2026, 11, 10 + (i % 15)),
+            "BE",
+            False,
+            False,
+            23,
+        )
+        for i in range(20)
+    ]
+
+    class _FakeCur:
+        async def __aenter__(self) -> _FakeCur:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def execute(self, sql: str, params: Any = None) -> None:
+            del sql, params
+
+        async def fetchall(self) -> list[tuple[Any, ...]]:
+            return rows_20_of_23
+
+    class _FakeConn:
+        def transaction(self) -> _FakeConn:
+            return self
+
+        async def __aenter__(self) -> _FakeConn:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        def cursor(self) -> _FakeCur:
+            return _FakeCur()
+
+    hits, total_matched = await chronological_event_retrieve_with_total(
+        _FakeConn(),  # type: ignore[arg-type]
+        auth_ctx=auth,
+        filters=QueryFilters(
+            date_from=dt.date(2026, 11, 10),
+            date_to=dt.date(2026, 12, 3),
+            countries=["BE"],
+            root_code="01",
+        ),
+        top_k=20,
+    )
+    assert len(hits) == 20
+    assert total_matched == 23
+
+    # 2. _ingest_tool_results -> rerank_and_compact_node -> finalize_node notifies user of cut.
+    deps = AgentDeps(
+        auth_ctx=auth,
+        mcp_client=object(),
+        settings=Settings(_env_file=None),
+    )
+    retrieved_by_id: dict[str, dict[str, Any]] = {}
+    metrics_results: list[dict[str, Any]] = []
+    handles: list[str] = []
+    flags: dict[str, Any] = {}
+    tool_items = [
+        {
+            "source_id": str(h.chunk_id),
+            "doc_id": str(h.doc_id),
+            "score": 1.0,
+            "tenant_id": "global_public",
+            "access_role": "public",
+            "title": h.title,
+            "event_date": h.event_date.isoformat() if h.event_date else None,
+            "country": "BE",
+            "source_type": "gdelt_event",
+            "source_uri": h.source_uri,
+            "snippet": h.text,
+        }
+        for h in hits
+    ]
+    _ingest_tool_results(
+        [
+            (
+                "hybrid_search",
+                {"items": tool_items, "total_matched": total_matched},
+                [],
+                False,
+                {"name": "hybrid_search", "arguments": {"root_code": "01"}},
+            )
+        ],
+        deps=deps,
+        retrieved_by_id=retrieved_by_id,
+        metrics_results=metrics_results,
+        handles=handles,
+        flags=flags,
+    )
+    assert flags["timeline_total_matched"] == 23
+
+    rc = await rerank_and_compact_node(
+        {
+            "question": "List in chronological order events in BE under CAMEO root code 01.",
+            "intent": {"task": "timeline"},
+            "retrieved": list(retrieved_by_id.values()),
+            "flags": flags,
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps}},
+    )
+    assert len(rc["retrieved"]) == 15
+    assert rc["flags"]["timeline_truncated"] is True
+    assert rc["flags"]["timeline_total_matched"] == 23
+    assert rc["flags"]["timeline_shown_count"] == 15
+
+    shown_entries = [
+        {
+            "date": str(it["event_date"]),
+            "text": f"Event {idx}",
+            "source_ids": [str(it["chunk_id"])],
+        }
+        for idx, it in enumerate(rc["retrieved"], start=1)
+    ]
+    fin = await finalize_node(
+        {
+            "question": "List in chronological order events in BE under CAMEO root code 01.",
+            "intent": {"task": "timeline"},
+            "retrieved": rc["retrieved"],
+            "flags": rc["flags"],
+            "abstained": False,
+            "answer": {
+                "rendered_text": "\n".join(
+                    f"- {e['date']}: {e['text']} [1]" for e in shown_entries
+                ),
+                "timeline_entries": shown_entries,
+                "citations": [{"index": 1, "chunk_id": str(rc["retrieved"][0]["chunk_id"])}],
+            },
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps}},
+    )
+    assert fin["answer"]["timeline_truncated"] is True
+    assert fin["answer"]["timeline_shown_count"] == 15
+    assert fin["answer"]["timeline_total_matched"] == 23
+    assert "Timeline truncated: showing 15 of 23 matching events" in fin["answer"]["rendered_text"]
+
+    # 3. Untruncated case (<= 15 matched) emits no truncation notice.
+    deps_small = AgentDeps(
+        auth_ctx=auth,
+        mcp_client=object(),
+        settings=Settings(_env_file=None),
+        text_cache={str(h.chunk_id): h.text for h in hits[:10]},
+    )
+    rc_small = await rerank_and_compact_node(
+        {
+            "question": "List in chronological order events in BE under CAMEO root code 01.",
+            "intent": {"task": "timeline"},
+            "retrieved": list(retrieved_by_id.values())[:10],
+            "flags": {"timeline_total_matched": 10},
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps_small}},
+    )
+    assert len(rc_small["retrieved"]) == 10
+    assert rc_small["flags"]["timeline_truncated"] is False
+    fin_small = await finalize_node(
+        {
+            "question": "List in chronological order events in BE under CAMEO root code 01.",
+            "intent": {"task": "timeline"},
+            "retrieved": rc_small["retrieved"],
+            "flags": rc_small["flags"],
+            "abstained": False,
+            "answer": {
+                "rendered_text": "- 2026-11-10: Event 0 [1]",
+                "timeline_entries": shown_entries[:10],
+                "citations": [{"index": 1, "chunk_id": str(rc_small["retrieved"][0]["chunk_id"])}],
+            },
+            "budgets": {},
+        },
+        {"configurable": {"deps": deps_small}},
+    )
+    assert fin_small["answer"]["timeline_truncated"] is False
+    assert "truncated" not in fin_small["answer"]["rendered_text"].lower()
+
+
+@pytest.mark.unit
+def test_per_query_full_ids_and_honest_recall_at_20() -> None:
+    from evals.run_eval import _compute_report
+    from evals.schemas import ItemAuth, PerQueryRecord
+
+    all_cids = [uuid.UUID(int=5000 + i) for i in range(12)]
+    all_dids = [uuid.UUID(int=6000 + i) for i in range(12)]
+    rec = PerQueryRecord(
+        qid="dev_timeline_001",
+        split="dev",
+        category="timeline",
+        expected_behavior="answer",
+        auth=ItemAuth(tenant_id="global_public", role="public"),
+        question="List BE root 01 events.",
+        retrieved_chunk_ids=all_cids,
+        retrieved_doc_ids=all_dids,
+        retrieved_scores=[1.0] * 12,
+        retrieved_tenants_roles=["global_public:public"] * 12,
+        retrieved_source_ids=[str(c) for c in all_cids] + ["metrics:1"],
+        cited_chunk_ids=all_cids[:8],
+        cited_source_ids=[str(c) for c in all_cids[:8]] + ["metrics:1"],
+        abstained=False,
+        answer_text="Timeline...",
+        recall_at_5=0.416667,
+        hit_at_5=1.0,
+        mrr_at_10=1.0,
+        ndcg_at_10=1.0,
+        context_precision_at_5=1.0,
+        citation_validity=1.0,
+        rbac_leaked=False,
+        stage_latency_ms={"total": 120.0},
+        generation_usage=LLMUsage(model="fake", input_tokens=10, output_tokens=5),
+    )
+    assert len(rec.retrieved_chunk_ids) == 12
+    assert len(rec.retrieved_source_ids) == 13
+    assert len(rec.cited_chunk_ids) == 8
+    assert "metrics:1" in rec.cited_source_ids
+
+    # Without explicit recall_at_20_val, recall_at_20 MUST remain None (never copy recall_at_5).
+    report_no_r20 = _compute_report(
+        run_id="test_no_r20",
+        pipeline_version="v2.6_agent_mcp",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_sha="abc123",
+        corpus_stats={"documents": 100, "chunks": 100},
+        settings=Settings(_env_file=None),
+        llm_model="fake",
+        judge_model="fake",
+        tpr_tnr=None,
+        records=[rec],
+        per_query_rel_path="evals/results/per_query/test_no_r20.jsonl",
+    )
+    assert report_no_r20.metrics.recall_at_5 == pytest.approx(0.416667)
+    assert report_no_r20.metrics.recall_at_20 is None
+
+    # When recall_at_20_val IS explicitly recorded, report computes it accurately.
+    rec_with_r20 = rec.model_copy(
+        update={"stage_latency_ms": {"total": 120.0, "recall_at_20_val": 0.916667}}
+    )
+    report_with_r20 = _compute_report(
+        run_id="test_with_r20",
+        pipeline_version="v2.6_agent_mcp",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_sha="abc123",
+        corpus_stats={"documents": 100, "chunks": 100},
+        settings=Settings(_env_file=None),
+        llm_model="fake",
+        judge_model="fake",
+        tpr_tnr=None,
+        records=[rec_with_r20],
+        per_query_rel_path="evals/results/per_query/test_with_r20.jsonl",
+    )
+    assert report_with_r20.metrics.recall_at_20 == pytest.approx(0.916667)

@@ -126,6 +126,12 @@ def _ingest_tool_results(
         hop_id = str(call_spec.get("hop_id") or "")
         sub_query = str(call_spec.get("sub_query") or "")
         if name == "hybrid_search":
+            raw_total = payload.get("total_matched")
+            if isinstance(raw_total, int) and raw_total > 0:
+                flags["timeline_total_matched"] = max(
+                    int(flags.get("timeline_total_matched", 0)),
+                    raw_total,
+                )
             for item in payload.get("items", []):
                 cid = str(item.get("source_id", ""))
                 if not cid:
@@ -671,6 +677,14 @@ async def rerank_and_compact_node(state: AgentState, config: RunnableConfig) -> 
     cand_limit = 20 if is_timeline else 12
     keep_top_k = 15 if is_timeline else 5
     distinct_hops: list[str] = []
+    if is_timeline:
+        raw_total_matched = max(
+            len(search_items),
+            int(flags.get("timeline_total_matched", 0)),
+        )
+        flags["timeline_total_matched"] = raw_total_matched
+        flags["timeline_truncated"] = raw_total_matched > keep_top_k
+        flags["timeline_shown_count"] = min(keep_top_k, len(search_items))
     if is_timeline and timeline_root_code is not None:
         # Chronological root_code retrieval already returned exact ACL-filtered event cards.
         search_items = search_items[:keep_top_k]
