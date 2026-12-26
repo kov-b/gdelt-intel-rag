@@ -257,20 +257,25 @@ def compare_pair(
             "ci95": [abn_lo, abn_hi],
             "mcnemar_p": abn_p,
         },
-        "matched_retrieval": {
-            "exact_match_count": len(matched_ret_qids),
-            "answerable_n": len(ans_qids),
-            "exact_match_rate": round(len(matched_ret_qids) / max(1, len(ans_qids)), 6),
-            "mean_jaccard": round(sum(jaccards) / max(1, len(jaccards)), 6),
-            "answer_correctness_baseline": round(sum(mr_base) / max(1, len(mr_base)), 6),
-            "answer_correctness_candidate": round(sum(mr_cand) / max(1, len(mr_cand)), 6),
-            "answer_correctness_delta": mr_delta,
-            "answer_correctness_ci95": [mr_lo, mr_hi],
-            "mcnemar_p": mr_p,
-        },
+        "matched_retrieval": (
+            "not available"
+            if is_v25_vs_v26
+            else {
+                "exact_match_count": len(matched_ret_qids),
+                "answerable_n": len(ans_qids),
+                "exact_match_rate": round(len(matched_ret_qids) / max(1, len(ans_qids)), 6),
+                "mean_jaccard": round(sum(jaccards) / max(1, len(jaccards)), 6),
+                "answer_correctness_baseline": round(sum(mr_base) / max(1, len(mr_base)), 6),
+                "answer_correctness_candidate": round(sum(mr_cand) / max(1, len(mr_cand)), 6),
+                "answer_correctness_delta": mr_delta,
+                "answer_correctness_ci95": [mr_lo, mr_hi],
+                "mcnemar_p": mr_p,
+            }
+        ),
         "not_comparable_v25_vs_v26": is_v25_vs_v26,
     }
     if is_v25_vs_v26:
+        out["matched_retrieval_reason"] = "v2.5 (c469acb) does not log retrieved_source_ids"
         out["note"] = (
             "Do not compare faithfulness or citation_validity between v2.5 (c469acb) and v2.6: "
             "c469acb judges top-5 passages with faithfulness_v2."

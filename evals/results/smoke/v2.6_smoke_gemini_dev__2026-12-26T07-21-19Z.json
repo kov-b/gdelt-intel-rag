@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "kind": "eval_run",
-  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T06-44-17Z",
+  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T07-21-19Z",
   "version": "v2.6_smoke_gemini",
-  "git_sha": "d5b2b35",
-  "created_at": "2026-12-26T06:44:17Z",
+  "git_sha": "4032860",
+  "created_at": "2026-12-26T07:21:19Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -117,9 +117,9 @@
     "rbac_leakage_rate": 0.0,
     "rbac_upper_bound_95": 0.95,
     "latency_ms": {
-      "p50": 2822.41,
-      "p95": 5311.86,
-      "p99": 6005.04,
+      "p50": 3241.77,
+      "p95": 5394.67,
+      "p99": 5629.23,
       "by_stage": {
         "embed": {
           "p50": 0.0,
@@ -140,16 +140,16 @@
     },
     "tokens": {
       "input_mean": 2852.0,
-      "output_mean": 348.9,
+      "output_mean": 356.9,
       "thinking_mean": 0.0,
       "cached_input_mean": 0.0,
       "input_total": 28520.0,
-      "output_total": 3489.0,
+      "output_total": 3569.0,
       "thinking_total": 0.0,
       "cached_input_total": 0.0
     },
-    "cost_usd_per_1k_queries": 1.23635,
-    "cost_usd_per_successful_answer": 0.001374,
+    "cost_usd_per_1k_queries": 1.24835,
+    "cost_usd_per_successful_answer": 0.001387,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
     "tool_error_queries": 0,
@@ -297,14 +297,14 @@
     ]
   },
   "paired_vs": null,
-  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T06-44-17Z.jsonl",
+  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T07-21-19Z.jsonl",
   "agent_stats": {
     "mean_rounds": 1.1,
     "trajectory_validity": 1.0,
     "injection_flagged_queries": 0,
     "offload_used_queries": 8,
     "abstain_rerank_threshold": null,
-    "total_cost_usd": 0.018691,
+    "total_cost_usd": 0.018809,
     "stopped_early_cost_cap": false,
     "completed_queries": 10,
     "requested_queries": 10,

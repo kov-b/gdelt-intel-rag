@@ -197,6 +197,8 @@ def test_comparison_report_novel_rbac_matched_retrieval_timeout_slice_and_incomp
     assert exp4a["with_all_rows"]["answerable_n"] == 2
     assert exp4a["without_v25_metrics_timeouts"]["answerable_n"] == 1
     assert exp4a["with_all_rows"]["not_comparable_v25_vs_v26"] is True
+    assert exp4a["with_all_rows"]["matched_retrieval"] == "not available"
+    assert exp4a["without_v25_metrics_timeouts"]["matched_retrieval"] == "not available"
 
     exp4b = rep["experiment_4b_vs_baseline"][0]
     assert exp4b["matched_retrieval"]["exact_match_rate"] == 1.0
