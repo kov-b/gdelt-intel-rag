@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "kind": "eval_run",
-  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T05-27-32Z",
-  "version": "v2.6_smoke_gemini",
-  "git_sha": "0456888",
-  "created_at": "2026-12-26T05:27:32Z",
+  "run_id": "v2.6_smoke_terra_dev__2026-12-26T06-04-11Z",
+  "version": "v2.6_smoke_terra",
+  "git_sha": "d659e9a",
+  "created_at": "2026-12-26T06:04:11Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -18,14 +18,14 @@
     "chunks": 50997
   },
   "trace_level": "L1-generated",
-  "config_hash": "663883abf7e1e0caa95fc6fc87b34df777c299bc74b2ce42ab58a8b5b87e86b6",
+  "config_hash": "c0df14bfd420fad583de72ba07cc46106b9100d25059e39b464ea493177ff85b",
   "config_summary": {
     "embedding_model": "BAAI/bge-small-en-v1.5",
     "embedding_dim": 384,
     "reranker_enabled": true,
     "reranker_model": "Xenova/ms-marco-MiniLM-L-12-v2",
-    "llm_provider": "vertex",
-    "llm_model": "gemini-3.5-flash-lite",
+    "llm_provider": "openai",
+    "llm_model": "gpt-6.1-terra",
     "llm_temperature": 0.0,
     "self_hosted_model": "",
     "self_hosted_constrained_decoding": true,
@@ -65,8 +65,8 @@
       "mode": "dense_hnsw"
     },
     "models": {
-      "provider": "vertex",
-      "llm_model": "gemini-3.5-flash-lite",
+      "provider": "openai",
+      "llm_model": "gpt-6.1-terra",
       "judge_provider": "vertex",
       "judge_model": "gemini-3.1-flash-lite",
       "judge_prompts": {
@@ -88,7 +88,7 @@
   "environment": {
     "python": "3.12.4",
     "platform": "darwin",
-    "llm_model": "gemini-3.5-flash-lite",
+    "llm_model": "gpt-6.1-terra",
     "judge_model": "gemini-3.1-flash-lite"
   },
   "metrics": {
@@ -102,11 +102,11 @@
     "faithfulness_corrected": null,
     "unsupported_claim_rate": 0.0,
     "citation_validity": 1.0,
-    "answer_correctness": 1.0,
+    "answer_correctness": 0.857143,
     "abstention_accuracy": 1.0,
     "false_abstention_rate": 0.0,
     "coverage": 1.0,
-    "selective_accuracy": 1.0,
+    "selective_accuracy": 0.857143,
     "abstention_by_reason": {
       "llm_declined": 3
     },
@@ -115,9 +115,9 @@
     "rbac_leakage_rate": 0.0,
     "rbac_upper_bound_95": 0.95,
     "latency_ms": {
-      "p50": 3160.78,
-      "p95": 5325.4,
-      "p99": 5624.4,
+      "p50": 5798.18,
+      "p95": 10656.05,
+      "p99": 12325.39,
       "by_stage": {
         "embed": {
           "p50": 0.0,
@@ -137,17 +137,17 @@
       }
     },
     "tokens": {
-      "input_mean": 2852.0,
-      "output_mean": 351.5,
-      "thinking_mean": 0.0,
+      "input_mean": 2384.7,
+      "output_mean": 283.1,
+      "thinking_mean": 34.4,
       "cached_input_mean": 0.0,
-      "input_total": 28520.0,
-      "output_total": 3515.0,
-      "thinking_total": 0.0,
+      "input_total": 23847.0,
+      "output_total": 2831.0,
+      "thinking_total": 344.0,
       "cached_input_total": 0.0
     },
-    "cost_usd_per_1k_queries": 1.24025,
-    "cost_usd_per_successful_answer": 0.001378,
+    "cost_usd_per_1k_queries": 3.8002,
+    "cost_usd_per_successful_answer": 0.00475,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
     "tool_error_queries": 0,
@@ -231,7 +231,7 @@
       "ndcg_at_10": 1.0,
       "per_hop_recall_at_5": 1.0,
       "per_hop_recall_at_10": 1.0,
-      "answer_correctness": 1.0,
+      "answer_correctness": 0.0,
       "faithfulness_observed": 1.0
     },
     "temporal_country": {
@@ -282,7 +282,7 @@
       1.0
     ],
     "answer_correctness": [
-      1.0,
+      0.571429,
       1.0
     ],
     "faithfulness_observed": [
@@ -295,14 +295,14 @@
     ]
   },
   "paired_vs": null,
-  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T05-27-32Z.jsonl",
+  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_terra_dev__2026-12-26T06-04-11Z.jsonl",
   "agent_stats": {
     "mean_rounds": 1.1,
     "trajectory_validity": 1.0,
     "injection_flagged_queries": 0,
     "offload_used_queries": 8,
     "abstain_rerank_threshold": null,
-    "total_cost_usd": 0.01879,
+    "total_cost_usd": 0.044205,
     "stopped_early_cost_cap": false,
     "completed_queries": 10,
     "requested_queries": 10,

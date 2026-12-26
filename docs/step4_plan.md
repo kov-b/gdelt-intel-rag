@@ -8,10 +8,10 @@
 
 | Role | Git Commit | Scope |
 | --- | --- | --- |
-| **Frozen `v2.6` code commit** | **`0456888`** (`0456888ddc156876991ac17ceff12222c8b8c2f2`) | Final `v2.6` harness plus Step 4 pre-flight fixes (OpenAI `gpt-6.2-sol`/`gpt-6.1-terra` reasoning client & strict JSON schema normalizer, Anthropic thinking client omitting `temperature` with `output_config.effort` + `output_config.format` `json_schema` + `schema_enforcement_failed` + `usage.output_tokens_details.thinking_tokens`, isolated `vertex/gemini-3.1-flash-lite` judge startup guard, Pass 1 `--max-cost-usd` enforcement saving partial results, `correctness_v2` ISO country codes, `abstain_reason`-only `is_failure_abstention`, explicit timeout env/CLI flags saved in `report.config["timeouts"]`, real per-query token accounting). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `0456888`. |
-| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, with matching timeout/judge env vars (Section 3), then scored under the identical `0456888` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines, `correctness_v2` on `vertex/gemini-3.1-flash-lite`, and `is_failure_abstention`). |
+| **Frozen `v2.6` code commit** | **`d659e9a`** (`d659e9a040d7adef6e2ef4251153d8979ae4c6a7`) | Final `v2.6` harness plus Step 4 pre-flight fixes (OpenAI `gpt-6.2-sol`/`gpt-6.1-terra` reasoning client, strict JSON schema normalizer, and `_resolve_chat_completions_url` avoiding duplicate `/v1/v1/chat/completions`, Anthropic thinking client omitting `temperature` with `output_config.effort` + `output_config.format` `json_schema` + `schema_enforcement_failed` + `usage.output_tokens_details.thinking_tokens`, isolated `vertex/gemini-3.1-flash-lite` judge startup guard, Pass 1 `--max-cost-usd` enforcement saving partial results, `correctness_v2` ISO country codes, `abstain_reason`-only `is_failure_abstention`, explicit timeout env/CLI flags saved in `report.config["timeouts"]`, real per-query token accounting). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `d659e9a`. |
+| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, with matching timeout/judge env vars (Section 3), then scored under the identical `d659e9a` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines, `correctness_v2` on `vertex/gemini-3.1-flash-lite`, and `is_failure_abstention`). |
 
-- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff 0456888 -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
+- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff d659e9a -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
 
 ---
 
@@ -34,12 +34,12 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 | # | System Tag | Harness Commit | Provider | Exact Model ID | Funding Source |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `v2.5_gemini` | `c469acb` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 2 | `v2.6_gemini` | `0456888` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 3 | `v2.6_claude_haiku` | `0456888` | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
-| 4 | `v2.6_claude_sonnet` | `0456888` | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
-| 5 | `v2.6_gpt61_terra` | `0456888` | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
-| 6 | `v2.6_gpt62_sol` | `0456888` | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
-| 7 | `v2.6_qwen3_8b_fp8` | `0456888` | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
+| 2 | `v2.6_gemini` | `d659e9a` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
+| 3 | `v2.6_claude_haiku` | `d659e9a` | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
+| 4 | `v2.6_claude_sonnet` | `d659e9a` | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
+| 5 | `v2.6_gpt61_terra` | `d659e9a` | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
+| 6 | `v2.6_gpt62_sol` | `d659e9a` | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
+| 7 | `v2.6_qwen3_8b_fp8` | `d659e9a` | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
 
 - **Judge caveat:** `gemini-3.1-flash-lite` scores non-timeline `correctness_v2` and `faithfulness_v3` across all 7 runs. Because Gemini judges Gemini alongside Claude, GPT, and Qwen, self-family judge bias is a known caveat for LLM-judged non-timeline rows; deterministic metrics (`timeline` correctness, `recall@5`, `hit@5`, `abstention_accuracy`, `citation_validity`, and `rbac_leak_count`) have zero judge bias. `faithfulness_observed` will be reported as raw/unadjusted (`faithfulness_corrected: null`) until independent human `Z6-eval` labels exist.
 
@@ -63,7 +63,7 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 ## 5. Paired Statistical Tests
 
 - **Primary pre-registered comparison (Experiment 4A — Harness Upgrade):**
-  - `v2.6_gemini` (`0456888`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
+  - `v2.6_gemini` (`d659e9a`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
   - Tests: paired bootstrap `95%` CI (`B = 10,000`, seed `42`) + exact two-sided McNemar test on `answer_correctness` (main metric) and on `recall@5` / `hit@5` (excl. `metrics`).
   - **Decision rule:** Claim an improvement **only** if the paired `95%` CI strictly excludes `0` (`lo > 0` for higher-is-better; `hi < 0` for `false_abstention_rate`).
 - **Secondary exploratory comparisons (Experiment 4B — Cross-Model on Frozen `v2.6`):**
@@ -87,50 +87,55 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 
 ## 7. Do All Models Receive the Same Retrieved Passages?
 
-- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `0456888` for Systems #2–#7).**
+- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `d659e9a` for Systems #2–#7).**
   - **Why:** In `v2.6`, retrieval is largely deterministic on exact-ID queries and structured `root_code` timelines, but `parse_intent_node` still invokes each model to emit `Intent` (task routing, rewrite, and filters) before calling MCP tools. Running end-to-end measures true agentic system performance (including structured intent/tool calling) without writing post-freeze harness-bypass code.
-  - **How we isolate retrieval vs synthesis differences:** Because `0456888` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
+  - **How we isolate retrieval vs synthesis differences:** Because `d659e9a` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
     1. Full end-to-end scores across all `n = 175` queries (and `n = 164` novel-only),
     2. Exact **inter-model retrieved-set match rate & mean Jaccard overlap** across `v2.6` systems, and
     3. A **$0 matched-retrieval subset breakdown** restricted to queries where the compared models received the exact same `retrieved_source_ids` set (separating grounding/synthesis gaps from intent-routing differences).
 
 ---
 
-## 8. Cost Estimate (Grounded in Real Measured `0d44166` DEV Token Usage)
+## 8. Cost Estimate (Grounded in Real 10-Question Smoke Token Usage)
 
-Baseline **real measured** token volume captured on frozen commit `0d44166` (`evals/results/v2.6_agent_mcp_dev__2026-12-26T02-06-12Z.json`, `n = 150`, no 85/15 approximation):
-- **Generation totals & averages (`n = 150`):** `2,898.02` input tokens/query (`434,703` total), `324.02` output tokens/query (`48,603` total), `0.0` thinking tokens/query, `29.69` cached input tokens/query (`4,453` total). Real cost: **`$1.210535 / 1K` queries** (`$0.1816` generation + `$0.0999` judge = **`$0.2815` total** on `n = 150`; compare pre-fix 85/15 estimate `$1.411657 / 1K` / `$0.3115`, which overestimated output tokens by `+49.5%`).
-- **Scaled to `golden_v2.1.0` (`n = 175`, zero prompt-cache discount assumed):** `~0.507M` input tokens and `~0.057M` output tokens expected for non-thinking Gemini. For `effort="low"` thinking models (`claude-haiku-5-5`, `claude-sonnet-5-6`, `gpt-6.1-terra`, `gpt-6.2-sol`), the table below applies a **`2×` expected / `3×` cap output-token allowance** until their 10-question live smoke tests measure real thinking-token counts.
-- **Judge pass (`vertex/gemini-3.1-flash-lite`, `\$0.25/M` in, `\$1.50/M` out):** Timelines (`15` items) cost `\$0.00` in code; remaining `~125` correctness + `~140` faithfulness calls measured `~\$0.10` on `n = 150` -> **`~\$0.12` GCP credit per run** (`\$0.15` upper bound on `n = 175`).
+Each model's `n = 175` projection below is scaled directly from its **real measured 10-question `DEV` smoke run** (Section 9, no 85/15 approximation), using **0% prompt-cache discount** for the conservative expected generation cost (measured-cache figures for Anthropic are shown in parentheses for reference):
+- **Gemini reference (`n = 150` full DEV on `0d44166`):** `evals/results/v2.6_agent_mcp_dev__2026-12-26T02-06-12Z.json` measured `2,898.02` in / `324.02` out / `0.0` thinking / `29.69` cached tokens/query (`$0.1816` gen + `$0.0999` judge = `$0.2815` total, `$1.210535 / 1K` gen queries). The `d659e9a` 10-question smoke closely matches (`2,852.0` in / `362.0` out / `0.0` thinking).
+- **Anthropic vs OpenAI token profile (measured on `d659e9a` / `c9619ac`):** Both Anthropic models report `~5,771–5,799` total input tokens/query (`~2,223–2,357` cached read/write tokens included in `input_tokens`) and `568–704` output tokens/query (`98–125` thinking tokens). Both OpenAI models report `~2,385–2,472` input tokens/query (`0` cached) and `283–289` output tokens/query (`0–34` reasoning tokens).
+- **Judge pass (`vertex/gemini-3.1-flash-lite`, `$0.25/M` in, `$1.50/M` out):** Measured `$0.0062–$0.0070` per 10 smoke questions -> **`$0.11–$0.12` GCP credit per 175-question run** (`$0.15` upper bound).
 
-| # | System | API Rates (In / Out per 1M) | Gen Cost (Expected / Cap) | Judge Cost (GCP Credit) | Total Cash | Total GCP Credit |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | `v2.5_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.21` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
-| 2 | `v2.6_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.21` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
-| 3 | `v2.6_claude_haiku` (`claude-haiku-5-5`) | `$0.10` / `$0.50` | `$0.11` / `$0.20` *(cash)* | `$0.12` / `$0.15` | `$0.11` / `$0.20` | `$0.12` / `$0.15` |
-| 4 | `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | `$2.00` / `$10.00` | `$2.15` / `$3.00` *(cash)* | `$0.12` / `$0.15` | `$2.15` / `$3.00` | `$0.12` / `$0.15` |
-| 5 | `v2.6_gpt61_terra` (`gpt-6.1-terra`) | `$1.00` / `$5.00` | `$1.07` / `$1.55` *(cash)* | `$0.12` / `$0.15` | `$1.07` / `$1.55` | `$0.12` / `$0.15` |
-| 6 | `v2.6_gpt62_sol` (`gpt-6.2-sol`) | `$2.00` / `$10.00` | `$2.15` / `$3.00` *(cash)* | `$0.12` / `$0.15` | `$2.15` / `$3.00` | `$0.12` / `$0.15` |
-| 7 | `v2.6_qwen3_8b_fp8` (`1× L4`, `~30–45 min`) | `$0.80/hr` VM *(credit)* | `$0.60` / `$1.00` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.72` / `$1.15` |
-| **Total** | **All 7 runs** | — | — | **`$0.84` / `$1.05`** | **`$5.48` expected (`$7.75` ceiling)** | **`$1.86` expected (`$2.65` ceiling)** |
+| # | System | API Rates (In / Out per 1M) | Measured Mean Tokens (In / Out / Think / Cached) | Gen Cost (`n=175`, No-Cache / Cap) | Judge Cost (GCP Credit) | Total Cash | Total GCP Credit |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | `v2.5_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `2,852.0` / `362.0` / `0.0` / `0.0` *(proxy)* | `$0.22` / `$0.30` *(credit)* | `$0.11` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
+| 2 | `v2.6_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `2,852.0` / `362.0` / `0.0` / `0.0` | `$0.22` / `$0.30` *(credit)* | `$0.11` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
+| 3 | `v2.6_claude_haiku` (`claude-haiku-5-5`) | `$0.10` / `$0.50` | `5,799.3` / `703.8` / `98.4` / `2,223.1` | `$0.16` *(`$0.13` cached)* / `$0.25` *(cash)* | `$0.12` / `$0.15` | `$0.16` / `$0.25` | `$0.12` / `$0.15` |
+| 4 | `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | `$2.00` / `$10.00` | `5,771.4` / `568.4` / `125.1` / `2,357.4` | `$3.01` *(`$2.23` cached)* / `$3.75` *(cash)* | `$0.11` / `$0.15` | `$3.01` / `$3.75` | `$0.11` / `$0.15` |
+| 5 | `v2.6_gpt61_terra` (`gpt-6.1-terra`) | `$1.00` / `$5.00` | `2,384.7` / `283.1` / `34.4` / `0.0` | `$0.67` / `$1.00` *(cash)* | `$0.11` / `$0.15` | `$0.67` / `$1.00` | `$0.11` / `$0.15` |
+| 6 | `v2.6_gpt62_sol` (`gpt-6.2-sol`) | `$2.00` / `$10.00` | `2,471.6` / `289.0` / `0.0` / `0.0` | `$1.37` / `$2.00` *(cash)* | `$0.11` / `$0.15` | `$1.37` / `$2.00` | `$0.11` / `$0.15` |
+| 7 | `v2.6_qwen3_8b_fp8` (`1× L4`, `~30–45 min`) | `$0.80/hr` VM *(credit)* | *(pending L4 smoke)* | `$0.60` / `$1.00` *(credit)* | `$0.11` / `$0.15` | `$0.00` | `$0.71` / `$1.15` |
+| **Total** | **All 7 runs** | — | — | — | **`$0.79` / `$1.05`** | **`$5.21` no-cache (`$4.39` cached; `$7.00` ceiling)** | **`$1.83` expected (`$2.65` ceiling)** |
 
-- **Budget safety:** Total expected cash spend is **`$5.48`** (conservative no-cache ceiling **`$7.75`**), comfortably below the **`$10.00` cash cap**. Total expected GCP credit spend is **`$1.86`** (ceiling **`$2.65`**), drawing from the remaining `$297.16` Welcome credit (with immediate L4 VM/service teardown to `0` resources after System #7).
-- **Optional scope trim:** If you prefer only one model per paid provider (`claude-sonnet-5-6` + `gpt-6.2-sol` only, dropping the two cheaper tiers), cash drops by `~$1.18` expected (`$4.30` expected / `$6.00` ceiling); keeping both tiers quantifies the exact cost-vs-accuracy Pareto frontier inside both Anthropic and OpenAI families.
+- **Budget safety:** Total cash spend across the 4 paid models is **`$5.21` on a 0%-cache basis** (`$4.39` at measured Anthropic cache rates; conservative ceiling **`$7.00`**), comfortably below the **`$10.00` cash cap**. Total GCP credit spend is **`$1.83` expected** (ceiling **`$2.65`**), drawing from the remaining `$297.16` Welcome credit (with immediate L4 VM/service teardown to `0` resources after System #7).
+- **Optional scope trim:** Dropping the two cheaper paid tiers (`claude-haiku-5-5`, `gpt-6.1-terra`) lowers cash by `$0.83` no-cache (`$4.39` expected / `$5.75` ceiling); keeping both tiers quantifies the exact cost-vs-accuracy Pareto frontier inside both Anthropic and OpenAI families.
 
 ---
 
-## 9. Pre-Flight Smoke Test Status (`0456888`)
+## 9. Pre-Flight Smoke Test Status (`d659e9a`)
 
-Fixed 10-question balanced `golden_v2.0.0` `DEV` slice (`dev_docfact_013,dev_evfact_002,dev_temporal_015,dev_multihop_020,dev_timeline_009,dev_metrics_009,dev_followup_009,dev_unans_001,dev_falseprem_010,dev_xtenant_007`), explicit timeouts `15000 ms` / `20.0 s` / `120 s` / `180 s` saved in `report.config["timeouts"]`:
+Fixed 10-question balanced `golden_v2.0.0` `DEV` slice (`dev_docfact_013,dev_evfact_002,dev_temporal_015,dev_multihop_020,dev_timeline_009,dev_metrics_009,dev_followup_009,dev_unans_001,dev_falseprem_010,dev_xtenant_007`), explicit timeouts `15000 ms` / `20.0 s` / `120 s` / `180 s` saved in `report.config["timeouts"]`, isolated judge `vertex/gemini-3.1-flash-lite`, total paid smoke generation spend **`$0.251129` cash** (well under the `$1.00` smoke cap), **`0` canary hits** across all committed JSON/JSONL files:
 
-| System | Status | Tokens (In / Out / Think / Cached mean) | Cost | `answer_correctness` | `abstention_accuracy` | `rbac_leak_count` | Error / Fallback Counters |
-| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
-| `v2.6_gemini` (`vertex/gemini-3.5-flash-lite`) | **PASS** (`evals/results/smoke/v2.6_smoke_gemini_dev__2026-12-26T05-27-32Z.json`) | `2,852.0` / `351.5` / `0.0` / `0.0` | `$0.01879` *(credit)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
-| `v2.6_claude_haiku` (`claude-haiku-5-5`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | — | — | Pending API key in `.env` |
-| `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | — | — | Pending API key in `.env` |
-| `v2.6_gpt61_terra` (`gpt-6.1-terra`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | — | — | Pending API key in `.env` |
-| `v2.6_gpt62_sol` (`gpt-6.2-sol`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | — | — | Pending API key in `.env` |
-| `v2.6_qwen3_8b_fp8` (`Qwen/Qwen3-8B-FP8`) | **PENDING** (`SELF_HOSTED_BASE_URL` unset in `.env`) | — | — | — | — | — | Pending `vLLM` L4 endpoint |
+| System | Status & Report | `git_sha` | Tokens (In / Out / Think / Cached mean) | Cost (Gen + Judge) | `answer_correctness` | `abstention_accuracy` | `rbac_leak_count` | Error / Fallback Counters |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| `v2.6_gemini` (`vertex/gemini-3.5-flash-lite`) | **PASS** (`evals/results/smoke/v2.6_smoke_gemini_dev__2026-12-26T06-07-54Z.json`) | `d659e9a` | `2,852.0` / `362.0` / `0.0` / `0.0` | `$0.018855` *(credit: `$0.012560` + `$0.006295`)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
+| `v2.6_claude_haiku` (`anthropic/claude-haiku-5-5`) | **PASS** (`evals/results/smoke/v2.6_smoke_haiku_dev__2026-12-26T06-00-09Z.json`) | `c9619ac`* | `5,799.3` / `703.8` / `98.4` / `2,223.1` | `$0.014274` *(`$0.007318` cash + `$0.006956` credit)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
+| `v2.6_claude_sonnet` (`anthropic/claude-sonnet-5-6`) | **PASS** (`evals/results/smoke/v2.6_smoke_sonnet_dev__2026-12-26T06-05-25Z.json`) | `d659e9a` | `5,771.4` / `568.4` / `125.1` / `2,357.4` | `$0.133883` *(`$0.127477` cash + `$0.006405` credit)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
+| `v2.6_gpt61_terra` (`openai/gpt-6.1-terra`) | **PASS** (`evals/results/smoke/v2.6_smoke_terra_dev__2026-12-26T06-04-11Z.json`) | `d659e9a` | `2,384.7` / `283.1` / `34.4` / `0.0` | `$0.044205` *(`$0.038002` cash + `$0.006203` credit)* | `0.857143` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
+| `v2.6_gpt62_sol` (`openai/gpt-6.2-sol`) | **PASS** (`evals/results/smoke/v2.6_smoke_sol_dev__2026-12-26T06-06-48Z.json`) | `d659e9a` | `2,471.6` / `289.0` / `0.0` / `0.0` | `$0.084671` *(`$0.078332` cash + `$0.006339` credit)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` |
+| `v2.6_qwen3_8b_fp8` (`Qwen/Qwen3-8B-FP8`) | **PENDING** (`SELF_HOSTED_BASE_URL` unset in `.env`) | — | — | — | — | — | — | Pending `vLLM` L4 endpoint |
+
+- *`*` `claude-haiku-5-5` ran at `c9619ac` (equivalent to `0456888`) prior to the OpenAI-only URL join fix in `d659e9a` (`_resolve_chat_completions_url` in `src/gdelt_intel/llm/openai_compat.py`). The first `gpt-6.1-terra` attempt hit `404 Not Found` on `https://api.openai.com/v1/v1/chat/completions` (`$0.00` spent); `d659e9a` fixed that bug and the rerun passed with `0` errors.*
+- **Notable smoke item results (no scoring or prompt changes made):**
+  - `gpt-6.1-terra` on `dev_multihop_020` (`multi_hop`): stated `187%` and `10` aggregated mentions (matching expected claims) plus `"effective December 3, 2026"`; `faithfulness_v3` passed (`true`), while `correctness_v2` marked it `false` for adding the December 3 effective date not listed in expected claims.
+  - `claude-haiku-5-5` on `dev_falseprem_010` (`false_premise`): returned `abstained: false` while explicitly refuting the unverified directive premise (`premise_handled: true`), passing `abstention_accuracy` (`1.0`).
 
 - **Prior smoke `dev_unans_001` root cause (corrected):** On the earlier `0d44166` smoke run, `dev_unans_001` abstained due to `tool_server_unavailable` (`abstain_reason_type = "tool_error"`), NOT a clean abstention. On `gdelt_rag_v2`, `dev_unans_001` filters `country_iso2 = 'AQ'` on `2026-12-09` (`0` matching rows out of `50,997`); even warm, `dense_retrieve` took `803 ms` and `fts_retrieve` took `1,593 ms`, so on a cold buffer cache the query exceeded the old `db_statement_timeout_ms = 3000` (`canceling statement due to statement timeout`), producing MCP HTTP `500` → `tool_server_unavailable`. Raising `db_statement_timeout_ms` to `15000` (`mcp_tool_timeout_sec = 20.0`) eliminated the timeout with `0` tool errors on the `14046af` rerun.
 - **`correctness_v2` rejudge of saved `v2.5` & `v2.6` `DEV` (`reports/evals/v25_vs_v26_dev_correctness_v2.json`, `$0.024221` GCP credit):**
