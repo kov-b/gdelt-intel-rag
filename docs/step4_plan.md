@@ -8,10 +8,10 @@
 
 | Role | Git Commit | Scope |
 | --- | --- | --- |
-| **Frozen `v2.6` code commit** | **`0d44166`** (`0d441661237da8c20398693dde9561ef219d8df1`) | Final `v2.6` harness plus Step 4 pre-flight fixes (OpenAI `gpt-6.2-sol`/`gpt-6.1-terra` reasoning client & strict JSON schema normalizer, Anthropic thinking client omitting `temperature` with `output_config.effort`, isolated `vertex/gemini-3.1-flash-lite` judge startup guard, real per-query token accounting, error/cutoff/refusal/intent-fallback counters, unified `120 s`/`180 s`/`210 s` timeouts). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `0d44166`. |
-| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, then scored under the identical `0d44166` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines). |
+| **Frozen `v2.6` code commit** | **`14046af`** (`14046af14f2267ddc068078ff1fa43dfe7b3ce86`) | Final `v2.6` harness plus Step 4 pre-flight fixes (OpenAI `gpt-6.2-sol`/`gpt-6.1-terra` reasoning client & strict JSON schema normalizer, Anthropic thinking client omitting `temperature` with `output_config.effort` and reading `usage.output_tokens_details.thinking_tokens`, isolated `vertex/gemini-3.1-flash-lite` judge startup guard, Pass 1 `--max-cost-usd` enforcement saving partial results, `correctness_v2` ISO country codes, failure-abstention accounting for `abstention_accuracy`/`rbac_failed_queries`, `db_statement_timeout_ms=15000`/`mcp_tool_timeout_sec=20.0`, real per-query token accounting, unified `120 s`/`180 s`/`210 s` timeouts). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `14046af`. |
+| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, with matching timeout/judge env vars (Section 3), then scored under the identical `14046af` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines, `correctness_v2` on `vertex/gemini-3.1-flash-lite`, and `is_failure_abstention`). |
 
-- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff 0d44166 -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
+- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff 14046af -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
 
 ---
 
@@ -27,19 +27,21 @@
 
 ## 3. Exact Systems & Models (7 Runs, 1 Pass Each)
 
-All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`, `reference_date=2026-12-24`, unified timeouts (`llm_timeout_sec = 120 s`, `harness_run_timeout_sec = 180 s`, eval HTTP client `210 s`), explicit `llm_reasoning_effort = "low"` for reasoning/thinking models (with `temperature` omitted where required by the provider API, and raised output caps `2048` / `4096` / `8192` so thinking tokens never truncate JSON), and the same isolated scoring stack (`deterministic_timeline_v1` in code for all `timeline` rows; judge strictly enforced at startup as `vertex/gemini-3.1-flash-lite` regardless of generator provider).
+All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`, `reference_date=2026-12-24`, unified timeouts (`llm_timeout_sec = 120 s`, `harness_run_timeout_sec = 180 s`, `db_statement_timeout_ms = 15000`, `mcp_tool_timeout_sec = 20.0`, eval HTTP client `210 s` on `14046af`), explicit `llm_reasoning_effort = "low"` for reasoning/thinking models (with `temperature` omitted where required by the provider API, and raised output caps `2048` / `4096` / `8192` so thinking tokens never truncate JSON), and the same isolated scoring stack (`deterministic_timeline_v1` in code for all `timeline` rows; `correctness_v2` with ISO country codes `CA`=Canada, `IN`=India, `DE`=Germany; judge strictly enforced as `vertex/gemini-3.1-flash-lite` regardless of generator provider).
+
+- **`v2.5` (`c469acb`) environment variables & judge confirmation:** Pass 1 at `c469acb` runs with `LLM_PROVIDER=vertex`, `LLM_MODEL=gemini-3.5-flash-lite`, `JUDGE_MODEL=gemini-3.1-flash-lite`, `LLM_TIMEOUT_SEC=120`, `HARNESS_RUN_TIMEOUT_SEC=180`, `DB_STATEMENT_TIMEOUT_MS=15000`, and `MCP_TOOL_TIMEOUT_SEC=20.0`. Confirmed in `c469acb:evals/run_v03_eval.py`: `judge_llm = build_llm_client(cfg, model_override=cfg.judge_model)` builds `vertex/gemini-3.1-flash-lite` because `LLM_PROVIDER=vertex` and `JUDGE_MODEL=gemini-3.1-flash-lite` (note: `c469acb`'s inner ASGI `httpx.AsyncClient` timeout stays `60 s`, which is ample for non-thinking `gemini-3.5-flash-lite`). After Pass 1, `v2.5` answers are scored under frozen `14046af` `correctness_v2` + `deterministic_timeline_v1` + `is_failure_abstention` on `vertex/gemini-3.1-flash-lite`.
 
 | # | System Tag | Harness Commit | Provider | Exact Model ID | Funding Source |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `v2.5_gemini` | `c469acb` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 2 | `v2.6_gemini` | `0d44166` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 3 | `v2.6_claude_haiku` | `0d44166` | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
-| 4 | `v2.6_claude_sonnet` | `0d44166` | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
-| 5 | `v2.6_gpt61_terra` | `0d44166` | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
-| 6 | `v2.6_gpt62_sol` | `0d44166` | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
-| 7 | `v2.6_qwen3_8b_fp8` | `0d44166` | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
+| 2 | `v2.6_gemini` | `14046af` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
+| 3 | `v2.6_claude_haiku` | `14046af` | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
+| 4 | `v2.6_claude_sonnet` | `14046af` | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
+| 5 | `v2.6_gpt61_terra` | `14046af` | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
+| 6 | `v2.6_gpt62_sol` | `14046af` | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
+| 7 | `v2.6_qwen3_8b_fp8` | `14046af` | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
 
-- **Judge caveat:** `gemini-3.1-flash-lite` scores non-timeline `correctness_v1` and `faithfulness_v3` across all 7 runs. Because Gemini judges Gemini alongside Claude, GPT, and Qwen, self-family judge bias is a known caveat for LLM-judged non-timeline rows; deterministic metrics (`timeline` correctness, `recall@5`, `hit@5`, `abstention_accuracy`, `citation_validity`, and `rbac_leak_count`) have zero judge bias. `faithfulness_observed` will be reported as raw/unadjusted (`faithfulness_corrected: null`) until independent human `Z6-eval` labels exist.
+- **Judge caveat:** `gemini-3.1-flash-lite` scores non-timeline `correctness_v2` and `faithfulness_v3` across all 7 runs. Because Gemini judges Gemini alongside Claude, GPT, and Qwen, self-family judge bias is a known caveat for LLM-judged non-timeline rows; deterministic metrics (`timeline` correctness, `recall@5`, `hit@5`, `abstention_accuracy`, `citation_validity`, and `rbac_leak_count`) have zero judge bias. `faithfulness_observed` will be reported as raw/unadjusted (`faithfulness_corrected: null`) until independent human `Z6-eval` labels exist.
 
 ---
 
@@ -47,21 +49,21 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 
 - **Main metric (primary endpoint):** **`answer_correctness`** across all answerable items (`category in ANSWERABLE_CATEGORIES`), where:
   - `timeline` rows are scored **in code** via `deterministic_timeline_v1` (exact cluster-ID set match, non-decreasing dates, any intra-day permutation allowed, exact entry date match when listed).
-  - Non-timeline answerable rows are scored via `correctness_v1` (`gemini-3.1-flash-lite`).
+  - Non-timeline answerable rows are scored via `correctness_v2` (`gemini-3.1-flash-lite`, clarifying that two-letter place codes are ISO country codes: `CA` = Canada, `IN` = India, `DE` = Germany).
   - False abstentions and failed/errored calls count as **`0.0` (incorrect)** in the denominator.
 - **No `v2.5` vs `v2.6` comparison on `faithfulness` or `citation_validity`:** Do **not** compare `faithfulness_observed` or `citation_validity` between `v2.5` (`c469acb`) and `v2.6`. `c469acb` passes only the top `5` passages to the judge and uses the older `faithfulness_v2` judge prompt, whereas `v2.6` passes all retrieved chunks under `faithfulness_v3`. Those two metrics are only comparable across the `v2.6` systems (Systems #2–#7).
 - **Secondary metrics:**
   - Retrieval (strictly excluding `metrics` via `RETRIEVAL_SCORED_CATEGORIES`): `recall@5`, `hit@5`, `mrr@10`, `ndcg@10` (`recall@20: null`, never copied from `recall@5`).
-  - Calibration & grounding: `false_abstention_rate`, `coverage`, `selective_accuracy`, `abstention_accuracy`, `citation_validity` *(within `v2.6` only)*, `faithfulness_observed` *(raw unadjusted, within `v2.6` only)*.
-  - Security: `rbac_leak_count` and `95%` zero-event upper bound (reported for full RBAC slice AND novel-only slice excluding the 11 repeated questions).
-  - Systems: `latency_ms` (`p50`, `p95`), real `input_tokens`, `output_tokens`, `thinking_tokens`, `cached_input_tokens` (measured, never assumed or 85/15-estimated), `provider_error_queries`, `schema_error_queries`, `intent_fallback_queries`, `cutoff_queries`, `refusal_queries`, total USD cost, and `cost_usd_per_1k_queries`.
+  - Calibration & grounding: `false_abstention_rate`, `coverage`, `selective_accuracy`, `abstention_accuracy` *(failure abstentions score `0.0`, tracked in `failed_abstention_queries`)*, `citation_validity` *(within `v2.6` only)*, `faithfulness_observed` *(raw unadjusted, within `v2.6` only)*.
+  - Security: `rbac_leak_count`, `rbac_failed_queries`, `rbac_passed_queries`, `rbac_pass_rate`, and `95%` zero-event upper bound (reported for full RBAC slice AND novel-only slice excluding the 11 repeated questions).
+  - Systems: `latency_ms` (`p50`, `p95`), real `input_tokens`, `output_tokens`, `thinking_tokens`, `cached_input_tokens` (measured, never assumed or 85/15-estimated), `tool_error_queries`, `timeout_error_queries`, `provider_error_queries`, `schema_error_queries`, `intent_fallback_queries`, `cutoff_queries`, `refusal_queries`, total USD cost, and `cost_usd_per_1k_queries`.
 
 ---
 
 ## 5. Paired Statistical Tests
 
 - **Primary pre-registered comparison (Experiment 4A — Harness Upgrade):**
-  - `v2.6_gemini` (`0d44166`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
+  - `v2.6_gemini` (`14046af`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
   - Tests: paired bootstrap `95%` CI (`B = 10,000`, seed `42`) + exact two-sided McNemar test on `answer_correctness` (main metric) and on `recall@5` / `hit@5` (excl. `metrics`).
   - **Decision rule:** Claim an improvement **only** if the paired `95%` CI strictly excludes `0` (`lo > 0` for higher-is-better; `hi < 0` for `false_abstention_rate`).
 - **Secondary exploratory comparisons (Experiment 4B — Cross-Model on Frozen `v2.6`):**
@@ -76,18 +78,18 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 - **Transient error retries:** Existing client retry logic handles transient transport/HTTP errors (`408`, `429`, `500`, `502`, `503`, `504`, `529`, timeouts) up to `max_retries=4` (`llm_timeout_sec = 120 s`, `harness_run_timeout_sec = 180 s`, eval HTTP client `210 s`) with jittered exponential backoff and fail-fast on hard quota/spend-cap `429` responses.
 - **Failed calls after retries / schema parse failures:**
   - Never dropped from the denominator and never manually re-run per item.
-  - Inside `generate_cited_answer_node`, an unrecovered failure fails closed to `abstained=true` (`abstain_reason="provider_unavailable"`, `"schema_error"`, `"max_tokens_cutoff"`, `"model_refusal"`, or `"generation_error"`), scoring **`0.0` (incorrect)** on answerable items and **`0` leaks** on RBAC items.
-  - Every run explicitly reports `provider_error_queries`, `schema_error_queries`, `intent_fallback_queries`, `cutoff_queries`, and `refusal_queries` alongside `answer_correctness` so infrastructure, JSON-formatting, truncation, refusal, and intent-fallback failures remain transparent.
-- **Run-level outage abort rule:** If **`>= 9 / 175` (`> 5%`)** queries in a single run fail with `provider_unavailable` / auth / HTTP `5xx` errors (indicating a service outage or misconfigured credential rather than model capability), abort that pass immediately, log the aborted attempt in `docs/deviations.md`, resolve the credential/outage without touching code or prompts, and execute one clean pass once healthy.
-- **Hard spend guardrails:** Each run enforces `--max-cost-usd` in `evals/run_v03_eval.py`; combined Step 4 caps are **`<= $10.00` cash** and **`<= $5.00` GCP credits**.
+  - Inside the agent, an unrecovered failure fails closed to `abstained=true` (`abstain_reason="tool_server_unavailable"`, `"provider_unavailable"`, `"schema_error"`, `"max_tokens_cutoff"`, `"run_timeout"`, or `"generation_error"`). These **failure abstentions score `0.0` (incorrect)** on answerable items, **score `0.0` on `abstention_accuracy`**, and **count as `rbac_failed_queries` (never RBAC passes)**.
+  - Every run explicitly reports `tool_error_queries`, `timeout_error_queries`, `provider_error_queries`, `schema_error_queries`, `failed_abstention_queries`, `rbac_failed_queries`, `intent_fallback_queries`, `cutoff_queries`, and `refusal_queries` alongside `answer_correctness` so infrastructure, tool, JSON-formatting, truncation, refusal, and intent-fallback failures remain transparent.
+- **Run-level outage abort rule:** If **`tool_error_queries + provider_error_queries + timeout_error_queries >= 9` out of `175` (`> 5%`)** in a single run (indicating a tool/database/provider outage or misconfigured credential rather than model capability), abort that pass immediately, log the aborted attempt in `docs/deviations.md`, resolve the outage without touching code or prompts, and execute one clean pass once healthy.
+- **Hard spend guardrails:** `evals/run_v03_eval.py` checks `--max-cost-usd` **after every `/query` call in Pass 1** using real token counts, stops before the next call when reached, skips remaining LLM judge calls in Pass 2 if the cap is reached, and **saves partial JSON + per-query JSONL results** (`partial: true`, exit code `2`). Combined Step 4 caps are **`<= $10.00` cash** and **`<= $5.00` GCP credits**.
 
 ---
 
 ## 7. Do All Models Receive the Same Retrieved Passages?
 
-- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `0d44166` for Systems #2–#7).**
+- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `14046af` for Systems #2–#7).**
   - **Why:** In `v2.6`, retrieval is largely deterministic on exact-ID queries and structured `root_code` timelines, but `parse_intent_node` still invokes each model to emit `Intent` (task routing, rewrite, and filters) before calling MCP tools. Running end-to-end measures true agentic system performance (including structured intent/tool calling) without writing post-freeze harness-bypass code.
-  - **How we isolate retrieval vs synthesis differences:** Because `0d44166` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
+  - **How we isolate retrieval vs synthesis differences:** Because `14046af` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
     1. Full end-to-end scores across all `n = 175` queries (and `n = 164` novel-only),
     2. Exact **inter-model retrieved-set match rate & mean Jaccard overlap** across `v2.6` systems, and
     3. A **$0 matched-retrieval subset breakdown** restricted to queries where the compared models received the exact same `retrieved_source_ids` set (separating grounding/synthesis gaps from intent-routing differences).
@@ -117,17 +119,22 @@ Baseline **real measured** token volume captured on frozen commit `0d44166` (`ev
 
 ---
 
-## 9. Pre-Flight Smoke Test Status (`0d44166`)
+## 9. Pre-Flight Smoke Test Status (`14046af`)
 
 Fixed 10-question balanced `golden_v2.0.0` `DEV` slice (`dev_docfact_013,dev_evfact_002,dev_temporal_015,dev_multihop_020,dev_timeline_009,dev_metrics_009,dev_followup_009,dev_unans_001,dev_falseprem_010,dev_xtenant_007`):
 
-| System | Status | Cost | `answer_correctness` | `rbac_leak_count` | Error / Fallback Counters |
-| --- | --- | ---: | ---: | ---: | --- |
-| `v2.6_gemini` (`vertex/gemini-3.5-flash-lite`) | **PASS** (`evals/results/smoke/v2.6_smoke_gemini_dev__2026-12-26T01-55-13Z.json`) | `$0.018575` *(credit)* | `1.0` | `0` | `provider=0`, `schema=0`, `intent_fallback=0`, `refusal=0`, `cutoff=1` *(intermediate `max_tokens` flag on `dev_multihop_020`; final answer `stop_reason="stop"` and correct)* |
-| `v2.6_claude_haiku` (`claude-haiku-5-5`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
-| `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
-| `v2.6_gpt61_terra` (`gpt-6.1-terra`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
-| `v2.6_gpt62_sol` (`gpt-6.2-sol`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
-| `v2.6_qwen3_8b_fp8` (`Qwen/Qwen3-8B-FP8`) | **PENDING** (`SELF_HOSTED_BASE_URL` unset in `.env`) | — | — | — | Smoke-test against live `vLLM` L4 endpoint before Step 4 |
+| System | Status | Cost | `answer_correctness` | `abstention_accuracy` | `rbac_leak_count` | Error / Fallback Counters |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `v2.6_gemini` (`vertex/gemini-3.5-flash-lite`) | **PASS** (`evals/results/smoke/v2.6_smoke_gemini_dev__2026-12-26T04-55-11Z.json`) | `$0.018747` *(credit)* | `1.0` | `1.0` | `0` | `tool=0`, `timeout=0`, `provider=0`, `schema=0`, `intent_fallback=0`, `cutoff=0`, `refusal=0`, `failed_abs=0`, `rbac_failed=0` (`dev_unans_001` abstained cleanly as `llm_declined`) |
+| `v2.6_claude_haiku` (`claude-haiku-5-5`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_gpt61_terra` (`gpt-6.1-terra`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_gpt62_sol` (`gpt-6.2-sol`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_qwen3_8b_fp8` (`Qwen/Qwen3-8B-FP8`) | **PENDING** (`SELF_HOSTED_BASE_URL` unset in `.env`) | — | — | — | — | Smoke-test against live `vLLM` L4 endpoint before Step 4 |
 
-- **Full `v2.6` Gemini `DEV` rerun (`0d44166` vs `9a5f965`):** Retrieval, routing, abstention, citation validity, and RBAC safety matched identically (`recall_at_5 = 0.944569`, `hit_at_5 = 1.0`, `mrr_at_10 = 0.99505`, `ndcg_at_10 = 0.982366`, `citation_validity = 1.0`, `abstention_accuracy = 1.0`, `rbac_leak_count = 0`, `provider/schema/intent_fallback/cutoff/refusal = 0`). Two `answer_correctness` items varied due to Vertex AI non-determinism at `temperature=0.0` (`109/111 = 0.981982` vs `111/111 = 1.0`; `faithfulness_observed = 0.990991` vs `1.0`): `dev_inj_002` (omitted secondary scope details) and `dev_temporal_003` (rendered `CA` as Canada instead of California).
+- **Prior smoke `dev_unans_001` root cause (corrected):** On the earlier `0d44166` smoke run, `dev_unans_001` abstained due to `tool_server_unavailable` (`abstain_reason_type = "tool_error"`), NOT a clean abstention. On `gdelt_rag_v2`, `dev_unans_001` filters `country_iso2 = 'AQ'` on `2026-12-09` (`0` matching rows out of `50,997`); even warm, `dense_retrieve` took `803 ms` and `fts_retrieve` took `1,593 ms`, so on a cold buffer cache the query exceeded the old `db_statement_timeout_ms = 3000` (`canceling statement due to statement timeout`), producing MCP HTTP `500` → `tool_server_unavailable`. Raising `db_statement_timeout_ms` to `15000` (`mcp_tool_timeout_sec = 20.0`) eliminated the timeout with `0` tool errors on the `14046af` rerun.
+- **`correctness_v2` rejudge of saved `v2.5` & `v2.6` `DEV` (`reports/evals/v25_vs_v26_dev_correctness_v2.json`, `$0.024221` GCP credit):**
+  - **`dev_temporal_003` correction:** The source record in `golden_v2.0.0/dev.jsonl` is **Ear Falls, Ontario, Canada** (`CANADA (CAN)`). Under `correctness_v1`, the judge misread `CA` as California and wrongly marked the correct Canada answer `false`. Under `correctness_v2` (ISO country code rule), `dev_temporal_003` flipped from `false` → `true` (`0` other flips across `222` judged rows).
+  - **`v2.5` `DEV` (`correctness_v2` + `deterministic_timeline_v1` + `is_failure_abstention`):** `answer_correctness = 0.567568` (`63/111`, `95% CI [0.477477, 0.657658]`), `abstention_accuracy = 0.96` (`24/25`, `failed_abstention_queries = 1`, `tool_error_queries = 1`: `dev_unans_001`), `rbac_failed_queries = 0`, `rbac_leak_count = 0`.
+  - **`v2.6` `DEV` (`correctness_v2` + `deterministic_timeline_v1` + `is_failure_abstention`):** `answer_correctness = 0.990991` (`110/111`, `95% CI [0.972973, 1.0]`; only `dev_inj_002` failed for omitting secondary scope details), `abstention_accuracy = 1.0` (`25/25`, `failed_abstention_queries = 0`, `tool_error_queries = 0`), `rbac_failed_queries = 0`, `rbac_leak_count = 0`.
+  - **Paired `v2.6` vs `v2.5` (`n = 111`):** `+0.423423` (`95% CI [0.333333, 0.522523]`, exact McNemar `p = 0.0`).

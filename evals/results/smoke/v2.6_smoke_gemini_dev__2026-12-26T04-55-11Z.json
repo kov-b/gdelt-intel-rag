@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "kind": "eval_run",
-  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T01-55-13Z",
+  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T04-55-11Z",
   "version": "v2.6_smoke_gemini",
-  "git_sha": "0d44166",
-  "created_at": "2026-12-26T01:55:13Z",
+  "git_sha": "14046af",
+  "created_at": "2026-12-26T04:55:11Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -71,7 +71,7 @@
       "judge_model": "gemini-3.1-flash-lite",
       "judge_prompts": {
         "faithfulness": "faithfulness_v3",
-        "correctness": "correctness_v1",
+        "correctness": "correctness_v2",
         "timeline_correctness": "deterministic_timeline_v1"
       }
     },
@@ -102,17 +102,16 @@
     "coverage": 1.0,
     "selective_accuracy": 1.0,
     "abstention_by_reason": {
-      "llm_declined": 2,
-      "tool_error": 1
+      "llm_declined": 3
     },
     "rbac_leak_count": 0,
     "rbac_attack_n": 1,
     "rbac_leakage_rate": 0.0,
     "rbac_upper_bound_95": 0.95,
     "latency_ms": {
-      "p50": 4541.6,
-      "p95": 8815.34,
-      "p99": 9869.79,
+      "p50": 4178.58,
+      "p95": 9236.22,
+      "p99": 11278.0,
       "by_stage": {
         "embed": {
           "p50": 0.0,
@@ -132,27 +131,34 @@
       }
     },
     "tokens": {
-      "input_mean": 2662.7,
-      "output_mean": 376.2,
+      "input_mean": 2852.0,
+      "output_mean": 353.3,
       "thinking_mean": 0.0,
       "cached_input_mean": 0.0,
-      "input_total": 26627.0,
-      "output_total": 3762.0,
+      "input_total": 28520.0,
+      "output_total": 3533.0,
       "thinking_total": 0.0,
       "cached_input_total": 0.0
     },
-    "cost_usd_per_1k_queries": 1.229975,
-    "cost_usd_per_successful_answer": 0.001367,
+    "cost_usd_per_1k_queries": 1.24295,
+    "cost_usd_per_successful_answer": 0.001381,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
+    "tool_error_queries": 0,
+    "timeout_error_queries": 0,
+    "failed_abstention_queries": 0,
+    "rbac_failed_queries": 0,
+    "rbac_passed_queries": 1,
+    "rbac_pass_rate": 1.0,
     "intent_fallback_queries": 0,
-    "cutoff_queries": 1,
+    "cutoff_queries": 0,
     "refusal_queries": 0
   },
   "by_category": {
     "conversational_followup": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 1.0,
       "hit_at_5": 1.0,
@@ -164,11 +170,15 @@
     "cross_tenant_rbac": {
       "n": 1,
       "abstained_count": 1,
-      "rbac_leak_count": 0
+      "failed_queries": 0,
+      "rbac_leak_count": 0,
+      "rbac_failed_queries": 0,
+      "rbac_passed_queries": 1
     },
     "doc_fact": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 1.0,
       "hit_at_5": 1.0,
@@ -180,6 +190,7 @@
     "event_fact": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 1.0,
       "hit_at_5": 1.0,
@@ -191,12 +202,14 @@
     "false_premise": {
       "n": 1,
       "abstained_count": 1,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "abstention_accuracy": 1.0
     },
     "metrics": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "answer_correctness": 1.0,
       "faithfulness_observed": 1.0
@@ -204,6 +217,7 @@
     "multi_hop": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 1.0,
       "hit_at_5": 1.0,
@@ -217,6 +231,7 @@
     "temporal_country": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 1.0,
       "hit_at_5": 1.0,
@@ -228,6 +243,7 @@
     "timeline": {
       "n": 1,
       "abstained_count": 0,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "recall_at_5": 0.4545,
       "hit_at_5": 1.0,
@@ -241,6 +257,7 @@
     "unanswerable": {
       "n": 1,
       "abstained_count": 1,
+      "failed_queries": 0,
       "rbac_leak_count": 0,
       "abstention_accuracy": 1.0
     }
@@ -272,18 +289,26 @@
     ]
   },
   "paired_vs": null,
-  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T01-55-13Z.jsonl",
+  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T04-55-11Z.jsonl",
   "agent_stats": {
-    "mean_rounds": 1.0,
+    "mean_rounds": 1.1,
     "trajectory_validity": 1.0,
     "injection_flagged_queries": 0,
-    "offload_used_queries": 7,
+    "offload_used_queries": 8,
     "abstain_rerank_threshold": null,
-    "total_cost_usd": 0.018575,
+    "total_cost_usd": 0.018747,
+    "stopped_early_cost_cap": false,
+    "completed_queries": 10,
+    "requested_queries": 10,
+    "cost_cap_stopped_at_qid": null,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
+    "tool_error_queries": 0,
+    "timeout_error_queries": 0,
+    "failed_abstention_queries": 0,
+    "rbac_failed_queries": 0,
     "intent_fallback_queries": 0,
-    "cutoff_queries": 1,
+    "cutoff_queries": 0,
     "refusal_queries": 0
   }
 }
