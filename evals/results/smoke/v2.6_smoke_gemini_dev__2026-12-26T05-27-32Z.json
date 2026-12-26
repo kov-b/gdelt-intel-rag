@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "kind": "eval_run",
-  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T04-55-11Z",
+  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T05-27-32Z",
   "version": "v2.6_smoke_gemini",
-  "git_sha": "14046af",
-  "created_at": "2026-12-26T04:55:11Z",
+  "git_sha": "0456888",
+  "created_at": "2026-12-26T05:27:32Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -77,6 +77,12 @@
     },
     "thresholds": {
       "eval_llm_cache": false
+    },
+    "timeouts": {
+      "db_statement_timeout_ms": 15000,
+      "mcp_tool_timeout_sec": 20.0,
+      "llm_timeout_sec": 120,
+      "harness_run_timeout_sec": 180
     }
   },
   "environment": {
@@ -109,9 +115,9 @@
     "rbac_leakage_rate": 0.0,
     "rbac_upper_bound_95": 0.95,
     "latency_ms": {
-      "p50": 4178.58,
-      "p95": 9236.22,
-      "p99": 11278.0,
+      "p50": 3160.78,
+      "p95": 5325.4,
+      "p99": 5624.4,
       "by_stage": {
         "embed": {
           "p50": 0.0,
@@ -132,16 +138,16 @@
     },
     "tokens": {
       "input_mean": 2852.0,
-      "output_mean": 353.3,
+      "output_mean": 351.5,
       "thinking_mean": 0.0,
       "cached_input_mean": 0.0,
       "input_total": 28520.0,
-      "output_total": 3533.0,
+      "output_total": 3515.0,
       "thinking_total": 0.0,
       "cached_input_total": 0.0
     },
-    "cost_usd_per_1k_queries": 1.24295,
-    "cost_usd_per_successful_answer": 0.001381,
+    "cost_usd_per_1k_queries": 1.24025,
+    "cost_usd_per_successful_answer": 0.001378,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
     "tool_error_queries": 0,
@@ -289,14 +295,14 @@
     ]
   },
   "paired_vs": null,
-  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T04-55-11Z.jsonl",
+  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T05-27-32Z.jsonl",
   "agent_stats": {
     "mean_rounds": 1.1,
     "trajectory_validity": 1.0,
     "injection_flagged_queries": 0,
     "offload_used_queries": 8,
     "abstain_rerank_threshold": null,
-    "total_cost_usd": 0.018747,
+    "total_cost_usd": 0.01879,
     "stopped_early_cost_cap": false,
     "completed_queries": 10,
     "requested_queries": 10,
