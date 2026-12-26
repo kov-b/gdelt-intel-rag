@@ -1,10 +1,10 @@
 {
   "schema_version": "1.0",
   "kind": "eval_run",
-  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T06-07-54Z",
+  "run_id": "v2.6_smoke_gemini_dev__2026-12-26T06-44-17Z",
   "version": "v2.6_smoke_gemini",
-  "git_sha": "d659e9a",
-  "created_at": "2026-12-26T06:07:54Z",
+  "git_sha": "d5b2b35",
+  "created_at": "2026-12-26T06:44:17Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -14,8 +14,10 @@
   },
   "corpus": {
     "snapshot_id": "snap_v2",
-    "documents": 50997,
-    "chunks": 50997
+    "database_name": "gdelt_rag_v2",
+    "documents": 51857,
+    "chunks": 56825,
+    "latest_event_date": "2026-12-13"
   },
   "trace_level": "L1-generated",
   "config_hash": "663883abf7e1e0caa95fc6fc87b34df777c299bc74b2ce42ab58a8b5b87e86b6",
@@ -71,7 +73,7 @@
       "judge_model": "gemini-3.1-flash-lite",
       "judge_prompts": {
         "faithfulness": "faithfulness_v3",
-        "correctness": "correctness_v2",
+        "correctness": "correctness_v3",
         "timeline_correctness": "deterministic_timeline_v1"
       }
     },
@@ -115,9 +117,9 @@
     "rbac_leakage_rate": 0.0,
     "rbac_upper_bound_95": 0.95,
     "latency_ms": {
-      "p50": 3747.31,
-      "p95": 6863.76,
-      "p99": 6935.14,
+      "p50": 2822.41,
+      "p95": 5311.86,
+      "p99": 6005.04,
       "by_stage": {
         "embed": {
           "p50": 0.0,
@@ -138,16 +140,16 @@
     },
     "tokens": {
       "input_mean": 2852.0,
-      "output_mean": 362.0,
+      "output_mean": 348.9,
       "thinking_mean": 0.0,
       "cached_input_mean": 0.0,
       "input_total": 28520.0,
-      "output_total": 3620.0,
+      "output_total": 3489.0,
       "thinking_total": 0.0,
       "cached_input_total": 0.0
     },
-    "cost_usd_per_1k_queries": 1.256,
-    "cost_usd_per_successful_answer": 0.001396,
+    "cost_usd_per_1k_queries": 1.23635,
+    "cost_usd_per_successful_answer": 0.001374,
     "provider_error_queries": 0,
     "schema_error_queries": 0,
     "tool_error_queries": 0,
@@ -295,14 +297,14 @@
     ]
   },
   "paired_vs": null,
-  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T06-07-54Z.jsonl",
+  "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T06-44-17Z.jsonl",
   "agent_stats": {
     "mean_rounds": 1.1,
     "trajectory_validity": 1.0,
     "injection_flagged_queries": 0,
     "offload_used_queries": 8,
     "abstain_rerank_threshold": null,
-    "total_cost_usd": 0.018855,
+    "total_cost_usd": 0.018691,
     "stopped_early_cost_cap": false,
     "completed_queries": 10,
     "requested_queries": 10,

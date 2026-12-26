@@ -1,0 +1,167 @@
+{
+  "schema_version": "1.0",
+  "kind": "correctness_v3_rejudge",
+  "generated_at": "2026-12-26T06:43:06Z",
+  "judge_provider": "vertex",
+  "judge_model": "gemini-3.1-flash-lite",
+  "correctness_prompt_version": "correctness_v3",
+  "timeline_scorer_version": "deterministic_timeline_v1",
+  "dataset": "evals/datasets/golden_v2.0.0/dev.jsonl",
+  "judge_cost_usd": 0.02939,
+  "total_flips": 1,
+  "false_to_true_total": 1,
+  "true_to_false_total": 0,
+  "runs": [
+    {
+      "label": "v2.5_dev",
+      "per_query_file": "evals/results/per_query/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.jsonl",
+      "n": 150,
+      "answerable_n": 111,
+      "old_correct_count": 63,
+      "old_answer_correctness": 0.567568,
+      "new_correct_count": 63,
+      "new_answer_correctness": 0.567568,
+      "new_answer_correctness_ci95": [
+        0.477477,
+        0.657658
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_dev",
+      "per_query_file": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T02-06-12Z.jsonl",
+      "n": 150,
+      "answerable_n": 111,
+      "old_correct_count": 110,
+      "old_answer_correctness": 0.990991,
+      "new_correct_count": 110,
+      "new_answer_correctness": 0.990991,
+      "new_answer_correctness_ci95": [
+        0.972973,
+        1.0
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_smoke_gemini_dev__2026-12-26T06-07-54Z",
+      "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_gemini_dev__2026-12-26T06-07-54Z.jsonl",
+      "n": 10,
+      "answerable_n": 7,
+      "old_correct_count": 7,
+      "old_answer_correctness": 1.0,
+      "new_correct_count": 7,
+      "new_answer_correctness": 1.0,
+      "new_answer_correctness_ci95": [
+        1.0,
+        1.0
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_smoke_haiku_dev__2026-12-26T06-00-09Z",
+      "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_haiku_dev__2026-12-26T06-00-09Z.jsonl",
+      "n": 10,
+      "answerable_n": 7,
+      "old_correct_count": 7,
+      "old_answer_correctness": 1.0,
+      "new_correct_count": 7,
+      "new_answer_correctness": 1.0,
+      "new_answer_correctness_ci95": [
+        1.0,
+        1.0
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_smoke_sol_dev__2026-12-26T06-06-48Z",
+      "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_sol_dev__2026-12-26T06-06-48Z.jsonl",
+      "n": 10,
+      "answerable_n": 7,
+      "old_correct_count": 7,
+      "old_answer_correctness": 1.0,
+      "new_correct_count": 7,
+      "new_answer_correctness": 1.0,
+      "new_answer_correctness_ci95": [
+        1.0,
+        1.0
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_smoke_sonnet_dev__2026-12-26T06-05-25Z",
+      "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_sonnet_dev__2026-12-26T06-05-25Z.jsonl",
+      "n": 10,
+      "answerable_n": 7,
+      "old_correct_count": 7,
+      "old_answer_correctness": 1.0,
+      "new_correct_count": 7,
+      "new_answer_correctness": 1.0,
+      "new_answer_correctness_ci95": [
+        1.0,
+        1.0
+      ],
+      "flip_count": 0,
+      "false_to_true_count": 0,
+      "true_to_false_count": 0,
+      "flips": []
+    },
+    {
+      "label": "v2.6_smoke_terra_dev__2026-12-26T06-04-11Z",
+      "per_query_file": "evals/results/smoke/per_query/v2.6_smoke_terra_dev__2026-12-26T06-04-11Z.jsonl",
+      "n": 10,
+      "answerable_n": 7,
+      "old_correct_count": 6,
+      "old_answer_correctness": 0.857143,
+      "new_correct_count": 7,
+      "new_answer_correctness": 1.0,
+      "new_answer_correctness_ci95": [
+        1.0,
+        1.0
+      ],
+      "flip_count": 1,
+      "false_to_true_count": 1,
+      "true_to_false_count": 0,
+      "flips": [
+        {
+          "run": "v2.6_smoke_terra_dev__2026-12-26T06-04-11Z",
+          "qid": "dev_multihop_020",
+          "category": "multi_hop",
+          "direction": "false_to_true",
+          "old_passed": false,
+          "old_reason": "The candidate answer incorrectly states the effective date of the ACM-2014 mandate as December 3, 2026, whereas the prompt implies the event cluster date is December 1, 2026, and the expected claims do not mention a specific effective date for the mandate.",
+          "new_passed": true,
+          "new_reason": "The candidate answer correctly identifies the 187 percent ceiling and the 10 mentions, despite including an extra date detail not requested.",
+          "answer_text": "ACM-2014 mandates a reserve ceiling of 187%, effective December 3, 2026; the December 1 event cluster recorded 10 aggregated mentions. [1][2]"
+        }
+      ]
+    }
+  ],
+  "all_flips": [
+    {
+      "run": "v2.6_smoke_terra_dev__2026-12-26T06-04-11Z",
+      "qid": "dev_multihop_020",
+      "category": "multi_hop",
+      "direction": "false_to_true",
+      "old_passed": false,
+      "old_reason": "The candidate answer incorrectly states the effective date of the ACM-2014 mandate as December 3, 2026, whereas the prompt implies the event cluster date is December 1, 2026, and the expected claims do not mention a specific effective date for the mandate.",
+      "new_passed": true,
+      "new_reason": "The candidate answer correctly identifies the 187 percent ceiling and the 10 mentions, despite including an extra date detail not requested.",
+      "answer_text": "ACM-2014 mandates a reserve ceiling of 187%, effective December 3, 2026; the December 1 event cluster recorded 10 aggregated mentions. [1][2]"
+    }
+  ]
+}
