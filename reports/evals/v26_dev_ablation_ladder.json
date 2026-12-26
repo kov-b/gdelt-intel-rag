@@ -1,7 +1,7 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "kind": "dev_ablation_ladder",
-  "created_at": "2026-12-25T23:12:29Z",
+  "created_at": "2026-12-26T00:25:56Z",
   "dataset": {
     "name": "golden_v2",
     "version": "2.0.0",
@@ -10,12 +10,14 @@
     "answerable_n": 111,
     "retrieval_scored_n": 101
   },
+  "scope_note": "All v2.6 DEV gains are on templated questions: exact-ID lookup (ACM-####, BTB-####, cls_<hex>), SQL metrics aggregates, plus a structured country / CAMEO root code / date query for timelines. Rungs 1-3 per-query JSONL logs are committed under evals/results/per_query/v26_ablation/ so every CI can be independently rechecked; Rung 4 is the clean-commit (a300ffb) final v2.6 DEV run.",
   "sealed_datasets_untouched": [
     "golden_v2.1.0",
     "golden_v2.0.0:test"
   ],
   "baseline_rescored_v25_dev": {
     "run_id": "v2.5_agent_mcp_dev__2026-12-24T03-15-01Z",
+    "per_query_file": "evals/results/per_query/v2.5_agent_mcp_dev__2026-12-24T03-15-01Z.jsonl",
     "source_report": "reports/evals/golden_v20_retrieval_excl_metrics.json",
     "recall_at_5": 0.689334,
     "hit_at_5": 0.772277,
@@ -31,6 +33,9 @@
   "rungs": [
     {
       "rung": "rung_1_v26a_exact_id_pinning",
+      "per_query_file": "evals/results/per_query/v26_ablation/v2.6a_exact_id_pinning.jsonl",
+      "git_sha": null,
+      "report_file": null,
       "description": "Exact-ID non-timeline routing guard + centered 1600-char rerank excerpt + authorized exact-ID pinning + 4000-token context budget",
       "cost_usd": 0.280938,
       "metrics": {
@@ -53,24 +58,24 @@
         "matched_answerable_n": 111,
         "recall_at_5_delta": 0.207921,
         "recall_at_5_ci95": [
-          0.128713,
-          0.287129
+          0.133663,
+          0.292079
         ],
         "hit_at_5_delta": 0.178218,
         "hit_at_5_ci95": [
           0.09901,
-          0.257426
+          0.267327
         ],
         "hit_at_5_mcnemar_p": 4.005e-05,
         "mrr_at_10_delta": 0.402063,
         "mrr_at_10_ci95": [
-          0.322525,
-          0.484076
+          0.321287,
+          0.486634
         ],
         "ndcg_at_10_delta": 0.35259,
         "ndcg_at_10_ci95": [
-          0.279171,
-          0.427393
+          0.279834,
+          0.430131
         ],
         "answer_correctness_delta": 0.225225,
         "answer_correctness_ci95": [
@@ -89,6 +94,9 @@
     },
     {
       "rung": "rung_2_v26b_metrics_and_gin",
+      "per_query_file": "evals/results/per_query/v26_ablation/v2.6b_metrics_and_gin.jsonl",
+      "git_sha": null,
+      "report_file": null,
       "description": "+ GIN index pre-filter on exact_id_retrieve + query_event_metrics total_mentions & echoed filters + full metrics/timeline judge & citation hydration",
       "cost_usd": 0.298454,
       "metrics": {
@@ -122,13 +130,13 @@
         "hit_at_5_mcnemar_p": 3.81e-06,
         "mrr_at_10_delta": 0.411964,
         "mrr_at_10_ci95": [
-          0.332838,
-          0.492409
+          0.332013,
+          0.494144
         ],
         "ndcg_at_10_delta": 0.362491,
         "ndcg_at_10_ci95": [
-          0.291154,
-          0.436576
+          0.291018,
+          0.438816
         ],
         "answer_correctness_delta": 0.288288,
         "answer_correctness_ci95": [
@@ -144,6 +152,8 @@
         "correctness_pass_to_fail_count": 0
       },
       "incremental_vs_prev_rung": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
         "recall_at_5_delta": 0.009901,
         "recall_at_5_ci95": [
           0.0,
@@ -166,7 +176,7 @@
         ],
         "answer_correctness_delta": 0.063063,
         "answer_correctness_ci95": [
-          0.027027,
+          0.018018,
           0.108108
         ],
         "false_abstention_rate_delta": -0.045045,
@@ -180,6 +190,9 @@
     },
     {
       "rung": "rung_3_v26c_timeline_root_code",
+      "per_query_file": "evals/results/per_query/v26_ablation/v2.6c_timeline_root_code.jsonl",
+      "git_sha": null,
+      "report_file": null,
       "description": "+ hybrid_search root_code filter + ACL-predicated chronological GDELT cluster retrieval + keep_top_k=15 + 15-entry cluster-ID timeline prompt",
       "cost_usd": 0.311434,
       "metrics": {
@@ -202,24 +215,24 @@
         "matched_answerable_n": 111,
         "recall_at_5_delta": 0.255236,
         "recall_at_5_ci95": [
-          0.182162,
-          0.331593
+          0.181787,
+          0.33413
         ],
         "hit_at_5_delta": 0.227723,
         "hit_at_5_ci95": [
           0.148515,
-          0.306931
+          0.316832
         ],
         "hit_at_5_mcnemar_p": 2.4e-07,
         "mrr_at_10_delta": 0.483377,
         "mrr_at_10_ci95": [
-          0.40385,
-          0.564043
+          0.405334,
+          0.562393
         ],
         "ndcg_at_10_delta": 0.449053,
         "ndcg_at_10_ci95": [
-          0.375414,
-          0.523163
+          0.376852,
+          0.524254
         ],
         "answer_correctness_delta": 0.36036,
         "answer_correctness_ci95": [
@@ -235,10 +248,12 @@
         "correctness_pass_to_fail_count": 0
       },
       "incremental_vs_prev_rung": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
         "recall_at_5_delta": 0.037414,
         "recall_at_5_ci95": [
-          0.016562,
-          0.060833
+          0.01686,
+          0.060531
         ],
         "hit_at_5_delta": 0.039604,
         "hit_at_5_ci95": [
@@ -248,12 +263,12 @@
         "mrr_at_10_delta": 0.071413,
         "mrr_at_10_ci95": [
           0.029977,
-          0.119229
+          0.118722
         ],
         "ndcg_at_10_delta": 0.086562,
         "ndcg_at_10_ci95": [
-          0.039685,
-          0.140074
+          0.04053,
+          0.139774
         ],
         "answer_correctness_delta": 0.072072,
         "answer_correctness_ci95": [
@@ -271,8 +286,11 @@
     },
     {
       "rung": "rung_4_v26_final",
-      "description": "+ Benign summarization completeness, no unverified query-qualifier echoing, no wrong-record substitution in _SYSTEM_CITED_ANSWER (PROMPT_VERSION=v2.6)",
-      "cost_usd": 0.315172,
+      "per_query_file": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T00-25-03Z.jsonl",
+      "git_sha": "a300ffb",
+      "report_file": "evals/results/v2.6_agent_mcp_dev__2026-12-26T00-25-03Z.json",
+      "description": "+ Benign summarization completeness, no unverified query-qualifier echoing, no wrong-record substitution, full per-query ID logging, and >15 timeline truncation notice (clean commit a300ffb, PROMPT_VERSION=v2.6)",
+      "cost_usd": 0.314811,
       "metrics": {
         "recall_at_5": 0.944569,
         "hit_at_5": 1.0,
@@ -280,7 +298,7 @@
         "ndcg_at_10": 0.982366,
         "context_precision_at_5": 0.320132,
         "answer_correctness": 0.990991,
-        "faithfulness_observed": 1.0,
+        "faithfulness_observed": 0.990991,
         "citation_validity": 1.0,
         "false_abstention_rate": 0.0,
         "coverage": 1.0,
@@ -293,24 +311,24 @@
         "matched_answerable_n": 111,
         "recall_at_5_delta": 0.255236,
         "recall_at_5_ci95": [
-          0.182162,
-          0.331593
+          0.181787,
+          0.33413
         ],
         "hit_at_5_delta": 0.227723,
         "hit_at_5_ci95": [
           0.148515,
-          0.306931
+          0.316832
         ],
         "hit_at_5_mcnemar_p": 2.4e-07,
         "mrr_at_10_delta": 0.483377,
         "mrr_at_10_ci95": [
-          0.40385,
-          0.564043
+          0.405334,
+          0.562393
         ],
         "ndcg_at_10_delta": 0.449053,
         "ndcg_at_10_ci95": [
-          0.375414,
-          0.523163
+          0.376852,
+          0.524254
         ],
         "answer_correctness_delta": 0.423423,
         "answer_correctness_ci95": [
@@ -326,6 +344,8 @@
         "correctness_pass_to_fail_count": 0
       },
       "incremental_vs_prev_rung": {
+        "matched_retrieval_n": 101,
+        "matched_answerable_n": 111,
         "recall_at_5_delta": 0.0,
         "recall_at_5_ci95": [
           0.0,
@@ -349,15 +369,15 @@
         "answer_correctness_delta": 0.063063,
         "answer_correctness_ci95": [
           0.018018,
-          0.108108
+          0.117117
         ],
         "false_abstention_rate_delta": 0.0,
         "false_abstention_rate_ci95": [
           0.0,
           0.0
         ],
-        "correctness_fail_to_pass_count": 7,
-        "correctness_pass_to_fail_count": 0
+        "correctness_fail_to_pass_count": 8,
+        "correctness_pass_to_fail_count": 1
       }
     }
   ]
