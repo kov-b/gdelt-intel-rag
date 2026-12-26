@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import uuid
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
+from pydantic import ValidationError
 
 from gdelt_intel.agent.guardrails import verify_citations
 from gdelt_intel.agent.nodes._common import (
@@ -18,10 +20,12 @@ from gdelt_intel.agent.nodes._common import (
     _emit,
     _llm_structured_traced,
     _logger,
+    _record_usage_stop_reason,
     _update_budget_tokens,
 )
 from gdelt_intel.agent.sanitize import extract_allowed_domains, sanitize_output
 from gdelt_intel.agent.state import AgentState, CitationResponse, extract_deps
+from gdelt_intel.llm.base import StructuredOutputError
 from gdelt_intel.llm.resilience import ProviderUnavailableError
 from gdelt_intel.retrieval.budget import ContextBudgetPacker
 from gdelt_intel.retrieval.dense import RetrievedChunk
@@ -34,8 +38,11 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
 
     budget_err = _check_budget(state, deps)
     if budget_err is not None:
+        flags = dict(state.get("flags") or {})
+        if budget_err == "run_timeout":
+            flags["timeout_error"] = True
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
-        return {"abstained": True, "abstain_reason": budget_err}
+        return {"abstained": True, "abstain_reason": budget_err, "flags": flags}
 
     retrieved = list(state.get("retrieved") or [])
     if not retrieved:
@@ -120,6 +127,7 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
     question = str(state.get("question", ""))
     prompt = f"Question: {question}\n\nEvidence:\n" + "\n\n".join(doc_blocks)
     budgets = dict(state.get("budgets") or {})
+    flags = dict(state.get("flags") or {})
     task = str((state.get("intent") or {}).get("task", "lookup"))
     if task == "timeline":
         sys_instruction = _SYSTEM_TIMELINE_ANSWER
@@ -142,15 +150,66 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
             temperature=0.0,
             max_output_tokens=max_out_tokens,
         )
-        budgets = _update_budget_tokens(budgets, usage.input_tokens, usage.output_tokens)
+        budgets = _update_budget_tokens(
+            budgets,
+            usage.input_tokens,
+            usage.output_tokens,
+            thinking_tokens=usage.thinking_tokens,
+            cached_input_tokens=usage.cached_input_tokens,
+        )
+        flags = _record_usage_stop_reason(flags, usage)
+    except StructuredOutputError as exc:
+        _logger.warning("generate_cited_answer_structured_error", error=str(exc), kind=exc.kind)
+        if exc.usage is not None:
+            budgets = _update_budget_tokens(
+                budgets,
+                exc.usage.input_tokens,
+                exc.usage.output_tokens,
+                thinking_tokens=exc.usage.thinking_tokens,
+                cached_input_tokens=exc.usage.cached_input_tokens,
+            )
+            flags = _record_usage_stop_reason(flags, exc.usage)
+        if exc.kind == "max_tokens":
+            flags["cutoff_answer"] = True
+            reason_code = "max_tokens_cutoff"
+        elif exc.kind == "refusal":
+            flags["refusal_answer"] = True
+            reason_code = "model_refusal"
+        else:
+            flags["schema_error"] = True
+            reason_code = "schema_error"
+        await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
+        return {
+            "abstained": True,
+            "abstain_reason": reason_code,
+            "budgets": budgets,
+            "flags": flags,
+        }
     except ProviderUnavailableError as exc:
         _logger.warning("generate_cited_answer_provider_unavailable", error=str(exc))
+        flags["provider_error"] = True
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
-        return {"abstained": True, "abstain_reason": "provider_unavailable", "budgets": budgets}
+        return {
+            "abstained": True,
+            "abstain_reason": "provider_unavailable",
+            "budgets": budgets,
+            "flags": flags,
+        }
     except Exception as exc:
         _logger.warning("generate_cited_answer_failed", error=str(exc))
+        if isinstance(exc, (ValidationError, json.JSONDecodeError)):
+            flags["schema_error"] = True
+            reason_code = "schema_error"
+        else:
+            flags["provider_error"] = True
+            reason_code = "generation_error"
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
-        return {"abstained": True, "abstain_reason": "generation_error", "budgets": budgets}
+        return {
+            "abstained": True,
+            "abstain_reason": reason_code,
+            "budgets": budgets,
+            "flags": flags,
+        }
 
     budgets["latency_ms"] = _elapsed_ms(deps)
     await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")
@@ -159,6 +218,7 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
         "abstained": cited_resp.abstained,
         "abstain_reason": cited_resp.abstain_reason or "",
         "budgets": budgets,
+        "flags": flags,
     }
 
 

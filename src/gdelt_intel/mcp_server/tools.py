@@ -381,7 +381,7 @@ async def execute_query_event_metrics(
         span.set_attribute("gen_ai.data_source.id", "postgres_events")
         async with tenant_tx(conn, auth_ctx):
             async with conn.cursor() as cur:
-                await cur.execute("SET LOCAL statement_timeout = 3000")
+                await cur.execute("SET LOCAL statement_timeout = 15000")
                 await cur.execute(sql, sql_params)
                 rows = await cur.fetchall()
         span.set_attribute("gdelt.returned_count", len(rows))

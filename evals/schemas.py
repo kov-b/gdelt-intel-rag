@@ -179,6 +179,14 @@ class PerQueryRecord(BaseModel):
     generation_usage: LLMUsage
     generation_cost_usd: float = 0.0
     judge_cost_usd: float = 0.0
+    provider_error: bool = False
+    schema_error: bool = False
+    tool_error: bool = False
+    timeout_error: bool = False
+    intent_fallback: bool = False
+    cutoff_answer: bool = False
+    refusal_answer: bool = False
+    stop_reason: str = ""
 
 
 class EvalMetricsSummary(BaseModel):
@@ -208,6 +216,17 @@ class EvalMetricsSummary(BaseModel):
     tokens: dict[str, float]
     cost_usd_per_1k_queries: float
     cost_usd_per_successful_answer: float
+    provider_error_queries: int = 0
+    schema_error_queries: int = 0
+    tool_error_queries: int = 0
+    timeout_error_queries: int = 0
+    failed_abstention_queries: int = 0
+    rbac_failed_queries: int = 0
+    rbac_passed_queries: int = 0
+    rbac_pass_rate: float = 1.0
+    intent_fallback_queries: int = 0
+    cutoff_queries: int = 0
+    refusal_queries: int = 0
 
 
 class EvalRunReport(BaseModel):

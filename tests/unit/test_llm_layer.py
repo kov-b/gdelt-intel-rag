@@ -359,7 +359,7 @@ async def test_openai_anthropic_providers_and_cache_token_telemetry(tmp_path: Pa
         _env_file=None,
         llm_provider="openai",
         openai_api_key=SecretStr("sk-test"),
-        llm_model="gpt-5-mini",
+        llm_model="gpt-6.1-terra",
     )
     built_oai = build_llm_client(s_oai)
     assert isinstance(built_oai, OpenAICompatLLMClient)
@@ -368,12 +368,13 @@ async def test_openai_anthropic_providers_and_cache_token_telemetry(tmp_path: Pa
         return httpx.Response(
             200,
             json={
-                "model": "gpt-5-mini",
-                "choices": [{"message": {"content": "hello cached"}}],
+                "model": "gpt-6.1-terra",
+                "choices": [{"message": {"content": "hello cached"}, "finish_reason": "stop"}],
                 "usage": {
                     "prompt_tokens": 120,
                     "completion_tokens": 15,
                     "prompt_tokens_details": {"cached_tokens": 80},
+                    "completion_tokens_details": {"reasoning_tokens": 5},
                 },
             },
         )
@@ -381,8 +382,10 @@ async def test_openai_anthropic_providers_and_cache_token_telemetry(tmp_path: Pa
     async with httpx.AsyncClient(transport=httpx.MockTransport(_oai_handler)) as hc:
         oai = OpenAICompatLLMClient(
             base_url="https://api.openai.com/v1",
-            model="gpt-5-mini",
+            model="gpt-6.1-terra",
             api_key="sk-test",
+            is_openai_api=True,
+            reasoning_effort="low",
             client=hc,
         )
         txt, u_oai = await oai.generate_text(prompt="hi", system_instruction="sys")
@@ -390,6 +393,8 @@ async def test_openai_anthropic_providers_and_cache_token_telemetry(tmp_path: Pa
         assert u_oai.input_tokens == 120
         assert u_oai.cached_input_tokens == 80
         assert u_oai.output_tokens == 15
+        assert u_oai.thinking_tokens == 5
+        assert u_oai.stop_reason == "stop"
 
     # Anthropic factory + ephemeral cache_control + cache_read_input_tokens + structured JSON
     s_ant = Settings(

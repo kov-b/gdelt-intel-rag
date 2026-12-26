@@ -14,12 +14,16 @@ from evals.metrics import (
 from evals.schemas import GoldenItem, JudgeVerdictRecord
 from gdelt_intel.llm.base import LLMClient, LLMUsage
 
-CORRECTNESS_PROMPT_VERSION = "correctness_v1"
+CORRECTNESS_PROMPT_VERSION = "correctness_v3"
 
 _CORRECTNESS_SYSTEM = (
     "You are an evaluation judge scoring factual recall against expected key claims. "
+    "Two-letter place codes are ISO country codes, so CA is Canada, IN is India, and DE is "
+    "Germany. "
     "Mark correct=true ONLY if Candidate Answer accurately conveys the substance of the "
-    "Expected Claims without contradicting them or abstaining. Otherwise mark correct=false."
+    "Expected Claims without contradicting them or abstaining. Otherwise mark correct=false. "
+    "Extra details that are not in the Expected Claims are not a reason to mark false, unless "
+    "they contradict an Expected Claim."
 )
 
 _PREMISE_SYSTEM = (

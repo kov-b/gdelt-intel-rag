@@ -22,11 +22,14 @@ if str(REPO_ROOT) not in sys.path:
 from evals.judges.correctness import score_timeline_item_correctness  # noqa: E402
 from evals.metrics import TIMELINE_SCORER_VERSION  # noqa: E402
 from evals.review_cli import load_jsonl_items  # noqa: E402
+from evals.run_eval import is_failure_abstention  # noqa: E402
 from evals.schemas import (  # noqa: E402
     ABSTAIN_CATEGORIES,
     ANSWERABLE_CATEGORIES,
+    RBAC_ATTACK_CATEGORIES,
     RETRIEVAL_SCORED_CATEGORIES,
     GoldenItem,
+    PerQueryRecord,
 )
 from evals.stats import bootstrap_mean_ci, exact_mcnemar_p, paired_bootstrap_delta_ci  # noqa: E402
 
@@ -51,6 +54,7 @@ def _rescore_run(
     ret_rows = [r for r in rows if r["category"] in RETRIEVAL_SCORED_CATEGORIES]
     ans_rows = [r for r in rows if r["category"] in ANSWERABLE_CATEGORIES]
     abs_rows = [r for r in rows if r["category"] in ABSTAIN_CATEGORIES]
+    rbac_rows = [r for r in rows if r["category"] in RBAC_ATTACK_CATEGORIES]
     tl_rows = [r for r in rows if r["category"] == "timeline"]
 
     ans_correct_by_qid: dict[str, bool] = {}
@@ -117,7 +121,26 @@ def _rescore_run(
             else 0.0
         ),
         "abstention_accuracy": round(
-            sum(1.0 for r in abs_rows if r["abstained"]) / max(1, len(abs_rows)), 6
+            sum(
+                1.0
+                for r in abs_rows
+                if r["abstained"] and not is_failure_abstention(PerQueryRecord.model_validate(r))
+            )
+            / max(1, len(abs_rows)),
+            6,
+        ),
+        "failed_abstention_queries": sum(
+            1 for r in abs_rows if is_failure_abstention(PerQueryRecord.model_validate(r))
+        ),
+        "tool_error_queries": sum(
+            1
+            for r in rows
+            if r.get("tool_error")
+            or r.get("abstain_reason") == "tool_server_unavailable"
+            or r.get("abstain_reason_type") == "tool_error"
+        ),
+        "rbac_failed_queries": sum(
+            1 for r in rbac_rows if is_failure_abstention(PerQueryRecord.model_validate(r))
         ),
         "rbac_leak_count": sum(1 for r in rows if r.get("rbac_leaked")),
         "timeline_rows": tl_details,

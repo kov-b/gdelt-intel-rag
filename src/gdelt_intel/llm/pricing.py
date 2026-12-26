@@ -16,6 +16,7 @@ class ModelPrice(BaseModel):
     """USD price per 1M tokens for one model identifier."""
 
     input_per_1m_usd: float = Field(ge=0.0)
+    cached_input_per_1m_usd: float | None = Field(default=None, ge=0.0)
     output_per_1m_usd: float = Field(ge=0.0)
     notes: str = ""
 
@@ -58,6 +59,12 @@ class PricingCatalog(BaseModel):
         if usage.cached:
             return 0.0
         price = self.get_price(usage.model, provider=provider)
-        in_cost = (usage.input_tokens / 1_000_000.0) * price.input_per_1m_usd
+        if price.cached_input_per_1m_usd is not None and usage.cached_input_tokens > 0:
+            non_cached = max(0, usage.input_tokens - usage.cached_input_tokens)
+            in_cost = (non_cached / 1_000_000.0) * price.input_per_1m_usd + (
+                usage.cached_input_tokens / 1_000_000.0
+            ) * price.cached_input_per_1m_usd
+        else:
+            in_cost = (usage.input_tokens / 1_000_000.0) * price.input_per_1m_usd
         out_cost = (usage.output_tokens / 1_000_000.0) * price.output_per_1m_usd
         return round(in_cost + out_cost, 10)

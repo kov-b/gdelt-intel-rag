@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
+from pydantic import ValidationError
 
 from gdelt_intel.agent.nodes._common import (
     _SYSTEM_PARSE_INTENT,
@@ -16,9 +18,11 @@ from gdelt_intel.agent.nodes._common import (
     _emit,
     _llm_structured_traced,
     _logger,
+    _record_usage_stop_reason,
     _update_budget_tokens,
 )
 from gdelt_intel.agent.state import AgentDeps, AgentState, ReformulatedQuery, extract_deps
+from gdelt_intel.llm.base import StructuredOutputError
 from gdelt_intel.retrieval.sparse import extract_exact_identifiers
 
 _CAMEO_ROOT_CODE_RE = re.compile(r"\broot\s+code\s+(\d{2})\b", re.IGNORECASE)
@@ -310,6 +314,7 @@ async def reformulate_node(state: AgentState, config: RunnableConfig) -> dict[st
     question = str(state.get("question", ""))
     old_plan = list(state.get("plan") or [])
     budgets = dict(state.get("budgets") or {})
+    flags = dict(state.get("flags") or {})
     round_num = int(state.get("rounds", 0))
 
     new_query = f"{question[:460]} news update {round_num + 1}".strip()[:512]
@@ -331,7 +336,14 @@ async def reformulate_node(state: AgentState, config: RunnableConfig) -> dict[st
                 temperature=0.0,
                 max_output_tokens=150,
             )
-            budgets = _update_budget_tokens(budgets, usage.input_tokens, usage.output_tokens)
+            budgets = _update_budget_tokens(
+                budgets,
+                usage.input_tokens,
+                usage.output_tokens,
+                thinking_tokens=usage.thinking_tokens,
+                cached_input_tokens=usage.cached_input_tokens,
+            )
+            flags = _record_usage_stop_reason(flags, usage)
             if reform.query.strip():
                 new_query = reform.query.strip()[:512]
             new_df, new_dt = _clamp_date_window(
@@ -339,8 +351,29 @@ async def reformulate_node(state: AgentState, config: RunnableConfig) -> dict[st
                 reform.date_to,
                 max_days=deps.settings.mcp_max_window_days,
             )
+        except StructuredOutputError as exc:
+            _logger.warning("reformulate_llm_fallback", error=str(exc), kind=exc.kind)
+            if exc.usage is not None:
+                budgets = _update_budget_tokens(
+                    budgets,
+                    exc.usage.input_tokens,
+                    exc.usage.output_tokens,
+                    thinking_tokens=exc.usage.thinking_tokens,
+                    cached_input_tokens=exc.usage.cached_input_tokens,
+                )
+                flags = _record_usage_stop_reason(flags, exc.usage)
+            if exc.kind == "max_tokens":
+                flags["cutoff_answer"] = True
+            elif exc.kind == "refusal":
+                flags["refusal_answer"] = True
+            else:
+                flags["schema_error"] = True
         except Exception as exc:
             _logger.warning("reformulate_llm_fallback", error=str(exc))
+            if isinstance(exc, (ValidationError, json.JSONDecodeError)):
+                flags["schema_error"] = True
+            else:
+                flags["provider_error"] = True
 
     updated_plan: list[dict[str, Any]] = []
     for spec in old_plan:
@@ -355,4 +388,4 @@ async def reformulate_node(state: AgentState, config: RunnableConfig) -> dict[st
 
     budgets["latency_ms"] = _elapsed_ms(deps)
     await _emit(deps, "STEP_FINISHED", stepName="reformulate")
-    return {"plan": updated_plan, "abstain_reason": "", "budgets": budgets}
+    return {"plan": updated_plan, "abstain_reason": "", "budgets": budgets, "flags": flags}

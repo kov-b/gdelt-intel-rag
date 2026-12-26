@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     db_pool_min: int = Field(default=1, ge=1, le=50)
     db_pool_max: int = Field(default=10, ge=1, le=100)
-    db_statement_timeout_ms: int = Field(default=3000, ge=100, le=60_000)
+    db_statement_timeout_ms: int = Field(default=15_000, ge=100, le=60_000)
     langgraph_strict_msgpack: bool = True
     checkpoint_ttl_hours: int = Field(default=168, ge=1, le=8760)
     kill_switch_disable_cache_and_tools: bool = False
@@ -96,9 +96,11 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     anthropic_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("https://api.anthropic.com"))
     llm_model: str | None = None
+    judge_provider: str = "vertex"
     judge_model: str | None = None
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    llm_timeout_sec: int = Field(default=30, ge=1, le=300)
+    llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    llm_timeout_sec: int = Field(default=120, ge=1, le=300)
     llm_max_retries: int = Field(default=4, ge=0, le=10)
     eval_llm_cache: bool = False
     eval_llm_cache_dir: Path = Path(".cache/eval_llm")
@@ -143,7 +145,7 @@ class Settings(BaseSettings):
     mcp_server_url: AnyHttpUrl = Field(default=AnyHttpUrl("http://localhost:8001/mcp"))
     mcp_use_google_id_token: bool = False
     mcp_allowed_tools: str = "hybrid_search,query_event_metrics"
-    mcp_tool_timeout_sec: float = Field(default=5.0, gt=0.0, le=60.0)
+    mcp_tool_timeout_sec: float = Field(default=20.0, gt=0.0, le=60.0)
     mcp_max_top_k: int = Field(default=20, ge=1, le=100)
     mcp_max_window_days: int = Field(default=31, ge=1, le=365)
     mcp_rate_limit_per_min: int = Field(default=120, ge=1)
@@ -153,7 +155,7 @@ class Settings(BaseSettings):
     harness_max_context_tokens: int = Field(default=4000, ge=128)
     harness_compact_thread_tokens: int = Field(default=1500, ge=128)
     harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
-    harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)
+    harness_run_timeout_sec: int = Field(default=180, ge=1, le=600)
     abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     citation_drop_policy: Literal["keep_supported", "legacy_ratio"] = "keep_supported"
     freshness_slo_minutes: int = Field(default=45, ge=1, le=10_080)

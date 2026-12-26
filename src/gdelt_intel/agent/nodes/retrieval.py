@@ -263,8 +263,11 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
 
     budget_err = _check_budget(state, deps)
     if budget_err is not None:
+        flags = dict(state.get("flags") or {})
+        if budget_err == "run_timeout":
+            flags["timeout_error"] = True
         await _emit(deps, "STEP_FINISHED", stepName="call_mcp_tools")
-        return {"abstained": True, "abstain_reason": budget_err}
+        return {"abstained": True, "abstain_reason": budget_err, "flags": flags}
 
     rounds = int(state.get("rounds", 0))
     if rounds >= deps.settings.harness_max_tool_rounds:
@@ -291,8 +294,10 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
         )
     except (MCPError, httpx.TransportError, TimeoutError, OSError) as exc:
         _logger.warning("mcp_tool_server_unavailable", error=str(exc))
+        flags = dict(state.get("flags") or {})
+        flags["tool_error"] = True
         await _emit(deps, "STEP_FINISHED", stepName="call_mcp_tools")
-        return {"abstained": True, "abstain_reason": "tool_server_unavailable"}
+        return {"abstained": True, "abstain_reason": "tool_server_unavailable", "flags": flags}
 
     retrieved_by_id: dict[str, dict[str, Any]] = {
         str(it["chunk_id"]): dict(it) for it in (state.get("retrieved") or []) if it.get("chunk_id")
@@ -334,8 +339,13 @@ async def call_mcp_tools_node(state: AgentState, config: RunnableConfig) -> dict
                 )
             except (MCPError, httpx.TransportError, TimeoutError, OSError) as exc:
                 _logger.warning("mcp_timeline_followup_unavailable", error=str(exc))
+                flags["tool_error"] = True
                 await _emit(deps, "STEP_FINISHED", stepName="call_mcp_tools")
-                return {"abstained": True, "abstain_reason": "tool_server_unavailable"}
+                return {
+                    "abstained": True,
+                    "abstain_reason": "tool_server_unavailable",
+                    "flags": flags,
+                }
             _ingest_tool_results(
                 follow_results,
                 deps=deps,

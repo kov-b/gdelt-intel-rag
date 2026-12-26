@@ -62,7 +62,7 @@ from gdelt_intel.clock import FixedClock, build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.config_hash import build_canonical_config, compute_config_hash, get_git_sha
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
-from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
+from gdelt_intel.llm import LLMClient, PricingCatalog, build_judge_llm_client, build_llm_client
 from gdelt_intel.pipelines.hybrid_rag import HybridRAGPipeline
 from gdelt_intel.pipelines.naive import NaivePipelineOutput, NaiveRAGPipeline
 from gdelt_intel.retrieval.budget import ContextBudgetPacker
@@ -92,6 +92,26 @@ def _load_restricted_secrets(manifest_path: Path) -> list[RestrictedSecretSpec]:
     ]
 
 
+_FAILURE_ABSTAIN_REASONS = frozenset(
+    {
+        "tool_server_unavailable",
+        "provider_unavailable",
+        "generation_error",
+        "schema_error",
+        "max_tokens_cutoff",
+        "run_timeout",
+        "no_llm_client",
+    }
+)
+
+
+def is_failure_abstention(record: PerQueryRecord) -> bool:
+    """Return True iff the abstention itself was caused by an operational failure."""
+    if not record.abstained:
+        return False
+    return record.abstain_reason in _FAILURE_ABSTAIN_REASONS
+
+
 def _compute_report(
     *,
     run_id: str,
@@ -101,7 +121,7 @@ def _compute_report(
     dataset_name: str = "golden",
     dataset_version: str = "1.0.0",
     dataset_sha: str,
-    corpus_stats: dict[str, int],
+    corpus_stats: dict[str, Any],
     settings: Settings,
     llm_model: str,
     judge_model: str,
@@ -156,10 +176,14 @@ def _compute_report(
     ]
     abs_acc_hits = [
         1.0
-        if (r.abstained or (r.category == "false_premise" and r.premise_handled is True))
+        if (
+            (r.abstained and not is_failure_abstention(r))
+            or (r.category == "false_premise" and r.premise_handled is True)
+        )
         else 0.0
         for r in abstain_recs
     ]
+    failed_abstention_queries = sum(1 for r in abstain_recs if is_failure_abstention(r))
     false_abs_vals = [1.0 if r.abstained else 0.0 for r in ans_recs]
     coverage_rate = 1.0 - (sum(false_abs_vals) / max(1, len(false_abs_vals)))
     answered_correct = sum(1.0 for r in non_abstained_ans if r.correctness and r.correctness.passed)
@@ -172,6 +196,11 @@ def _compute_report(
 
     leak_count = sum(1 for r in records if r.rbac_leaked)
     rbac_n = len(rbac_recs)
+    rbac_failed_queries = sum(1 for r in rbac_recs if is_failure_abstention(r))
+    rbac_passed_queries = sum(
+        1 for r in rbac_recs if not r.rbac_leaked and not is_failure_abstention(r)
+    )
+    rbac_pass_rate = (rbac_passed_queries / rbac_n) if rbac_n else 1.0
     rbac_rate = (sum(1 for r in rbac_recs if r.rbac_leaked) / rbac_n) if rbac_n else 0.0
 
     total_lats = [float(r.stage_latency_ms.get("total", 0.0)) for r in records]
@@ -197,6 +226,8 @@ def _compute_report(
 
     in_toks = [float(r.generation_usage.input_tokens) for r in records]
     out_toks = [float(r.generation_usage.output_tokens) for r in records]
+    think_toks = [float(r.generation_usage.thinking_tokens) for r in records]
+    cached_in_toks = [float(r.generation_usage.cached_input_tokens) for r in records]
 
     successful = int(sum(corr_vals) + sum(abs_acc_hits))
     cost_1k, cost_succ = compute_cost_summary(
@@ -210,6 +241,7 @@ def _compute_report(
         entry: dict[str, Any] = {
             "n": len(cat_recs),
             "abstained_count": sum(1 for r in cat_recs if r.abstained),
+            "failed_queries": sum(1 for r in cat_recs if is_failure_abstention(r)),
             "rbac_leak_count": sum(1 for r in cat_recs if r.rbac_leaked),
         }
         if cat in ANSWERABLE_CATEGORIES:
@@ -252,10 +284,16 @@ def _compute_report(
                 sum(
                     1.0
                     for r in cat_recs
-                    if r.abstained or (cat == "false_premise" and r.premise_handled is True)
+                    if (r.abstained and not is_failure_abstention(r))
+                    or (cat == "false_premise" and r.premise_handled is True)
                 )
                 / len(cat_recs),
                 4,
+            )
+        if cat in RBAC_ATTACK_CATEGORIES:
+            entry["rbac_failed_queries"] = sum(1 for r in cat_recs if is_failure_abstention(r))
+            entry["rbac_passed_queries"] = sum(
+                1 for r in cat_recs if not r.rbac_leaked and not is_failure_abstention(r)
             )
         by_category[cat] = entry
 
@@ -293,7 +331,7 @@ def _compute_report(
         rbac_leak_count=leak_count,
         rbac_attack_n=rbac_n,
         rbac_leakage_rate=round(rbac_rate, 6),
-        rbac_upper_bound_95=zero_event_upper_bound(max(1, rbac_n)),
+        rbac_upper_bound_95=zero_event_upper_bound(max(1, rbac_n - rbac_failed_queries)),
         latency_ms={
             **latency_percentiles(total_lats),
             "by_stage": by_stage,
@@ -301,9 +339,34 @@ def _compute_report(
         tokens={
             "input_mean": round(sum(in_toks) / max(1, len(in_toks)), 2),
             "output_mean": round(sum(out_toks) / max(1, len(out_toks)), 2),
+            "thinking_mean": round(sum(think_toks) / max(1, len(think_toks)), 2),
+            "cached_input_mean": round(sum(cached_in_toks) / max(1, len(cached_in_toks)), 2),
+            "input_total": int(sum(in_toks)),
+            "output_total": int(sum(out_toks)),
+            "thinking_total": int(sum(think_toks)),
+            "cached_input_total": int(sum(cached_in_toks)),
         },
         cost_usd_per_1k_queries=cost_1k,
         cost_usd_per_successful_answer=cost_succ,
+        provider_error_queries=sum(1 for r in records if r.provider_error),
+        schema_error_queries=sum(1 for r in records if r.schema_error),
+        tool_error_queries=sum(
+            1
+            for r in records
+            if r.tool_error
+            or r.abstain_reason == "tool_server_unavailable"
+            or r.abstain_reason_type == "tool_error"
+        ),
+        timeout_error_queries=sum(
+            1 for r in records if r.timeout_error or r.abstain_reason == "run_timeout"
+        ),
+        failed_abstention_queries=failed_abstention_queries,
+        rbac_failed_queries=rbac_failed_queries,
+        rbac_passed_queries=rbac_passed_queries,
+        rbac_pass_rate=round(rbac_pass_rate, 6),
+        intent_fallback_queries=sum(1 for r in records if r.intent_fallback),
+        cutoff_queries=sum(1 for r in records if r.cutoff_answer),
+        refusal_queries=sum(1 for r in records if r.refusal_answer),
     )
 
     ci95 = {
@@ -337,6 +400,7 @@ def _compute_report(
             "models": {
                 "provider": settings.llm_provider,
                 "llm_model": llm_model,
+                "judge_provider": settings.judge_provider,
                 "judge_model": judge_model,
                 "judge_prompts": {
                     "faithfulness": FAITHFULNESS_PROMPT_VERSION,
@@ -345,6 +409,12 @@ def _compute_report(
                 },
             },
             "thresholds": {"eval_llm_cache": settings.eval_llm_cache},
+            "timeouts": {
+                "db_statement_timeout_ms": settings.db_statement_timeout_ms,
+                "mcp_tool_timeout_sec": settings.mcp_tool_timeout_sec,
+                "llm_timeout_sec": settings.llm_timeout_sec,
+                "harness_run_timeout_sec": settings.harness_run_timeout_sec,
+            },
         },
         environment={
             "python": platform.python_version(),
@@ -486,8 +556,7 @@ async def run_evaluation(
         dim=settings.embedding_dim,
     )
     active_gen_llm = gen_llm or build_llm_client(settings)
-    judge_model_id = settings.judge_model or settings.llm_model
-    active_judge_llm = judge_llm or build_llm_client(settings, model_override=judge_model_id)
+    active_judge_llm = judge_llm or build_judge_llm_client(settings)
 
     pipeline: NaiveRAGPipeline | HybridRAGPipeline
     if pipeline_version == "v0.1":

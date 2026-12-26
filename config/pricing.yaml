@@ -81,3 +81,27 @@ models:
     input_per_1m_usd: 1.25
     output_per_1m_usd: 10.00
     notes: "Vertex AI generative-ai/pricing <=200k context checked 2026-12-14"
+  gpt-6.2-sol:
+    input_per_1m_usd: 2.00
+    cached_input_per_1m_usd: 0.10
+    output_per_1m_usd: 10.00
+    notes: "OpenAI Dec 2026 standard list rate (replaces retired gpt-5); reasoning tokens billed as output"
+  gpt-6.1-terra:
+    input_per_1m_usd: 1.00
+    cached_input_per_1m_usd: 0.05
+    output_per_1m_usd: 5.00
+    notes: "OpenAI Dec 2026 standard list rate (replaces retired gpt-5-mini); reasoning tokens billed as output"
+  claude-haiku-5-5:
+    input_per_1m_usd: 0.10
+    cached_input_per_1m_usd: 0.01
+    output_per_1m_usd: 0.50
+    notes: "Anthropic Dec 2026 list rate <=100k context; thinking tokens billed as output"
+  claude-sonnet-5-6:
+    input_per_1m_usd: 2.00
+    cached_input_per_1m_usd: 0.10
+    output_per_1m_usd: 10.00
+    notes: "Anthropic Dec 2026 list rate; thinking tokens billed as output"
+  Qwen/Qwen3-8B-FP8:
+    input_per_1m_usd: 0.0
+    output_per_1m_usd: 0.0
+    notes: "Self-hosted vLLM/SGLang on GPU VM (billed hourly, not per token)"

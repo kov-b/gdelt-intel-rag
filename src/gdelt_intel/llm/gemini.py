@@ -7,19 +7,37 @@ import json
 import random
 import re
 import time
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 from pydantic import BaseModel, ValidationError
 
-from gdelt_intel.llm.base import LLMUsage
+from gdelt_intel.llm.base import LLMUsage, StructuredOutputError
 from gdelt_intel.llm.cache import EvalDiskCache
 
 T = TypeVar("T", bound=BaseModel)
 
 _RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504})
+_GEMINI_REFUSAL_REASONS = frozenset({"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"})
+
+
+def _normalize_gemini_stop_reason(response: Any) -> str:
+    candidates = getattr(response, "candidates", None) or []
+    if not candidates:
+        return "stop"
+    raw = getattr(candidates[0], "finish_reason", None)
+    if raw is None:
+        return "stop"
+    name = str(getattr(raw, "name", raw)).upper()
+    if name.endswith("MAX_TOKENS"):
+        return "max_tokens"
+    if any(tok in name for tok in _GEMINI_REFUSAL_REASONS):
+        return "refusal"
+    if name.endswith("STOP"):
+        return "stop"
+    return name.lower()
 
 
 class GeminiLLMClient:
@@ -31,7 +49,7 @@ class GeminiLLMClient:
         api_key: str = "",
         model: str,
         temperature: float = 0.0,
-        timeout_sec: int = 30,
+        timeout_sec: int = 120,
         max_retries: int = 4,
         cache: EvalDiskCache | None = None,
         client: Any | None = None,
@@ -104,11 +122,14 @@ class GeminiLLMClient:
                 cached_tok = int(getattr(meta, "cached_content_token_count", 0) or 0)
                 cand_tok = int(getattr(meta, "candidates_token_count", 0) or 0)
                 thought_tok = int(getattr(meta, "thoughts_token_count", 0) or 0)
+                stop_reason = _normalize_gemini_stop_reason(response)
                 usage = LLMUsage(
                     model=self._model,
                     input_tokens=in_tok,
                     cached_input_tokens=cached_tok,
                     output_tokens=cand_tok + thought_tok,
+                    thinking_tokens=thought_tok,
+                    stop_reason=stop_reason,
                     cached=False,
                     latency_ms=latency_ms,
                 )
@@ -198,6 +219,13 @@ class GeminiLLMClient:
             thinking_config=self._thinking_config(),
         )
         text, usage = await self._call_with_retry(prompt=prompt, config=config)
+        if usage.stop_reason == "refusal":
+            raise StructuredOutputError(
+                "Gemini refused structured output",
+                usage=usage,
+                stop_reason="refusal",
+                kind="refusal",
+            )
         try:
             parsed = schema.model_validate_json(text)
         except ValidationError:
@@ -216,9 +244,29 @@ class GeminiLLMClient:
                 input_tokens=usage.input_tokens + retry_usage.input_tokens,
                 cached_input_tokens=usage.cached_input_tokens + retry_usage.cached_input_tokens,
                 output_tokens=usage.output_tokens + retry_usage.output_tokens,
+                thinking_tokens=usage.thinking_tokens + retry_usage.thinking_tokens,
+                stop_reason=retry_usage.stop_reason,
                 cached=False,
                 latency_ms=round(usage.latency_ms + retry_usage.latency_ms, 2),
             )
-            parsed = schema.model_validate_json(text)
+            if usage.stop_reason == "refusal":
+                raise StructuredOutputError(
+                    "Gemini refused structured output",
+                    usage=usage,
+                    stop_reason="refusal",
+                    kind="refusal",
+                ) from None
+            try:
+                parsed = schema.model_validate_json(text)
+            except ValidationError as exc:
+                err_kind: Literal["schema_error", "max_tokens", "refusal"] = (
+                    "max_tokens" if usage.stop_reason == "max_tokens" else "schema_error"
+                )
+                raise StructuredOutputError(
+                    str(exc),
+                    usage=usage,
+                    stop_reason=usage.stop_reason,
+                    kind=err_kind,
+                ) from exc
         await self._cache.set(key, text=parsed.model_dump_json(), usage=usage)
         return parsed, usage

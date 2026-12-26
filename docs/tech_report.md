@@ -75,7 +75,7 @@ After shipping `v1.1.0` (`c8ecd66`), a line-by-line audit ([docs/AUDIT_v2.md](AU
 | `B-review` | Human (`$0`) | `done` | `450`-task RL sample spot-checked; `$0` path accepted in `ADR-010` |
 | `E-review` | Human (`$0`) | `partial` | `E2` timing (`0.43 min`) and `E3` `30`-item review done; `E1` 2-min demo video still open |
 | `Z0-cloud` | Cloud | `done` | `gen-lang-client-0524487169`, `\$300.00` credit (`2027-03-10`) + `\$4.87`, `GPUS_ALL_REGIONS = 1`, Vertex `global` smoke `PASS` |
-| `v2.5 TEST` | Vertex AI | `done` | Sealed `golden_v2.0.0` `TEST` (`n = 292`, `corr = 0.637`, `0/30` RBAC leaks, `\$0.5021` credit) |
+| `v2.5 TEST` | Vertex AI | `done` | Sealed `golden_v2.0.0` `TEST` (`n = 292`, `corr = 0.637`, `0/30` RBAC leaks, `\$0.5021` credit est., pre-fix 85/15 token split) |
 | `D1-l4` / `D3` / `D4` | GPU | `done` | Live `2×2` L4 (`SGLang FP8` `80.04 tok/s`), live scale-to-zero Cloud Run L4 (`min=0`, `403` unauth, `xgrammar` valid; `prefix_cache_hit: false`, `0` cached tokens), and live `D4` cascade (`10/10` exact + Vertex fallback); all cloud resources deleted (`0` services / `0` repos / `0` VMs / `0` disks) |
 | `Z4-deploy` | Cloud | `done (torn down)` | Full managed GCP Terraform (`Cloud SQL + Memorystore + Cloud Run api/mcp/migrate/seed`), live `/parity-check`, `cloud_smoke.py` (`0` leaks, MCP `403`, `AG-UI` SSE, `5/5` warm queries), `10×` cold starts (`p50 21.10 s`) & immediate `terraform destroy` (`0` billable resources left); optional always-on `$0/mo` URL ready with Neon + Upstash |
 | `D2-h100` / `C-gpu` | GPU | `not run` | `D2-h100` quota-gated; `C-gpu` hardware/budget gated per `ADR-010` (`<= \$25` Priority 3 cap) |

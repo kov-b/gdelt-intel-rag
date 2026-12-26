@@ -160,10 +160,36 @@ def _check_budget(state: AgentState, deps: AgentDeps) -> str | None:
 
 
 def _update_budget_tokens(
-    budgets: dict[str, Any], input_tokens: int, output_tokens: int
+    budgets: dict[str, Any],
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    thinking_tokens: int = 0,
+    cached_input_tokens: int = 0,
 ) -> dict[str, Any]:
     updated = dict(budgets)
+    updated["input_tokens"] = int(updated.get("input_tokens", 0)) + input_tokens
+    updated["output_tokens"] = int(updated.get("output_tokens", 0)) + output_tokens
+    updated["thinking_tokens"] = int(updated.get("thinking_tokens", 0)) + thinking_tokens
+    updated["cached_input_tokens"] = (
+        int(updated.get("cached_input_tokens", 0)) + cached_input_tokens
+    )
     updated["tokens_used"] = int(updated.get("tokens_used", 0)) + input_tokens + output_tokens
+    return updated
+
+
+def _record_usage_stop_reason(flags: dict[str, Any], usage: LLMUsage) -> dict[str, Any]:
+    updated = dict(flags)
+    reason = usage.stop_reason or ""
+    if reason:
+        reasons = list(updated.get("stop_reasons") or [])
+        reasons.append(reason)
+        updated["stop_reasons"] = reasons
+        updated["last_stop_reason"] = reason
+    if reason == "max_tokens":
+        updated["cutoff_answer"] = True
+    elif reason == "refusal":
+        updated["refusal_answer"] = True
     return updated
 
 
