@@ -108,12 +108,32 @@ def _build_timeline_bucket_specs(
     source_types = [
         str(st) for st in (intent.get("source_types") or []) if st in {"gdelt_event", "tenant_doc"}
     ][:2]
+    root_code = _extract_root_code(question)
 
     active_days: list[str] = []
     for m_payload in metric_payloads:
         for bucket in m_payload.get("buckets", []):
             if int(bucket.get("event_count", 0)) > 0 and bucket.get("bucket"):
                 active_days.append(str(bucket["bucket"]))
+
+    if root_code is not None:
+        df, dt_end = _clamp_date_window(
+            intent.get("date_from") or (min(active_days) if active_days else None),
+            intent.get("date_to") or (max(active_days) if active_days else None),
+            max_days=deps.settings.mcp_max_window_days,
+        )
+        rc_args: dict[str, Any] = {
+            "query": query_text,
+            "root_code": root_code,
+            "source_types": ["gdelt_event"],
+            "top_k": min(deps.settings.mcp_max_top_k, 20),
+        }
+        if df and dt_end:
+            rc_args["date_from"] = df
+            rc_args["date_to"] = dt_end
+        if countries:
+            rc_args["countries"] = countries
+        return [{"name": "hybrid_search", "arguments": rc_args}]
 
     sampled_days = _sample_timeline_days(active_days, max_days=3)
     specs: list[dict[str, Any]] = []

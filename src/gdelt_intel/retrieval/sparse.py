@@ -119,6 +119,11 @@ _EXACT_ID_SQL = """
                 SELECT COUNT(*)::int
                 FROM unnest(%s::text[]) AS needle
                 WHERE strpos(lower(c.text), needle) > 0
+            ) AS body_match_count,
+            (
+                SELECT COUNT(*)::int
+                FROM unnest(%s::text[]) AS needle
+                WHERE strpos(lower(c.text), needle) > 0
                    OR strpos(lower(c.title), needle) > 0
             ) AS match_count
         FROM chunks c
@@ -128,13 +133,14 @@ _EXACT_ID_SQL = """
               OR (c.tenant_id = %s AND c.access_role = ANY(%s))
           )
           AND (%s::text[] IS NULL OR c.source_type = ANY(%s::text[]))
+          AND c.tsv @@ websearch_to_tsquery('english', %s)
           AND EXISTS (
               SELECT 1
               FROM unnest(%s::text[]) AS needle
               WHERE strpos(lower(c.text), needle) > 0
                  OR strpos(lower(c.title), needle) > 0
           )
-        ORDER BY match_count DESC, c.chunk_id ASC
+        ORDER BY body_match_count DESC, match_count DESC, c.chunk_id ASC
         LIMIT %s
     )
     SELECT
@@ -150,12 +156,12 @@ _EXACT_ID_SQL = """
         m.token_count,
         m.event_date,
         m.country_iso2,
-        m.match_count::double precision,
+        (m.body_match_count + m.match_count)::double precision,
         d.untrusted_text,
         d.is_adversarial
     FROM matched m
     JOIN documents d ON d.doc_id = m.doc_id AND d.deleted_at IS NULL
-    ORDER BY m.match_count DESC, m.chunk_id ASC
+    ORDER BY m.body_match_count DESC, m.match_count DESC, m.chunk_id ASC
 """
 
 
@@ -179,12 +185,15 @@ async def exact_id_retrieve(
         return []
     roles = list(allowed_roles(auth_ctx.role))
     src_types = list(source_types) if source_types else None
+    tsquery_or = " OR ".join(f'"{n}"' for n in needles)
     params: tuple[Any, ...] = (
+        needles,
         needles,
         auth_ctx.tenant_id,
         roles,
         src_types,
         src_types,
+        tsquery_or,
         needles,
         top_k,
     )
@@ -219,6 +228,121 @@ async def exact_id_retrieve(
     return out
 
 
+_CHRONO_EVENT_SQL = """
+    SELECT
+        c.chunk_id,
+        c.doc_id,
+        c.tenant_id,
+        c.access_role,
+        c.source_type,
+        d.source_uri,
+        c.title,
+        c.chunk_index,
+        c.text,
+        c.token_count,
+        c.event_date,
+        c.country_iso2,
+        d.untrusted_text,
+        d.is_adversarial,
+        COUNT(*) OVER()::int AS total_matched
+    FROM chunks c
+    JOIN documents d ON d.doc_id = c.doc_id AND d.deleted_at IS NULL
+    WHERE c.deleted_at IS NULL
+      AND c.source_type = 'gdelt_event'
+      AND (
+          (c.tenant_id = 'global_public' AND c.access_role = 'public')
+          OR (c.tenant_id = %s AND c.access_role = ANY(%s))
+      )
+      AND (%s::date IS NULL OR c.event_date >= %s::date)
+      AND (%s::date IS NULL OR c.event_date <= %s::date)
+      AND (%s::text[] IS NULL OR TRIM(c.country_iso2) = ANY(%s::text[]))
+      AND EXISTS (
+          SELECT 1
+          FROM events e
+          WHERE e.cluster_id = d.cluster_id
+            AND e.root_code = %s::text
+      )
+    ORDER BY c.event_date ASC, d.cluster_id ASC, c.chunk_id ASC
+    LIMIT %s
+"""
+
+
+async def chronological_event_retrieve_with_total(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    auth_ctx: RequestAuthContext,
+    filters: QueryFilters,
+    top_k: int = 20,
+) -> tuple[list[RetrievedChunk], int]:
+    """Retrieve ACL-authorized GDELT event cards chronologically alongside exact match count."""
+    if top_k <= 0:
+        raise ValueError("top_k must be >= 1")
+    if not filters.root_code:
+        return [], 0
+    roles = list(allowed_roles(auth_ctx.role))
+    countries = [c.strip().upper() for c in filters.countries] if filters.countries else None
+    params: tuple[Any, ...] = (
+        auth_ctx.tenant_id,
+        roles,
+        filters.date_from,
+        filters.date_from,
+        filters.date_to,
+        filters.date_to,
+        countries,
+        countries,
+        filters.root_code,
+        top_k,
+    )
+    async with tenant_tx(conn, auth_ctx):
+        async with conn.cursor() as cur:
+            await cur.execute(_CHRONO_EVENT_SQL, params)
+            rows = await cur.fetchall()
+
+    out: list[RetrievedChunk] = []
+    total_matched = len(rows)
+    for row in rows:
+        if len(row) > 14 and row[14] is not None:
+            total_matched = max(total_matched, int(row[14]))
+        out.append(
+            RetrievedChunk(
+                chunk_id=row[0],
+                doc_id=row[1],
+                tenant_id=str(row[2]),
+                access_role=str(row[3]),
+                source_type=str(row[4]),
+                source_uri=str(row[5] or ""),
+                title=str(row[6] or ""),
+                chunk_index=int(row[7]),
+                text=str(row[8]),
+                token_count=int(row[9]),
+                event_date=row[10],
+                country_iso2=str(row[11]) if row[11] is not None else None,
+                cosine_similarity=1.0,
+                rrf_score=1.0,
+                untrusted_text=bool(row[12]),
+                is_adversarial=bool(row[13]),
+            )
+        )
+    return out, total_matched
+
+
+async def chronological_event_retrieve(
+    conn: psycopg.AsyncConnection[Any],
+    *,
+    auth_ctx: RequestAuthContext,
+    filters: QueryFilters,
+    top_k: int = 20,
+) -> list[RetrievedChunk]:
+    """Retrieve ACL-authorized GDELT event cards for a CAMEO root_code in chronological order."""
+    hits, _ = await chronological_event_retrieve_with_total(
+        conn,
+        auth_ctx=auth_ctx,
+        filters=filters,
+        top_k=top_k,
+    )
+    return hits
+
+
 _FTS_SQL_TEMPLATE = """
     WITH fts_hits AS (
         SELECT
@@ -246,6 +370,16 @@ _FTS_SQL_TEMPLATE = """
           AND (%s::date IS NULL OR c.event_date <= %s::date)
           AND (%s::text[] IS NULL OR TRIM(c.country_iso2) = ANY(%s::text[]))
           AND (%s::text[] IS NULL OR c.source_type = ANY(%s::text[]))
+          AND (
+              %s::text IS NULL
+              OR EXISTS (
+                  SELECT 1
+                  FROM documents d_rc
+                  JOIN events e_rc ON e_rc.cluster_id = d_rc.cluster_id
+                  WHERE d_rc.doc_id = c.doc_id
+                    AND e_rc.root_code = %s::text
+              )
+          )
         ORDER BY fts_score DESC, c.chunk_id ASC
         LIMIT %s
     )
@@ -294,6 +428,7 @@ async def _run_fts_query(
         else None
     )
     src_types = list(source_types) if source_types else None
+    root_code = filters.root_code if filters is not None else None
 
     sql = _FTS_SQL_MAP[tsv_column]
     params: tuple[Any, ...] = (
@@ -308,6 +443,8 @@ async def _run_fts_query(
         countries,
         src_types,
         src_types,
+        root_code,
+        root_code,
         top_k,
     )
     async with tenant_tx(conn, auth_ctx):

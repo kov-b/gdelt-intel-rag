@@ -172,6 +172,32 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
         recent_turns[-1]["max_evidence_role"] = turn_ev_role
         recent_turns[-1]["cited_chunk_ids"] = list(cited_chunk_ids)
 
+    flags = dict(state.get("flags") or {})
+    if (
+        not abstained
+        and bool(flags.get("timeline_truncated"))
+        and int(flags.get("timeline_total_matched", 0)) > 15
+    ):
+        shown_count = len(answer.get("timeline_entries") or []) or int(
+            flags.get("timeline_shown_count", 15)
+        )
+        total_matched = int(flags["timeline_total_matched"])
+        notice = (
+            f"Timeline truncated: showing {shown_count} of {total_matched} matching events "
+            "(maximum 15 shown)."
+        )
+        answer["timeline_truncated"] = True
+        answer["timeline_shown_count"] = shown_count
+        answer["timeline_total_matched"] = total_matched
+        answer["truncation_notice"] = notice
+        existing_rendered = str(answer.get("rendered_text", "")).rstrip()
+        if notice not in existing_rendered:
+            answer["rendered_text"] = (
+                f"{existing_rendered}\n\nNote: {notice}" if existing_rendered else f"Note: {notice}"
+            )
+    else:
+        answer.setdefault("timeline_truncated", False)
+
     rendered_final = str(answer.get("rendered_text", "")).strip()
     if rendered_final:
         recent_turns.append(
@@ -184,7 +210,6 @@ async def finalize_node(state: AgentState, config: RunnableConfig) -> dict[str, 
             }
         )
 
-    flags = dict(state.get("flags") or {})
     abstain_reason_type = classify_abstain_reason(reason).value if abstained else ""
     flags["abstain_reason_type"] = abstain_reason_type
     search_items_fin = [

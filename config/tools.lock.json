@@ -82,6 +82,20 @@
             "description": "Optional corpus source type filter.",
             "title": "Source Types"
           },
+          "root_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional 2-digit CAMEO root event code filter.",
+            "title": "Root Code"
+          },
           "top_k": {
             "default": 10,
             "description": "Maximum items to return.",
@@ -205,6 +219,18 @@
           "returned_count": {
             "title": "Returned Count",
             "type": "integer"
+          },
+          "total_matched": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Total Matched"
           }
         },
         "required": [
@@ -322,6 +348,11 @@
                 "title": "Total Articles",
                 "type": "integer"
               },
+              "total_mentions": {
+                "default": 0,
+                "title": "Total Mentions",
+                "type": "integer"
+              },
               "mean_goldstein": {
                 "anyOf": [
                   {
@@ -378,6 +409,16 @@
           "total_events": {
             "title": "Total Events",
             "type": "integer"
+          },
+          "total_mentions": {
+            "default": 0,
+            "title": "Total Mentions",
+            "type": "integer"
+          },
+          "filters": {
+            "additionalProperties": true,
+            "title": "Filters",
+            "type": "object"
           }
         },
         "required": [
@@ -391,8 +432,8 @@
     }
   ],
   "tool_hashes": {
-    "hybrid_search": "45fd8af22b8fec91b66d6f9af0a24f46553cd0ae3a2265a89153d55fc1becf6c",
-    "query_event_metrics": "69c947cc4bf95c8af4bc858ecb32e7057e72e692e3ff6370a6c2e5a2ef197354"
+    "hybrid_search": "1c641e29082443692e5c7e7a2fd96a15d1f5c001b871e06a876335120f421ea0",
+    "query_event_metrics": "627ba94d551b649e781b2507cf01bf58a7fe046c563e82c0fce5f7ebebfebc74"
   },
-  "manifest_sha256": "06c3e1a8803f12ac4597b58ac7e78be8fab84828be89d3bf8b1962ad1093041d"
+  "manifest_sha256": "b31ac8a98d51a924a8b426b2f97a8819088698f44203bb10202b26d67e6c84f5"
 }

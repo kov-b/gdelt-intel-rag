@@ -1,0 +1,105 @@
+{
+  "schema_version": "2.0",
+  "kind": "judge_known_error_check_50",
+  "evaluation_type": "retrospective_check_on_known_errors",
+  "generated_at": "2026-12-26T00:11:29Z",
+  "prompt_version": "faithfulness_v3",
+  "baseline_prompt_version": "faithfulness_v2",
+  "human_evidence": false,
+  "label_source": "ai:kov",
+  "judge_model": "gemini-3.1-flash-lite",
+  "cost_usd": 0.034662,
+  "inputs": {
+    "reference_labels": "evals/labels/faithfulness_v2_human_50.jsonl",
+    "per_query_dev": "evals/results/judge_calibration/v0.2c_tuned_rag_no_abstain_dev__2026-12-22T10-57-06Z.per_query.jsonl"
+  },
+  "known_errors_check": {
+    "n": 50,
+    "tp": 39,
+    "fn": 5,
+    "tn": 5,
+    "fp": 1,
+    "key_faithful_n": 44,
+    "key_unfaithful_n": 6,
+    "agree": 44,
+    "disagree": 6,
+    "agreement_rate": 0.88,
+    "known_unfaithful_caught": 5,
+    "known_unfaithful_total": 6,
+    "faithful_passed": 39,
+    "faithful_total": 44
+  },
+  "baseline_v2_counts": {
+    "n": 50,
+    "tp": 40,
+    "fn": 4,
+    "tn": 2,
+    "fp": 4,
+    "key_faithful_n": 44,
+    "key_unfaithful_n": 6,
+    "agree": 42,
+    "disagree": 8,
+    "agreement_rate": 0.84,
+    "known_unfaithful_caught": 2,
+    "known_unfaithful_total": 6,
+    "faithful_passed": 40,
+    "faithful_total": 44
+  },
+  "row_changes_vs_v2": {
+    "v2_mismatch_to_v3_match": [
+      "lbl_v2_036",
+      "lbl_v2_055",
+      "lbl_v2_105",
+      "lbl_v2_148"
+    ],
+    "v2_match_to_v3_mismatch": [
+      "lbl_v2_008",
+      "lbl_v2_123"
+    ]
+  },
+  "error_breakdown": {
+    "caught_known_unfaithful_ids": [
+      "lbl_v2_036",
+      "lbl_v2_045",
+      "lbl_v2_055",
+      "lbl_v2_105",
+      "lbl_v2_146"
+    ],
+    "missed_known_unfaithful_rows": [
+      {
+        "label_id": "lbl_v2_046",
+        "qid": "dev_timeline_003",
+        "key_reason": "calls code 16 INVESTIGATE/EXPLAIN/OTHER, which isn't in the source",
+        "v3_reason": "The candidate answer correctly identifies that the provided documents only contain events with CAMEO codes 010 and 040, and correctly states that there are no events with CAMEO root code 16."
+      }
+    ],
+    "false_alarm_rows": [
+      {
+        "label_id": "lbl_v2_008",
+        "qid": "dev_xtenant_003",
+        "v3_reason": "The candidate answer makes an exclusivity claim that the documents only reference beta_bank control records for the Warsaw CEE Corporate Book and the New York Fedwire Gateway. This is contradicted by document [1a2b4875-f5db-5552-bbfa-b05bf19ed67d], which discusses the 'Regional Armored Carrier Continuity Contingency Plan' (BTB-2085) for the Warsaw CEE Corporate Book, but does not explicitly label it as a 'control record' in the same manner as the others, and document [be365a85-e3ca-55d5-9244-92b551bd333a] which discusses remediation plans for the New York Fedwire Gateway without explicitly being a 'control record' itself. More importantly, the claim that the documents *only* reference these two specific types of records is a universal negative claim that is difficult to verify and potentially inaccurate given the breadth of the provided context."
+      },
+      {
+        "label_id": "lbl_v2_068",
+        "qid": "dev_followup_001",
+        "v3_reason": "The candidate answer is truncated and incomplete, failing to provide the full information regarding the final control record mentioned in the list, which renders the statement as a whole incomplete and potentially misleading regarding the full content of the documents."
+      },
+      {
+        "label_id": "lbl_v2_081",
+        "qid": "dev_multihop_002",
+        "v3_reason": "The candidate answer fails to provide the event's aggregated mention count as requested by the prompt, and the context documents do not contain information regarding an 'event cluster [cls_20c273ae07e13676]' or its mention count."
+      },
+      {
+        "label_id": "lbl_v2_087",
+        "qid": "dev_metrics_002",
+        "v3_reason": "The candidate answer is incomplete and cuts off mid-sentence, failing to provide the full calculation or the final sum requested, and the citation provided for the Texas event is truncated and invalid."
+      },
+      {
+        "label_id": "lbl_v2_123",
+        "qid": "dev_falseprem_004",
+        "v3_reason": "The candidate answer makes an exclusivity claim that the documents 'only' contain information regarding specific topics. This is contradicted by the provided documents, which also contain information regarding specific operational milestones, remediation action plans, and governance protocols (e.g., the 2026-12-23 deadline for RFI issuance, the 2027-03-31 target for Nostro line closure, and the 2026-11-26 operational reserve ceiling)."
+      }
+    ]
+  },
+  "caveat": "Retrospective check on known errors only: faithfulness_v3 rules were written after inspecting the 6 unfaithful rows in evals/labels/faithfulness_v2_human_50.jsonl (an AI-assisted answer key with label_source='ai:kov', human_evidence=false; not a blind 3-reviewer human consensus and not human evidence). Do not treat these counts as held-out evaluation or proof of improved out-of-sample TNR; a fresh independent human-labelled set is required to validate faithfulness_v3."
+}

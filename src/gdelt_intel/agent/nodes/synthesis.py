@@ -127,7 +127,7 @@ async def generate_cited_answer_node(state: AgentState, config: RunnableConfig) 
         sys_instruction = _SYSTEM_MULTIHOP_ANSWER
     else:
         sys_instruction = _SYSTEM_CITED_ANSWER
-    max_out_tokens = 1600 if task == "timeline" else 1000
+    max_out_tokens = 2600 if task == "timeline" else 1000
 
     if deps.llm_client is None:
         await _emit(deps, "STEP_FINISHED", stepName="generate_cited_answer")

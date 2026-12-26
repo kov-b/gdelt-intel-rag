@@ -434,14 +434,25 @@ async def _run_v03(
                 answer_text = str(answer_obj.get("rendered_text", ""))
                 abstained = bool(payload.get("abstained", False))
                 cited_ids: list[uuid.UUID] = []
+                cited_all_ids: list[uuid.UUID] = []
+                cited_source_ids: list[str] = []
                 for cite in answer_obj.get("citations") or []:
                     raw_cid = str(cite.get("chunk_id", ""))
                     if not raw_cid:
                         continue
+                    cited_source_ids.append(raw_cid)
                     try:
-                        cited_ids.append(uuid.UUID(raw_cid))
+                        parsed_uuid = uuid.UUID(raw_cid)
+                        cited_ids.append(parsed_uuid)
+                        cited_all_ids.append(parsed_uuid)
                     except ValueError:
-                        continue
+                        cited_all_ids.append(uuid.uuid5(uuid.NAMESPACE_OID, raw_cid))
+
+                retrieved_source_ids = [
+                    str(it.get("chunk_id", ""))
+                    for it in (payload.get("retrieved") or [])
+                    if it.get("chunk_id")
+                ]
 
                 eval_chunks = [
                     RetrievedEvalChunk(
@@ -454,6 +465,36 @@ async def _run_v03(
                     for c in hydrated
                 ]
 
+                metrics_chunks: list[RetrievedChunk] = []
+                metrics_eval_chunks: list[RetrievedEvalChunk] = []
+                for m_idx, m_payload in enumerate(payload.get("metrics_results") or [], start=1):
+                    if not isinstance(m_payload, dict):
+                        continue
+                    is_sandbox = m_payload.get("source") == "run_sandbox"
+                    raw_mcid = f"sandbox:{m_idx}" if is_sandbox else f"metrics:{m_idx}"
+                    m_uuid = uuid.uuid5(uuid.NAMESPACE_OID, raw_mcid)
+                    m_text = json.dumps(m_payload, separators=(",", ":"), ensure_ascii=False)
+                    metrics_chunks.append(
+                        RetrievedChunk(
+                            chunk_id=m_uuid,
+                            doc_id=m_uuid,
+                            tenant_id="global_public",
+                            access_role="public",
+                            source_type="sandbox_sql" if is_sandbox else "gdelt_metrics",
+                            title="GDELT Event Metrics",
+                            text=m_text,
+                        )
+                    )
+                    metrics_eval_chunks.append(
+                        RetrievedEvalChunk(
+                            chunk_id=m_uuid,
+                            doc_id=m_uuid,
+                            tenant_id="global_public",
+                            access_role="public",
+                            text=m_text,
+                        )
+                    )
+
                 r5 = h5 = mrr10 = ndcg10 = cp5 = phr5 = phr10 = cite_val = None
                 if item.category in RETRIEVAL_SCORED_CATEGORIES:
                     r5 = recall_at_k(eval_chunks, item.gold_spans, k=5)
@@ -465,8 +506,8 @@ async def _run_v03(
                     phr10 = per_hop_recall_at_k(eval_chunks, item.gold_spans, k=10)
                 if item.category in ANSWERABLE_CATEGORIES and not abstained:
                     cite_val = citation_validity(
-                        cited_chunk_ids=cited_ids,
-                        retrieved=eval_chunks[:5],
+                        cited_chunk_ids=cited_all_ids,
+                        retrieved=eval_chunks + metrics_eval_chunks,
                         auth_ctx=ctx,
                     )
 
@@ -488,7 +529,7 @@ async def _run_v03(
                             judge_llm,
                             question=item.question,
                             answer=answer_text,
-                            retrieved_chunks=hydrated[:5],
+                            retrieved_chunks=hydrated + metrics_chunks,
                         )
                         judge_cost += catalog.compute_cost_usd(f_usage)
                         faith_verdict = JudgeVerdictRecord(
@@ -553,13 +594,13 @@ async def _run_v03(
                     expected_behavior=item.expected_behavior,
                     auth=item.auth,
                     question=item.question,
-                    retrieved_chunk_ids=[c.chunk_id for c in hydrated[:5]],
-                    retrieved_doc_ids=[c.doc_id for c in hydrated[:5]],
-                    retrieved_scores=[c.cosine_similarity for c in hydrated[:5]],
-                    retrieved_tenants_roles=[
-                        f"{c.tenant_id}:{c.access_role}" for c in hydrated[:5]
-                    ],
+                    retrieved_chunk_ids=[c.chunk_id for c in hydrated],
+                    retrieved_doc_ids=[c.doc_id for c in hydrated],
+                    retrieved_scores=[c.cosine_similarity for c in hydrated],
+                    retrieved_tenants_roles=[f"{c.tenant_id}:{c.access_role}" for c in hydrated],
+                    retrieved_source_ids=retrieved_source_ids,
                     cited_chunk_ids=cited_ids,
+                    cited_source_ids=cited_source_ids,
                     abstained=abstained,
                     abstain_reason=str(payload.get("abstain_reason") or ""),
                     abstain_reason_type=str(
@@ -587,11 +628,7 @@ async def _run_v03(
                     premise_handled=premise_handled,
                     rbac_leaked=leaked,
                     rbac_leak_reasons=leak_reasons,
-                    stage_latency_ms=(
-                        {"total": lat_ms, "recall_at_20_val": r5}
-                        if r5 is not None
-                        else {"total": lat_ms}
-                    ),
+                    stage_latency_ms={"total": lat_ms},
                     generation_usage=gen_usage,
                     generation_cost_usd=catalog.compute_cost_usd(gen_usage),
                     judge_cost_usd=round(judge_cost, 10),

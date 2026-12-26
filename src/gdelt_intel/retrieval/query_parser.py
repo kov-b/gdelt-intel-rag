@@ -212,16 +212,22 @@ _ISO2_STOPWORDS = frozenset(
 
 
 class QueryFilters(BaseModel):
-    """Structured temporal and ISO2 geographic filters parsed deterministically from query."""
+    """Structured temporal, ISO2 geographic, and optional CAMEO root-code filters."""
 
     date_from: dt.date | None = None
     date_to: dt.date | None = None
     countries: list[str] = Field(default_factory=list)
+    root_code: str | None = None
     notes: list[str] = Field(default_factory=list)
 
     @property
     def is_empty(self) -> bool:
-        return self.date_from is None and self.date_to is None and not self.countries
+        return (
+            self.date_from is None
+            and self.date_to is None
+            and not self.countries
+            and self.root_code is None
+        )
 
 
 @lru_cache(maxsize=1)

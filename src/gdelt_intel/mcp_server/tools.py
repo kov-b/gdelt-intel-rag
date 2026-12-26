@@ -47,6 +47,11 @@ class HybridSearchInput(BaseModel):
         max_length=2,
         description="Optional corpus source type filter.",
     )
+    root_code: str | None = Field(
+        default=None,
+        pattern=r"^[0-9]{2}$",
+        description="Optional 2-digit CAMEO root event code filter.",
+    )
     top_k: int = Field(default=10, ge=1, le=20, description="Maximum items to return.")
 
     @field_validator("query")
@@ -97,6 +102,7 @@ class HybridSearchOutput(BaseModel):
 
     items: list[HybridSearchItem]
     returned_count: int
+    total_matched: int | None = None
 
 
 class QueryEventMetricsInput(BaseModel):
@@ -150,6 +156,7 @@ class EventMetricBucket(BaseModel):
     bucket: str
     event_count: int
     total_articles: int
+    total_mentions: int = 0
     mean_goldstein: float | None = None
     mean_tone: float | None = None
 
@@ -162,6 +169,8 @@ class QueryEventMetricsOutput(BaseModel):
     group_by: Literal["day", "root_code", "country"]
     buckets: list[EventMetricBucket]
     total_events: int
+    total_mentions: int = 0
+    filters: dict[str, Any] = Field(default_factory=dict)
 
 
 class RunSandboxInput(BaseModel):
@@ -213,6 +222,7 @@ _METRICS_SQL_BY_GROUP: dict[str, str] = {
             event_date::text AS bucket,
             COUNT(*)::int AS event_count,
             COALESCE(SUM(num_articles), 0)::int AS total_articles,
+            COALESCE(SUM(num_mentions), 0)::int AS total_mentions,
             AVG(goldstein)::double precision AS mean_goldstein,
             AVG(avg_tone)::double precision AS mean_tone
         FROM events
@@ -230,6 +240,7 @@ _METRICS_SQL_BY_GROUP: dict[str, str] = {
             root_code AS bucket,
             COUNT(*)::int AS event_count,
             COALESCE(SUM(num_articles), 0)::int AS total_articles,
+            COALESCE(SUM(num_mentions), 0)::int AS total_mentions,
             AVG(goldstein)::double precision AS mean_goldstein,
             AVG(avg_tone)::double precision AS mean_tone
         FROM events
@@ -247,6 +258,7 @@ _METRICS_SQL_BY_GROUP: dict[str, str] = {
             COALESCE(NULLIF(TRIM(action_country_iso2), ''), 'XX') AS bucket,
             COUNT(*)::int AS event_count,
             COALESCE(SUM(num_articles), 0)::int AS total_articles,
+            COALESCE(SUM(num_mentions), 0)::int AS total_mentions,
             AVG(goldstein)::double precision AS mean_goldstein,
             AVG(avg_tone)::double precision AS mean_tone
         FROM events
@@ -277,8 +289,14 @@ async def execute_hybrid_search(
             date_from=params.date_from,
             date_to=params.date_to,
             countries=params.countries or [],
+            root_code=params.root_code,
         )
-        if (params.date_from is not None or params.date_to is not None or params.countries)
+        if (
+            params.date_from is not None
+            or params.date_to is not None
+            or params.countries
+            or params.root_code is not None
+        )
         else None
     )
     tracer = get_tracer("gdelt_intel.retrieval")
@@ -289,7 +307,7 @@ async def execute_hybrid_search(
         # MCP returns RRF-fused candidates sorted by relevance without cross-encoder reranking.
         del reranker
         candidate_k = max(params.top_k, 20)
-        fused, _ = await hybrid_retrieve(
+        fused, stage_timings = await hybrid_retrieve(
             conn,
             query=params.query,
             embedder=embedder,
@@ -307,6 +325,8 @@ async def execute_hybrid_search(
         )
 
         ordered = fused
+        raw_total_matched = stage_timings.get("chrono_total_matched")
+        total_matched = int(raw_total_matched) if raw_total_matched is not None else None
         span.set_attribute("gdelt.returned_count", min(len(ordered), params.top_k))
 
     items: list[HybridSearchItem] = []
@@ -330,7 +350,7 @@ async def execute_hybrid_search(
                 snippet=chunk.text[:_SNIPPET_MAX_CHARS],
             )
         )
-    out = HybridSearchOutput(items=items, returned_count=len(items))
+    out = HybridSearchOutput(items=items, returned_count=len(items), total_matched=total_matched)
     return out.model_dump(mode="json")
 
 
@@ -371,15 +391,24 @@ async def execute_query_event_metrics(
             bucket=str(r[0]),
             event_count=int(r[1]),
             total_articles=int(r[2]),
-            mean_goldstein=round(float(r[3]), 4) if r[3] is not None else None,
-            mean_tone=round(float(r[4]), 4) if r[4] is not None else None,
+            total_mentions=int(r[3]),
+            mean_goldstein=round(float(r[4]), 4) if r[4] is not None else None,
+            mean_tone=round(float(r[5]), 4) if r[5] is not None else None,
         )
         for r in rows
     ]
+    echoed_filters: dict[str, Any] = {
+        "date_from": params.date_from.isoformat(),
+        "date_to": params.date_to.isoformat(),
+        "country": params.country,
+        "root_code": params.root_code,
+    }
     out = QueryEventMetricsOutput(
         group_by=params.group_by,
         buckets=buckets,
         total_events=sum(b.event_count for b in buckets),
+        total_mentions=sum(b.total_mentions for b in buckets),
+        filters=echoed_filters,
     )
     return out.model_dump(mode="json")
 

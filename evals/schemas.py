@@ -154,7 +154,9 @@ class PerQueryRecord(BaseModel):
     retrieved_doc_ids: list[uuid.UUID] = Field(default_factory=list)
     retrieved_scores: list[float] = Field(default_factory=list)
     retrieved_tenants_roles: list[str] = Field(default_factory=list)
+    retrieved_source_ids: list[str] = Field(default_factory=list)
     cited_chunk_ids: list[uuid.UUID] = Field(default_factory=list)
+    cited_source_ids: list[str] = Field(default_factory=list)
     abstained: bool
     abstain_reason: str = ""
     abstain_reason_type: str = ""
@@ -183,7 +185,7 @@ class EvalMetricsSummary(BaseModel):
     """Aggregated evaluation metrics matching §S6 schema."""
 
     recall_at_5: float
-    recall_at_20: float
+    recall_at_20: float | None = None
     hit_at_5: float
     mrr_at_10: float
     ndcg_at_10: float
