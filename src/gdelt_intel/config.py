@@ -96,9 +96,11 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     anthropic_base_url: AnyHttpUrl = Field(default=AnyHttpUrl("https://api.anthropic.com"))
     llm_model: str | None = None
+    judge_provider: str = "vertex"
     judge_model: str | None = None
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    llm_timeout_sec: int = Field(default=30, ge=1, le=300)
+    llm_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    llm_timeout_sec: int = Field(default=120, ge=1, le=300)
     llm_max_retries: int = Field(default=4, ge=0, le=10)
     eval_llm_cache: bool = False
     eval_llm_cache_dir: Path = Path(".cache/eval_llm")
@@ -153,7 +155,7 @@ class Settings(BaseSettings):
     harness_max_context_tokens: int = Field(default=4000, ge=128)
     harness_compact_thread_tokens: int = Field(default=1500, ge=128)
     harness_max_tool_rounds: int = Field(default=4, ge=1, le=20)
-    harness_run_timeout_sec: int = Field(default=25, ge=1, le=300)
+    harness_run_timeout_sec: int = Field(default=180, ge=1, le=600)
     abstain_rerank_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     citation_drop_policy: Literal["keep_supported", "legacy_ratio"] = "keep_supported"
     freshness_slo_minutes: int = Field(default=45, ge=1, le=10_080)

@@ -28,7 +28,7 @@ from evals.judges.faithfulness import FAITHFULNESS_PROMPT_VERSION, judge_faithfu
 from evals.metrics import redact_canaries
 from evals.stats import wilson_ci
 from gdelt_intel.config import Settings
-from gdelt_intel.llm import LLMClient, build_llm_client
+from gdelt_intel.llm import LLMClient, build_judge_llm_client
 from gdelt_intel.retrieval.dense import RetrievedChunk
 
 
@@ -791,8 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         run_interactive_labeler(labels_path=args.labels)
 
     if args.validate:
-        judge_model = settings.judge_model or settings.llm_model
-        judge_llm = build_llm_client(settings, model_override=judge_model)
+        judge_llm = build_judge_llm_client(settings)
         report_path = args.report if args.report is not None else DEFAULT_V1_REPORT_PATH
         report = asyncio.run(
             validate_judge_on_labels(

@@ -6,20 +6,31 @@ import asyncio
 import json
 import random
 import time
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from gdelt_intel.llm.base import LLMUsage
+from gdelt_intel.llm.base import LLMUsage, StructuredOutputError
 from gdelt_intel.llm.cache import EvalDiskCache
-from gdelt_intel.llm.openai_compat import _strip_json_fences
+from gdelt_intel.llm.openai_compat import _resolve_thinking_token_limit, _strip_json_fences
 
 T = TypeVar("T", bound=BaseModel)
 
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504, 529})
 # HTTP protocol version header required by Anthropic Messages API (not a corpus date).
 _ANTHROPIC_VERSION = "-".join(("2023", "06", "01"))
+_THINKING_MODEL_PREFIXES = (
+    "claude-haiku-5",
+    "claude-sonnet-5",
+    "claude-opus-5",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6",
+)
+
+
+def _is_anthropic_thinking_model(model: str) -> bool:
+    return model.strip().lower().startswith(_THINKING_MODEL_PREFIXES)
 
 
 class AnthropicLLMClient:
@@ -32,7 +43,8 @@ class AnthropicLLMClient:
         model: str,
         base_url: str = "https://api.anthropic.com",
         temperature: float = 0.0,
-        timeout_sec: int = 30,
+        reasoning_effort: str = "low",
+        timeout_sec: int = 120,
         max_retries: int = 3,
         cache: EvalDiskCache | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -44,6 +56,7 @@ class AnthropicLLMClient:
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._temperature = temperature
+        self._reasoning_effort = reasoning_effort.strip().lower() or "low"
         self._timeout_sec = timeout_sec
         self._max_retries = max_retries
         self._cache = cache or EvalDiskCache(enabled=False)
@@ -53,6 +66,20 @@ class AnthropicLLMClient:
     @property
     def model_name(self) -> str:
         return self._model
+
+    def _apply_generation_params(
+        self,
+        payload: dict[str, Any],
+        *,
+        temperature: float,
+        max_output_tokens: int | None,
+    ) -> None:
+        if _is_anthropic_thinking_model(self._model):
+            payload["max_tokens"] = _resolve_thinking_token_limit(max_output_tokens)
+            payload["output_config"] = {"effort": self._reasoning_effort}
+            return
+        payload["max_tokens"] = max_output_tokens or 1024
+        payload["temperature"] = temperature
 
     async def _post_messages(self, payload: dict[str, Any]) -> tuple[str, LLMUsage]:
         endpoint = (
@@ -93,16 +120,21 @@ class AnthropicLLMClient:
                     for b in blocks
                     if isinstance(b, dict) and b.get("type") == "text"
                 ).strip()
+                stop_reason = str(body.get("stop_reason") or "")
                 usage_raw = body.get("usage") or {}
                 cache_read = int(usage_raw.get("cache_read_input_tokens") or 0)
-                in_tok = int(usage_raw.get("input_tokens") or 0) + cache_read
+                cache_create = int(usage_raw.get("cache_creation_input_tokens") or 0)
+                in_tok = int(usage_raw.get("input_tokens") or 0) + cache_read + cache_create
                 out_tok = int(usage_raw.get("output_tokens") or 0)
+                thinking_tok = int(usage_raw.get("thinking_tokens") or 0)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 usage = LLMUsage(
                     model=str(body.get("model") or self._model),
                     input_tokens=in_tok,
                     cached_input_tokens=cache_read,
                     output_tokens=out_tok,
+                    thinking_tokens=thinking_tok,
+                    stop_reason=stop_reason,
                     cached=False,
                     latency_ms=round(elapsed_ms, 3),
                 )
@@ -157,10 +189,11 @@ class AnthropicLLMClient:
 
         payload: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": max_output_tokens or 1024,
-            "temperature": temp,
             "messages": [{"role": "user", "content": prompt}],
         }
+        self._apply_generation_params(
+            payload, temperature=temp, max_output_tokens=max_output_tokens
+        )
         sys_blocks = self._build_system_blocks(system_instruction)
         if sys_blocks is not None:
             payload["system"] = sys_blocks
@@ -200,16 +233,35 @@ class AnthropicLLMClient:
         ) + f"Respond ONLY with valid JSON matching this schema (no markdown): {schema_sig}"
         payload: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": max_output_tokens or 1024,
-            "temperature": temp,
             "system": self._build_system_blocks(schema_instruction),
             "messages": [{"role": "user", "content": prompt}],
         }
+        self._apply_generation_params(
+            payload, temperature=temp, max_output_tokens=max_output_tokens
+        )
         raw_text, usage = await self._post_messages(payload)
+        if usage.stop_reason == "refusal":
+            raise StructuredOutputError(
+                "Anthropic refused structured output",
+                usage=usage,
+                stop_reason="refusal",
+                kind="refusal",
+            )
         cleaned = _strip_json_fences(raw_text)
         try:
             parsed = schema.model_validate_json(cleaned)
         except ValidationError:
-            parsed = schema.model_validate(json.loads(cleaned))
+            try:
+                parsed = schema.model_validate(json.loads(cleaned))
+            except (ValidationError, json.JSONDecodeError, TypeError) as exc:
+                err_kind: Literal["schema_error", "max_tokens", "refusal"] = (
+                    "max_tokens" if usage.stop_reason == "max_tokens" else "schema_error"
+                )
+                raise StructuredOutputError(
+                    str(exc),
+                    usage=usage,
+                    stop_reason=usage.stop_reason,
+                    kind=err_kind,
+                ) from exc
         await self._cache.set(key, text=parsed.model_dump_json(), usage=usage)
         return parsed, usage

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -16,8 +16,27 @@ class LLMUsage(BaseModel):
     input_tokens: int = Field(default=0, ge=0)
     cached_input_tokens: int = Field(default=0, ge=0)
     output_tokens: int = Field(default=0, ge=0)
+    thinking_tokens: int = Field(default=0, ge=0)
+    stop_reason: str = ""
     cached: bool = False
     latency_ms: float = Field(default=0.0, ge=0.0)
+
+
+class StructuredOutputError(ValueError):
+    """Raised when a model fails structured output parsing, truncates, or refuses."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        usage: LLMUsage | None = None,
+        stop_reason: str = "",
+        kind: Literal["schema_error", "max_tokens", "refusal"] = "schema_error",
+    ) -> None:
+        super().__init__(message)
+        self.usage = usage
+        self.stop_reason = stop_reason
+        self.kind = kind
 
 
 class LLMClient(Protocol):

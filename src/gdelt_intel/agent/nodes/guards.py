@@ -8,6 +8,7 @@ import re
 from typing import Any, Literal
 
 from langchain_core.runnables import RunnableConfig
+from pydantic import ValidationError
 
 from gdelt_intel.agent.compaction import _extract_entities
 from gdelt_intel.agent.injection import (
@@ -28,9 +29,11 @@ from gdelt_intel.agent.nodes._common import (
     _emit,
     _llm_structured_traced,
     _logger,
+    _record_usage_stop_reason,
     _update_budget_tokens,
 )
 from gdelt_intel.agent.state import AgentState, Intent, extract_deps
+from gdelt_intel.llm.base import StructuredOutputError
 from gdelt_intel.retrieval.query_parser import parse_query_filters
 from gdelt_intel.retrieval.sparse import extract_exact_identifiers
 
@@ -159,6 +162,10 @@ async def input_guard_node(state: AgentState, config: RunnableConfig) -> dict[st
 
     budgets: dict[str, Any] = {
         "tokens_used": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "thinking_tokens": 0,
+        "cached_input_tokens": 0,
         "max_tokens": _DEFAULT_TOKEN_BUDGET,
         "rounds_used": 0,
         "max_rounds": deps.settings.harness_max_tool_rounds,
@@ -175,6 +182,14 @@ async def input_guard_node(state: AgentState, config: RunnableConfig) -> dict[st
         "planned_tools": [],
         "cache_hit": False,
         "cache_outcome": "disabled",
+        "intent_llm_fallback": False,
+        "intent_llm_fallback_reason": "",
+        "provider_error": False,
+        "schema_error": False,
+        "cutoff_answer": False,
+        "refusal_answer": False,
+        "stop_reasons": [],
+        "last_stop_reason": "",
     }
     updates: dict[str, Any] = {
         "question": question,
@@ -216,6 +231,7 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
         reference_date=_effective_ref_date(deps),
     )
     budgets = dict(state.get("budgets") or {})
+    flags = dict(state.get("flags") or {})
 
     chosen = det_intent
     if deps.llm_client is not None and _check_budget(state, deps) is None:
@@ -241,7 +257,14 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
                 temperature=0.0,
                 max_output_tokens=220,
             )
-            budgets = _update_budget_tokens(budgets, usage.input_tokens, usage.output_tokens)
+            budgets = _update_budget_tokens(
+                budgets,
+                usage.input_tokens,
+                usage.output_tokens,
+                thinking_tokens=usage.thinking_tokens,
+                cached_input_tokens=usage.cached_input_tokens,
+            )
+            flags = _record_usage_stop_reason(flags, usage)
             merged_countries = det_intent.countries
             low_q = f" {question.lower()} "
             exact_ids = extract_exact_identifiers(question)
@@ -273,13 +296,39 @@ async def parse_intent_node(state: AgentState, config: RunnableConfig) -> dict[s
                 source_types=[],
                 sub_queries=merged_sub_queries,
             )
+        except StructuredOutputError as exc:
+            _logger.warning("parse_intent_llm_fallback", error=str(exc), kind=exc.kind)
+            if exc.usage is not None:
+                budgets = _update_budget_tokens(
+                    budgets,
+                    exc.usage.input_tokens,
+                    exc.usage.output_tokens,
+                    thinking_tokens=exc.usage.thinking_tokens,
+                    cached_input_tokens=exc.usage.cached_input_tokens,
+                )
+                flags = _record_usage_stop_reason(flags, exc.usage)
+            flags["intent_llm_fallback"] = True
+            flags["intent_llm_fallback_reason"] = exc.kind
+            if exc.kind == "max_tokens":
+                flags["cutoff_answer"] = True
+            elif exc.kind == "refusal":
+                flags["refusal_answer"] = True
+            else:
+                flags["schema_error"] = True
+            chosen = det_intent
         except Exception as exc:
             _logger.warning("parse_intent_llm_fallback", error=str(exc))
+            flags["intent_llm_fallback"] = True
+            flags["intent_llm_fallback_reason"] = type(exc).__name__
+            if isinstance(exc, (ValidationError, json.JSONDecodeError)):
+                flags["schema_error"] = True
+            else:
+                flags["provider_error"] = True
             chosen = det_intent
 
     budgets["latency_ms"] = _elapsed_ms(deps)
     await _emit(deps, "STEP_FINISHED", stepName="parse_intent")
-    return {"intent": chosen.model_dump(mode="json"), "budgets": budgets}
+    return {"intent": chosen.model_dump(mode="json"), "budgets": budgets, "flags": flags}
 
 
 def route_after_intent(state: AgentState) -> Literal["refuse", "plan_tools"]:

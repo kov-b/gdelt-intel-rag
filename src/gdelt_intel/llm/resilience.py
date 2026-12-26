@@ -12,7 +12,7 @@ import httpx
 from google.genai import errors as genai_errors
 from pydantic import BaseModel
 
-from gdelt_intel.llm.base import LLMClient, LLMUsage
+from gdelt_intel.llm.base import LLMClient, LLMUsage, StructuredOutputError
 
 _RETRYABLE_CODES = frozenset({429, 500, 502, 503, 504})
 
@@ -85,6 +85,8 @@ class ResilientLLMClient:
                 out = await fn()
                 self._record_success()
                 return out
+            except StructuredOutputError:
+                raise
             except Exception as exc:
                 if _is_retryable_exception(exc) and attempt < self._max_retries:
                     delay = min(

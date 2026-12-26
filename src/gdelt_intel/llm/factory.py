@@ -11,6 +11,37 @@ from gdelt_intel.llm.gemini import GeminiLLMClient
 from gdelt_intel.llm.ollama import OllamaLLMClient
 from gdelt_intel.llm.openai_compat import OpenAICompatLLMClient
 
+REQUIRED_JUDGE_PROVIDER = "vertex"
+REQUIRED_JUDGE_MODEL = "gemini-3.1-flash-lite"
+
+
+def build_judge_llm_client(settings: Settings) -> GeminiLLMClient:
+    """Build the isolated evaluation judge client; always Vertex `gemini-3.1-flash-lite`."""
+    provider = settings.judge_provider.strip().lower()
+    model = (settings.judge_model or REQUIRED_JUDGE_MODEL).strip()
+    if provider != REQUIRED_JUDGE_PROVIDER:
+        raise ValueError(
+            f"Judge provider must be {REQUIRED_JUDGE_PROVIDER!r}, got {settings.judge_provider!r}"
+        )
+    if model != REQUIRED_JUDGE_MODEL:
+        raise ValueError(f"Judge model must be {REQUIRED_JUDGE_MODEL!r}, got {model!r}")
+    project = (settings.vertex_project or settings.gcp_project_id or "").strip()
+    location = (settings.vertex_location or settings.gcp_region or "us-central1").strip()
+    cache = EvalDiskCache(
+        enabled=settings.eval_llm_cache,
+        cache_dir=settings.eval_llm_cache_dir,
+    )
+    return GeminiLLMClient(
+        model=REQUIRED_JUDGE_MODEL,
+        temperature=0.0,
+        timeout_sec=settings.llm_timeout_sec,
+        max_retries=settings.llm_max_retries,
+        cache=cache,
+        vertexai=True,
+        project=project,
+        location=location,
+    )
+
 
 def _build_self_hosted_client(settings: Settings, cache: EvalDiskCache) -> OpenAICompatLLMClient:
     if settings.self_hosted_base_url is None:
@@ -101,6 +132,8 @@ def build_llm_client(
             timeout_sec=settings.llm_timeout_sec,
             max_retries=settings.llm_max_retries,
             constrained_decoding=True,
+            is_openai_api=True,
+            reasoning_effort=settings.llm_reasoning_effort,
             cache=cache,
         )
     if provider == "anthropic":
@@ -112,6 +145,7 @@ def build_llm_client(
             model=model,
             base_url=str(settings.anthropic_base_url),
             temperature=settings.llm_temperature,
+            reasoning_effort=settings.llm_reasoning_effort,
             timeout_sec=settings.llm_timeout_sec,
             max_retries=settings.llm_max_retries,
             cache=cache,

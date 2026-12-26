@@ -62,7 +62,7 @@ from gdelt_intel.clock import FixedClock, build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.config_hash import build_canonical_config, compute_config_hash, get_git_sha
 from gdelt_intel.ingestion.embedder import EmbedderProtocol, FastEmbedder
-from gdelt_intel.llm import LLMClient, PricingCatalog, build_llm_client
+from gdelt_intel.llm import LLMClient, PricingCatalog, build_judge_llm_client, build_llm_client
 from gdelt_intel.pipelines.hybrid_rag import HybridRAGPipeline
 from gdelt_intel.pipelines.naive import NaivePipelineOutput, NaiveRAGPipeline
 from gdelt_intel.retrieval.budget import ContextBudgetPacker
@@ -197,6 +197,8 @@ def _compute_report(
 
     in_toks = [float(r.generation_usage.input_tokens) for r in records]
     out_toks = [float(r.generation_usage.output_tokens) for r in records]
+    think_toks = [float(r.generation_usage.thinking_tokens) for r in records]
+    cached_in_toks = [float(r.generation_usage.cached_input_tokens) for r in records]
 
     successful = int(sum(corr_vals) + sum(abs_acc_hits))
     cost_1k, cost_succ = compute_cost_summary(
@@ -301,9 +303,20 @@ def _compute_report(
         tokens={
             "input_mean": round(sum(in_toks) / max(1, len(in_toks)), 2),
             "output_mean": round(sum(out_toks) / max(1, len(out_toks)), 2),
+            "thinking_mean": round(sum(think_toks) / max(1, len(think_toks)), 2),
+            "cached_input_mean": round(sum(cached_in_toks) / max(1, len(cached_in_toks)), 2),
+            "input_total": int(sum(in_toks)),
+            "output_total": int(sum(out_toks)),
+            "thinking_total": int(sum(think_toks)),
+            "cached_input_total": int(sum(cached_in_toks)),
         },
         cost_usd_per_1k_queries=cost_1k,
         cost_usd_per_successful_answer=cost_succ,
+        provider_error_queries=sum(1 for r in records if r.provider_error),
+        schema_error_queries=sum(1 for r in records if r.schema_error),
+        intent_fallback_queries=sum(1 for r in records if r.intent_fallback),
+        cutoff_queries=sum(1 for r in records if r.cutoff_answer),
+        refusal_queries=sum(1 for r in records if r.refusal_answer),
     )
 
     ci95 = {
@@ -337,6 +350,7 @@ def _compute_report(
             "models": {
                 "provider": settings.llm_provider,
                 "llm_model": llm_model,
+                "judge_provider": settings.judge_provider,
                 "judge_model": judge_model,
                 "judge_prompts": {
                     "faithfulness": FAITHFULNESS_PROMPT_VERSION,
@@ -486,8 +500,7 @@ async def run_evaluation(
         dim=settings.embedding_dim,
     )
     active_gen_llm = gen_llm or build_llm_client(settings)
-    judge_model_id = settings.judge_model or settings.llm_model
-    active_judge_llm = judge_llm or build_llm_client(settings, model_override=judge_model_id)
+    active_judge_llm = judge_llm or build_judge_llm_client(settings)
 
     pipeline: NaiveRAGPipeline | HybridRAGPipeline
     if pipeline_version == "v0.1":

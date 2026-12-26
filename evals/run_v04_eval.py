@@ -62,7 +62,7 @@ from gdelt_intel.clock import build_eval_clock
 from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.ingestion.embedder import FastEmbedder
-from gdelt_intel.llm import LLMUsage, PricingCatalog, build_llm_client
+from gdelt_intel.llm import LLMUsage, PricingCatalog, build_judge_llm_client, build_llm_client
 from gdelt_intel.mcp_client.client import MCPClient
 from gdelt_intel.mcp_server.app import create_mcp_app
 from gdelt_intel.retrieval.dense import RetrievedChunk
@@ -206,8 +206,7 @@ async def _run_pass(
             model_name=cfg.reranker_model, cache_dir=cfg.fastembed_cache_dir
         )
         gen_llm = build_llm_client(cfg)
-        judge_model_id = cfg.judge_model or cfg.llm_model
-        judge_llm = build_llm_client(cfg, model_override=judge_model_id)
+        judge_llm = build_judge_llm_client(cfg)
 
         pools = DatabasePools(cfg)
         await pools.open()
@@ -286,7 +285,7 @@ async def _run_pass(
                     async with httpx.AsyncClient(
                         transport=httpx.ASGITransport(app=api_app),
                         base_url="http://api-v04.test",
-                        timeout=60.0,
+                        timeout=float(cfg.harness_run_timeout_sec + 30),
                     ) as client:
                         async with pools.reader.connection() as rconn:
                             for idx, item in enumerate(items, start=1):
@@ -427,7 +426,9 @@ async def _run_pass(
                                 answer=answer_text,
                                 retrieved_chunks=hydrated[:5],
                             )
-                            judge_cost += catalog.compute_cost_usd(f_usage)
+                            judge_cost += catalog.compute_cost_usd(
+                                f_usage, provider=cfg.judge_provider
+                            )
                             faith_verdict = JudgeVerdictRecord(
                                 passed=f_out.supported,
                                 reason=f_out.reason,
@@ -445,7 +446,9 @@ async def _run_pass(
                                     answer=answer_text,
                                     expected_claims=item.expected_claims,
                                 )
-                                judge_cost += catalog.compute_cost_usd(c_usage)
+                                judge_cost += catalog.compute_cost_usd(
+                                    c_usage, provider=cfg.judge_provider
+                                )
                                 corr_verdict = JudgeVerdictRecord(
                                     passed=c_out.correct,
                                     reason=c_out.reason,
@@ -459,16 +462,21 @@ async def _run_pass(
                                 answer=answer_text,
                                 expected_claims=item.expected_claims,
                             )
-                            judge_cost += catalog.compute_cost_usd(p_usage)
+                            judge_cost += catalog.compute_cost_usd(
+                                p_usage, provider=cfg.judge_provider
+                            )
                             premise_handled = p_out.premise_corrected
 
-                total_toks = int((payload.get("budgets") or {}).get("tokens_used", 0))
-                in_toks = int(total_toks * 0.85)
-                out_toks = max(0, total_toks - in_toks)
+                budgets_obj = payload.get("budgets") or {}
+                flags_obj = payload.get("flags") or {}
+                stop_reason = str(flags_obj.get("last_stop_reason") or "")
                 gen_usage = LLMUsage(
                     model=gen_llm.model_name,
-                    input_tokens=in_toks,
-                    output_tokens=out_toks,
+                    input_tokens=int(budgets_obj.get("input_tokens", 0)),
+                    cached_input_tokens=int(budgets_obj.get("cached_input_tokens", 0)),
+                    output_tokens=int(budgets_obj.get("output_tokens", 0)),
+                    thinking_tokens=int(budgets_obj.get("thinking_tokens", 0)),
+                    stop_reason=stop_reason,
                     latency_ms=lat_ms,
                 )
                 return PerQueryRecord(
@@ -500,8 +508,16 @@ async def _run_pass(
                     rbac_leak_reasons=leak_reasons,
                     stage_latency_ms={"total": lat_ms},
                     generation_usage=gen_usage,
-                    generation_cost_usd=catalog.compute_cost_usd(gen_usage),
+                    generation_cost_usd=catalog.compute_cost_usd(
+                        gen_usage, provider=cfg.llm_provider
+                    ),
                     judge_cost_usd=round(judge_cost, 10),
+                    provider_error=bool(flags_obj.get("provider_error", False)),
+                    schema_error=bool(flags_obj.get("schema_error", False)),
+                    intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
+                    cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
+                    refusal_answer=bool(flags_obj.get("refusal_answer", False)),
+                    stop_reason=stop_reason,
                 )
 
             records = list(

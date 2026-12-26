@@ -65,7 +65,7 @@ from gdelt_intel.config import Settings
 from gdelt_intel.db.pool import DatabasePools
 from gdelt_intel.db.rls import tenant_tx
 from gdelt_intel.ingestion.embedder import FastEmbedder
-from gdelt_intel.llm import LLMUsage, PricingCatalog, build_llm_client
+from gdelt_intel.llm import LLMUsage, PricingCatalog, build_judge_llm_client, build_llm_client
 from gdelt_intel.mcp_client.client import MCPClient
 from gdelt_intel.mcp_server.app import create_mcp_app
 from gdelt_intel.retrieval.dense import RetrievedChunk
@@ -177,7 +177,7 @@ async def _measure_ttft(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=api_app),
             base_url="http://api-ttft.test",
-            timeout=60.0,
+            timeout=float(cfg.harness_run_timeout_sec + 30),
         ) as client:
             for idx, item in enumerate(sample):
                 tok = mint_token(
@@ -301,8 +301,7 @@ async def _run_v03(
             model_name=cfg.reranker_model, cache_dir=cfg.fastembed_cache_dir
         )
         gen_llm = build_llm_client(cfg)
-        judge_model_id = cfg.judge_model or cfg.llm_model
-        judge_llm = build_llm_client(cfg, model_override=judge_model_id)
+        judge_llm = build_judge_llm_client(cfg)
 
         pools = DatabasePools(cfg)
         await pools.open()
@@ -370,7 +369,7 @@ async def _run_v03(
                     async with httpx.AsyncClient(
                         transport=httpx.ASGITransport(app=api_app),
                         base_url="http://api-v03.test",
-                        timeout=60.0,
+                        timeout=float(cfg.harness_run_timeout_sec + 30),
                     ) as client:
                         async with pools.reader.connection() as rconn:
                             for idx, item in enumerate(items, start=1):
@@ -532,7 +531,7 @@ async def _run_v03(
                             answer=answer_text,
                             retrieved_chunks=hydrated + metrics_chunks,
                         )
-                        judge_cost += catalog.compute_cost_usd(f_usage)
+                        judge_cost += catalog.compute_cost_usd(f_usage, provider=cfg.judge_provider)
                         faith_verdict = JudgeVerdictRecord(
                             passed=f_out.supported,
                             reason=f_out.reason,
@@ -550,7 +549,9 @@ async def _run_v03(
                                 answer=answer_text,
                                 expected_claims=item.expected_claims,
                             )
-                            judge_cost += catalog.compute_cost_usd(c_usage)
+                            judge_cost += catalog.compute_cost_usd(
+                                c_usage, provider=cfg.judge_provider
+                            )
                             corr_verdict = JudgeVerdictRecord(
                                 passed=c_out.correct,
                                 reason=c_out.reason,
@@ -564,19 +565,26 @@ async def _run_v03(
                             answer=answer_text,
                             expected_claims=item.expected_claims,
                         )
-                        judge_cost += catalog.compute_cost_usd(p_usage)
+                        judge_cost += catalog.compute_cost_usd(p_usage, provider=cfg.judge_provider)
                         premise_handled = p_out.premise_corrected
 
-                total_toks = int((payload.get("budgets") or {}).get("tokens_used", 0))
-                in_toks = int(total_toks * 0.85)
-                out_toks = max(0, total_toks - in_toks)
+                budgets_obj = payload.get("budgets") or {}
+                flags_obj = payload.get("flags") or {}
+                in_toks = int(budgets_obj.get("input_tokens", 0))
+                out_toks = int(budgets_obj.get("output_tokens", 0))
+                think_toks = int(budgets_obj.get("thinking_tokens", 0))
+                cached_in_toks = int(budgets_obj.get("cached_input_tokens", 0))
+                stop_reason = str(flags_obj.get("last_stop_reason") or "")
                 gen_usage = LLMUsage(
                     model=gen_llm.model_name,
                     input_tokens=in_toks,
+                    cached_input_tokens=cached_in_toks,
                     output_tokens=out_toks,
+                    thinking_tokens=think_toks,
+                    stop_reason=stop_reason,
                     latency_ms=lat_ms,
                 )
-                gen_cost = catalog.compute_cost_usd(gen_usage)
+                gen_cost = catalog.compute_cost_usd(gen_usage, provider=cfg.llm_provider)
                 cumulative_cost_usd += gen_cost + judge_cost
                 if max_cost_usd is not None and cumulative_cost_usd > max_cost_usd:
                     raise RuntimeError(
@@ -635,8 +643,14 @@ async def _run_v03(
                     rbac_leak_reasons=leak_reasons,
                     stage_latency_ms={"total": lat_ms},
                     generation_usage=gen_usage,
-                    generation_cost_usd=catalog.compute_cost_usd(gen_usage),
+                    generation_cost_usd=gen_cost,
                     judge_cost_usd=round(judge_cost, 10),
+                    provider_error=bool(flags_obj.get("provider_error", False)),
+                    schema_error=bool(flags_obj.get("schema_error", False)),
+                    intent_fallback=bool(flags_obj.get("intent_llm_fallback", False)),
+                    cutoff_answer=bool(flags_obj.get("cutoff_answer", False)),
+                    refusal_answer=bool(flags_obj.get("refusal_answer", False)),
+                    stop_reason=stop_reason,
                 )
 
             records = list(
@@ -701,6 +715,11 @@ async def _run_v03(
                 "offload_used_queries": offload_calls,
                 "abstain_rerank_threshold": abstain_threshold,
                 "total_cost_usd": round(cumulative_cost_usd, 6),
+                "provider_error_queries": report.metrics.provider_error_queries,
+                "schema_error_queries": report.metrics.schema_error_queries,
+                "intent_fallback_queries": report.metrics.intent_fallback_queries,
+                "cutoff_queries": report.metrics.cutoff_queries,
+                "refusal_queries": report.metrics.refusal_queries,
             }
             return report, records, agent_stats, ttft_report
         finally:
@@ -836,6 +855,18 @@ def main() -> int:
         default=None,
         help="Optional baseline per-query JSONL to populate paired_vs.",
     )
+    parser.add_argument(
+        "--qids",
+        type=str,
+        default=None,
+        help="Optional comma-separated QID filter for targeted smoke runs.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=None,
+        help="Optional output directory override (e.g. evals/results/smoke).",
+    )
     args = parser.parse_args()
 
     eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
@@ -851,6 +882,13 @@ def main() -> int:
     split_path = args.dataset_dir / f"{args.split}.jsonl"
     dataset_sha = hashlib.sha256(split_path.read_bytes()).hexdigest()
     items = load_jsonl_items(split_path)
+    if args.qids:
+        wanted = {q.strip() for q in args.qids.split(",") if q.strip()}
+        items = [it for it in items if it.qid in wanted]
+        if len(items) != len(wanted):
+            found = {it.qid for it in items}
+            missing = sorted(wanted - found)
+            raise ValueError(f"Requested --qids not found in {split_path}: {missing}")
     secrets = _load_restricted_secrets(Path("data/tenant_docs/manifest.json"))
 
     tau: float | None = None
@@ -892,7 +930,13 @@ def main() -> int:
     if args.baseline_per_query is not None and args.baseline_per_query.is_file():
         report.paired_vs = compute_paired_comparison(args.baseline_per_query, records)
 
-    per_query_path = Path(report.per_query_file)
+    if args.out_dir is not None:
+        per_query_path = args.out_dir / "per_query" / f"{report.run_id}.jsonl"
+        report.per_query_file = str(per_query_path)
+        report_path = args.out_dir / f"{report.run_id}.json"
+    else:
+        per_query_path = Path(report.per_query_file)
+        report_path = Path(f"evals/results/{report.run_id}.json")
     per_query_path.parent.mkdir(parents=True, exist_ok=True)
     per_query_path.write_text(
         "\n".join(r.model_dump_json() for r in records) + "\n", encoding="utf-8"
@@ -902,7 +946,6 @@ def main() -> int:
     rep_dict["agent_stats"] = agent_stats
     if args.note:
         rep_dict["note"] = args.note
-    report_path = Path(f"evals/results/{report.run_id}.json")
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(rep_dict, indent=2) + "\n", encoding="utf-8")
 
