@@ -50,6 +50,15 @@ def _is_openai_reasoning_model(model: str) -> bool:
     return model.strip().lower().startswith(("gpt-6", "gpt-5", "o1", "o3", "o4"))
 
 
+def _resolve_chat_completions_url(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    if base.endswith("/v1/chat/completions") or base.endswith("/chat/completions"):
+        return base
+    if base.endswith("/v1"):
+        return f"{base}/chat/completions"
+    return f"{base}/v1/chat/completions"
+
+
 def _resolve_thinking_token_limit(requested: int | None) -> int:
     if requested is None:
         return 4096
@@ -171,11 +180,7 @@ class OpenAICompatLLMClient:
         return headers
 
     async def _post_chat_completions(self, payload: dict[str, Any]) -> tuple[str, LLMUsage]:
-        endpoint = (
-            self._base_url
-            if self._base_url.endswith("/v1/chat/completions")
-            else f"{self._base_url}/v1/chat/completions"
-        )
+        endpoint = _resolve_chat_completions_url(self._base_url)
         headers = await self._build_headers()
         last_exc: Exception | None = None
 

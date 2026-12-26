@@ -39,7 +39,10 @@ from gdelt_intel.llm import (
     StructuredOutputError,
     build_judge_llm_client,
 )
-from gdelt_intel.llm.openai_compat import _normalize_openai_strict_schema
+from gdelt_intel.llm.openai_compat import (
+    _normalize_openai_strict_schema,
+    _resolve_chat_completions_url,
+)
 from gdelt_intel.llm.resilience import ProviderUnavailableError, ResilientLLMClient
 
 _DISALLOWED_STRICT_KEYS = frozenset(
@@ -80,6 +83,25 @@ def _assert_openai_strict_compliant(node: Any) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),
+        ("https://api.openai.com/v1/", "https://api.openai.com/v1/chat/completions"),
+        ("https://api.openai.com", "https://api.openai.com/v1/chat/completions"),
+        ("http://vllm:8000", "http://vllm:8000/v1/chat/completions"),
+        ("http://vllm:8000/v1", "http://vllm:8000/v1/chat/completions"),
+        (
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions",
+        ),
+    ],
+)
+def test_resolve_chat_completions_url_avoids_duplicate_v1(base_url: str, expected: str) -> None:
+    assert _resolve_chat_completions_url(base_url) == expected
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("schema_cls", [Intent, CitationResponse, ReformulatedQuery])
 def test_openai_strict_schema_normalizer_handles_all_agent_schemas(schema_cls: type[Any]) -> None:
     normalized = _normalize_openai_strict_schema(schema_cls.model_json_schema())
@@ -101,6 +123,7 @@ async def test_openai_reasoning_payload_and_usage(
     seen: list[dict[str, Any]] = []
 
     def _handler(req: httpx.Request) -> httpx.Response:
+        assert str(req.url) == "https://api.openai.com/v1/chat/completions"
         body = json.loads(req.content.decode("utf-8"))
         seen.append(body)
         return httpx.Response(
@@ -174,7 +197,8 @@ async def test_openai_gpt62_sol_rejects_none_effort_and_handles_length_refusal()
         with pytest.raises(ValueError, match="reasoning_effort='none'"):
             await cli_bad.generate_text(prompt="hi")
 
-    def _length_handler(_req: httpx.Request) -> httpx.Response:
+    def _length_handler(req: httpx.Request) -> httpx.Response:
+        assert str(req.url) == "https://api.openai.com/v1/chat/completions"
         return httpx.Response(
             200,
             json={
@@ -206,7 +230,8 @@ async def test_openai_gpt62_sol_rejects_none_effort_and_handles_length_refusal()
     assert exc_len.value.usage is not None
     assert exc_len.value.usage.thinking_tokens == 2040
 
-    def _refusal_handler(_req: httpx.Request) -> httpx.Response:
+    def _refusal_handler(req: httpx.Request) -> httpx.Response:
+        assert str(req.url) == "https://api.openai.com/v1/chat/completions"
         return httpx.Response(
             200,
             json={
