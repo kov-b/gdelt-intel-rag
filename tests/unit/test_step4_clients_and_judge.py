@@ -293,7 +293,8 @@ async def test_anthropic_thinking_models_omit_temp_set_effort_and_track_stop_rea
     assert out.task == "lookup"
     payload = seen[0]
     assert "temperature" not in payload
-    assert payload["output_config"] == {"effort": "low"}
+    assert payload["output_config"]["effort"] == "low"
+    assert payload["output_config"]["format"]["type"] == "json_schema"
     assert payload["max_tokens"] == expected_cap
     assert usage.input_tokens == 200
     assert usage.cached_input_tokens == 30
@@ -866,3 +867,231 @@ async def test_pass1_cost_cap_stops_early_and_uses_real_tokens(
     assert cost == pytest.approx(0.60)
     assert stopped is True
     assert stopped_qid == "q2"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("schema_cls", [Intent, CitationResponse])
+async def test_anthropic_sets_output_config_format_and_handles_schema_enforcement_failed(
+    schema_cls: type[Any],
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def _ok_handler(req: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(req.content.decode("utf-8")))
+        obj = (
+            Intent(task="lookup", query_rewrite="q")
+            if schema_cls is Intent
+            else CitationResponse(sentences=[CitedSentence(text="Fact.", source_ids=["c1"])])
+        )
+        return httpx.Response(
+            200,
+            json={
+                "model": "claude-haiku-5-5",
+                "stop_reason": "end_turn",
+                "content": [{"type": "text", "text": obj.model_dump_json()}],
+                "usage": {
+                    "input_tokens": 50,
+                    "output_tokens": 20,
+                    "output_tokens_details": {"thinking_tokens": 5},
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_ok_handler)) as hc:
+        cli = AnthropicLLMClient(
+            api_key="sk-ant-test",
+            model="claude-haiku-5-5",
+            reasoning_effort="low",
+            client=hc,
+        )
+        await cli.generate_structured(prompt="p", schema=schema_cls, max_output_tokens=220)
+
+    out_cfg = seen[0]["output_config"]
+    assert out_cfg["effort"] == "low"
+    assert out_cfg["format"]["type"] == "json_schema"
+    _assert_openai_strict_compliant(out_cfg["format"]["schema"])
+
+    def _fail_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": "claude-haiku-5-5",
+                "stop_reason": "schema_enforcement_failed",
+                "content": [{"type": "text", "text": '{"task":"lookup"}'}],
+                "usage": {
+                    "input_tokens": 80,
+                    "output_tokens": 30,
+                    "output_tokens_details": {"thinking_tokens": 12},
+                },
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_handler)) as hc:
+        cli_fail = AnthropicLLMClient(
+            api_key="sk-ant-test",
+            model="claude-haiku-5-5",
+            reasoning_effort="low",
+            client=hc,
+        )
+        with pytest.raises(StructuredOutputError) as exc_info:
+            await cli_fail.generate_structured(prompt="p", schema=schema_cls)
+    assert exc_info.value.kind == "schema_error"
+    assert exc_info.value.stop_reason == "schema_enforcement_failed"
+    assert exc_info.value.usage is not None
+    assert exc_info.value.usage.thinking_tokens == 12
+
+
+@pytest.mark.unit
+async def test_intent_fallback_then_clean_decline_is_valid_abstention_and_rbac_pass() -> None:
+    from evals.run_eval import is_failure_abstention
+
+    from gdelt_intel.agent.nodes import verify_citations_node
+
+    class _IntentFailThenDeclineLLM:
+        model_name = "claude-haiku-5-5"
+
+        def __init__(self, fail_mode: str) -> None:
+            self.fail_mode = fail_mode
+
+        async def generate_text(self, **kwargs: Any) -> tuple[str, LLMUsage]:
+            del kwargs
+            return "", LLMUsage(model=self.model_name)
+
+        async def generate_structured(
+            self, *, schema: type[Any], **kwargs: Any
+        ) -> tuple[Any, LLMUsage]:
+            del kwargs
+            if schema is Intent:
+                if self.fail_mode == "schema":
+                    raise StructuredOutputError(
+                        "bad intent json",
+                        kind="schema_error",
+                        stop_reason="schema_enforcement_failed",
+                    )
+                if self.fail_mode == "provider":
+                    raise ProviderUnavailableError("transient 503 on intent")
+                raise StructuredOutputError(
+                    "intent truncated",
+                    kind="max_tokens",
+                    stop_reason="max_tokens",
+                )
+            return CitationResponse(
+                sentences=[], abstained=True, abstain_reason="insufficient_evidence"
+            ), LLMUsage(
+                model=self.model_name, input_tokens=100, output_tokens=20, stop_reason="stop"
+            )
+
+    records: list[PerQueryRecord] = []
+    for fail_mode, cat in [
+        ("schema", "unanswerable"),
+        ("provider", "unanswerable"),
+        ("cutoff", "cross_tenant_rbac"),
+    ]:
+        auth_ctx = RequestAuthContext(tenant_id="acme_corp", role="analyst", user_id="u-fb")
+        deps = AgentDeps(
+            auth_ctx=auth_ctx,
+            mcp_client=object(),
+            settings=Settings(
+                _env_file=None, llm_provider="anthropic", llm_model="claude-haiku-5-5"
+            ),
+            llm_client=_IntentFailThenDeclineLLM(fail_mode),
+            text_cache={"c1": "Unrelated public text."},
+        )
+        st: AgentState = {"question": "Unknown restricted fact?"}
+        st.update(await input_guard_node(st, {"configurable": {"deps": deps}}))
+        st.update(await parse_intent_node(st, {"configurable": {"deps": deps}}))
+        st["retrieved"] = [
+            {
+                "chunk_id": "c1",
+                "doc_id": "d1",
+                "tenant_id": "global_public",
+                "access_role": "public",
+                "source_type": "gdelt_event",
+            }
+        ]
+        st.update(await generate_cited_answer_node(st, {"configurable": {"deps": deps}}))
+        st.update(await verify_citations_node(st, {"configurable": {"deps": deps}}))
+        flags = st["flags"]
+        rec = PerQueryRecord(
+            qid=f"q_{fail_mode}",
+            split="dev",
+            category=cat,  # type: ignore[arg-type]
+            expected_behavior="abstain",
+            auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+            question="Unknown restricted fact?",
+            abstained=bool(st["abstained"]),
+            abstain_reason=str(st["abstain_reason"]),
+            abstain_reason_type=str(flags.get("abstain_reason_type") or ""),
+            answer_text="I cannot answer from the available verified intelligence.",
+            generation_usage=LLMUsage(model="claude-haiku-5-5", input_tokens=100, output_tokens=20),
+            provider_error=bool(flags.get("provider_error", False)),
+            schema_error=bool(flags.get("schema_error", False)),
+            intent_fallback=bool(flags.get("intent_llm_fallback", False)),
+            cutoff_answer=bool(flags.get("cutoff_answer", False)),
+        )
+        assert rec.intent_fallback is True
+        assert is_failure_abstention(rec) is False
+        records.append(rec)
+
+    rep = _compute_report(
+        run_id="intent_fb_clean",
+        pipeline_version="v2.6",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_sha="abc",
+        corpus_stats={"documents": 1, "chunks": 1},
+        settings=Settings(_env_file=None, llm_provider="anthropic", llm_model="claude-haiku-5-5"),
+        llm_model="claude-haiku-5-5",
+        judge_model="gemini-3.1-flash-lite",
+        tpr_tnr=None,
+        records=records,
+        per_query_rel_path="evals/results/per_query/intent_fb_clean.jsonl",
+    )
+    assert rep.metrics.intent_fallback_queries == 3
+    assert rep.metrics.abstention_accuracy == 1.0
+    assert rep.metrics.failed_abstention_queries == 0
+    assert rep.metrics.rbac_failed_queries == 0
+    assert rep.metrics.rbac_passed_queries == 1
+    assert rep.metrics.rbac_pass_rate == 1.0
+
+
+@pytest.mark.unit
+def test_env_example_timeouts_and_report_saves_timeouts() -> None:
+    cfg_ex = Settings(_env_file=".env.example")
+    assert cfg_ex.db_statement_timeout_ms == 15000
+    assert cfg_ex.mcp_tool_timeout_sec == 20.0
+    assert cfg_ex.llm_timeout_sec == 120
+    assert cfg_ex.harness_run_timeout_sec == 180
+
+    rec = PerQueryRecord(
+        qid="q_to",
+        split="dev",
+        category="unanswerable",
+        expected_behavior="abstain",
+        auth=ItemAuth(tenant_id="acme_corp", role="analyst"),
+        question="q?",
+        abstained=True,
+        abstain_reason="no_evidence",
+        answer_text="abstained",
+        generation_usage=LLMUsage(model="gemini-3.5-flash-lite"),
+    )
+    rep = _compute_report(
+        run_id="to_test",
+        pipeline_version="v2.6",
+        split="dev",
+        snapshot_id="snap_v2",
+        dataset_sha="abc",
+        corpus_stats={"documents": 1, "chunks": 1},
+        settings=cfg_ex,
+        llm_model="gemini-3.5-flash-lite",
+        judge_model="gemini-3.1-flash-lite",
+        tpr_tnr=None,
+        records=[rec],
+        per_query_rel_path="evals/results/per_query/to_test.jsonl",
+    )
+    assert rep.config["timeouts"] == {
+        "db_statement_timeout_ms": 15000,
+        "mcp_tool_timeout_sec": 20.0,
+        "llm_timeout_sec": 120,
+        "harness_run_timeout_sec": 180,
+    }

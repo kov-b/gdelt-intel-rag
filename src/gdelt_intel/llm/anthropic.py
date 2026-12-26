@@ -13,7 +13,11 @@ from pydantic import BaseModel, ValidationError
 
 from gdelt_intel.llm.base import LLMUsage, StructuredOutputError
 from gdelt_intel.llm.cache import EvalDiskCache
-from gdelt_intel.llm.openai_compat import _resolve_thinking_token_limit, _strip_json_fences
+from gdelt_intel.llm.openai_compat import (
+    _normalize_openai_strict_schema,
+    _resolve_thinking_token_limit,
+    _strip_json_fences,
+)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -232,6 +236,7 @@ class AnthropicLLMClient:
         schema_instruction = (
             f"{system_instruction}\n\n" if system_instruction else ""
         ) + f"Respond ONLY with valid JSON matching this schema (no markdown): {schema_sig}"
+        cleaned_schema = _normalize_openai_strict_schema(json_schema)
         payload: dict[str, Any] = {
             "model": self._model,
             "system": self._build_system_blocks(schema_instruction),
@@ -240,6 +245,12 @@ class AnthropicLLMClient:
         self._apply_generation_params(
             payload, temperature=temp, max_output_tokens=max_output_tokens
         )
+        out_cfg = dict(payload.get("output_config") or {})
+        out_cfg["format"] = {
+            "type": "json_schema",
+            "schema": cleaned_schema,
+        }
+        payload["output_config"] = out_cfg
         raw_text, usage = await self._post_messages(payload)
         if usage.stop_reason == "refusal":
             raise StructuredOutputError(
@@ -247,6 +258,13 @@ class AnthropicLLMClient:
                 usage=usage,
                 stop_reason="refusal",
                 kind="refusal",
+            )
+        if usage.stop_reason == "schema_enforcement_failed":
+            raise StructuredOutputError(
+                "Anthropic schema enforcement failed",
+                usage=usage,
+                stop_reason="schema_enforcement_failed",
+                kind="schema_error",
             )
         cleaned = _strip_json_fences(raw_text)
         try:

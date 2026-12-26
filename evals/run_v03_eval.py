@@ -350,6 +350,10 @@ async def _run_v03(
     dataset_name: str = "golden",
     dataset_version: str = "1.0.0",
     max_cost_usd: float | None = None,
+    db_statement_timeout_ms: int | None = None,
+    mcp_tool_timeout_sec: float | None = None,
+    llm_timeout_sec: int | None = None,
+    harness_run_timeout_sec: int | None = None,
 ) -> tuple[
     EvalRunReport,
     list[PerQueryRecord],
@@ -384,6 +388,14 @@ async def _run_v03(
         }
         if drop_policy is not None:
             cfg_updates["citation_drop_policy"] = drop_policy
+        if db_statement_timeout_ms is not None:
+            cfg_updates["db_statement_timeout_ms"] = db_statement_timeout_ms
+        if mcp_tool_timeout_sec is not None:
+            cfg_updates["mcp_tool_timeout_sec"] = mcp_tool_timeout_sec
+        if llm_timeout_sec is not None:
+            cfg_updates["llm_timeout_sec"] = llm_timeout_sec
+        if harness_run_timeout_sec is not None:
+            cfg_updates["harness_run_timeout_sec"] = harness_run_timeout_sec
 
         cfg = base_cfg.model_copy(update=cfg_updates)
         catalog = PricingCatalog.load()
@@ -969,6 +981,10 @@ def main() -> int:
         default=None,
         help="Optional output directory override (e.g. evals/results/smoke).",
     )
+    parser.add_argument("--db-statement-timeout-ms", type=int, default=None)
+    parser.add_argument("--mcp-tool-timeout-sec", type=float, default=None)
+    parser.add_argument("--llm-timeout-sec", type=int, default=None)
+    parser.add_argument("--harness-run-timeout-sec", type=int, default=None)
     args = parser.parse_args()
 
     eval_clock = build_eval_clock(Settings(), cli_date=args.reference_date)
@@ -1026,6 +1042,10 @@ def main() -> int:
             dataset_name=ds_name,
             dataset_version=ds_ver,
             max_cost_usd=args.max_cost_usd,
+            db_statement_timeout_ms=args.db_statement_timeout_ms,
+            mcp_tool_timeout_sec=args.mcp_tool_timeout_sec,
+            llm_timeout_sec=args.llm_timeout_sec,
+            harness_run_timeout_sec=args.harness_run_timeout_sec,
         )
     )
 

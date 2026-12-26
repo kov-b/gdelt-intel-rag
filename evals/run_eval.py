@@ -106,18 +106,10 @@ _FAILURE_ABSTAIN_REASONS = frozenset(
 
 
 def is_failure_abstention(record: PerQueryRecord) -> bool:
-    """Return True when an abstention was caused by a tool/provider/schema/cutoff/timeout error."""
+    """Return True iff the abstention itself was caused by an operational failure."""
     if not record.abstained:
         return False
-    return bool(
-        record.tool_error
-        or record.provider_error
-        or record.schema_error
-        or record.cutoff_answer
-        or record.timeout_error
-        or record.abstain_reason in _FAILURE_ABSTAIN_REASONS
-        or record.abstain_reason_type == "tool_error"
-    )
+    return record.abstain_reason in _FAILURE_ABSTAIN_REASONS
 
 
 def _compute_report(
@@ -417,6 +409,12 @@ def _compute_report(
                 },
             },
             "thresholds": {"eval_llm_cache": settings.eval_llm_cache},
+            "timeouts": {
+                "db_statement_timeout_ms": settings.db_statement_timeout_ms,
+                "mcp_tool_timeout_sec": settings.mcp_tool_timeout_sec,
+                "llm_timeout_sec": settings.llm_timeout_sec,
+                "harness_run_timeout_sec": settings.harness_run_timeout_sec,
+            },
         },
         environment={
             "python": platform.python_version(),
