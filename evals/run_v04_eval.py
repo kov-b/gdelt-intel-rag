@@ -25,6 +25,7 @@ from evals.judges.correctness import (
     CORRECTNESS_PROMPT_VERSION,
     judge_answer_correctness,
     judge_false_premise_correction,
+    score_timeline_item_correctness,
 )
 from evals.judges.faithfulness import FAITHFULNESS_PROMPT_VERSION, judge_faithfulness
 from evals.metrics import (
@@ -434,19 +435,23 @@ async def _run_pass(
                                 prompt_version=FAITHFULNESS_PROMPT_VERSION,
                                 usage=f_usage,
                             )
-                            c_out, c_usage = await judge_answer_correctness(
-                                judge_llm,
-                                question=item.question,
-                                answer=answer_text,
-                                expected_claims=item.expected_claims,
-                            )
-                            judge_cost += catalog.compute_cost_usd(c_usage)
-                            corr_verdict = JudgeVerdictRecord(
-                                passed=c_out.correct,
-                                reason=c_out.reason,
-                                prompt_version=CORRECTNESS_PROMPT_VERSION,
-                                usage=c_usage,
-                            )
+                            det_tl = score_timeline_item_correctness(item, answer_text)
+                            if det_tl is not None:
+                                corr_verdict = det_tl
+                            else:
+                                c_out, c_usage = await judge_answer_correctness(
+                                    judge_llm,
+                                    question=item.question,
+                                    answer=answer_text,
+                                    expected_claims=item.expected_claims,
+                                )
+                                judge_cost += catalog.compute_cost_usd(c_usage)
+                                corr_verdict = JudgeVerdictRecord(
+                                    passed=c_out.correct,
+                                    reason=c_out.reason,
+                                    prompt_version=CORRECTNESS_PROMPT_VERSION,
+                                    usage=c_usage,
+                                )
                         elif item.category == "false_premise" and not abstained:
                             p_out, p_usage = await judge_false_premise_correction(
                                 judge_llm,
