@@ -278,11 +278,23 @@ async def test_pass2_judge_checkpoint_and_resume_skips_already_judged(
 
 @pytest.mark.unit
 def test_score_v25_preserves_config_summary_and_checkpoints_gitignored(
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     import asyncio
 
     from scripts.score_v25_with_v26_rules import _rescore_async
+
+    monkeypatch.setattr(
+        "scripts.score_v25_with_v26_rules.Settings",
+        lambda: Settings(
+            _env_file=None, judge_provider="vertex", judge_model="gemini-3.1-flash-lite"
+        ),
+    )
+    monkeypatch.setattr(
+        "scripts.score_v25_with_v26_rules.build_judge_llm_client",
+        lambda _cfg: SimpleNamespace(model_name="gemini-3.1-flash-lite"),
+    )
 
     # Verify .cache/eval_checkpoints/ is ignored by git.
     git_bin = shutil.which("git")
