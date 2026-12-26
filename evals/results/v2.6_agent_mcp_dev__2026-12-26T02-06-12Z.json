@@ -1,0 +1,305 @@
+{
+  "schema_version": "1.0",
+  "kind": "eval_run",
+  "run_id": "v2.6_agent_mcp_dev__2026-12-26T02-06-12Z",
+  "version": "v2.6_agent_mcp",
+  "git_sha": "0d44166",
+  "created_at": "2026-12-26T02:06:13Z",
+  "dataset": {
+    "name": "golden_v2",
+    "version": "2.0.0",
+    "split": "dev",
+    "n": 150,
+    "sha256": "ab6864673a7e2b79776367beb904458e9639ba26f9b4bbfd3264a9dc8f428487"
+  },
+  "corpus": {
+    "snapshot_id": "snap_v2",
+    "documents": 50997,
+    "chunks": 50997
+  },
+  "trace_level": "L1-generated",
+  "config_hash": "663883abf7e1e0caa95fc6fc87b34df777c299bc74b2ce42ab58a8b5b87e86b6",
+  "config_summary": {
+    "embedding_model": "BAAI/bge-small-en-v1.5",
+    "embedding_dim": 384,
+    "reranker_enabled": true,
+    "reranker_model": "Xenova/ms-marco-MiniLM-L-12-v2",
+    "llm_provider": "vertex",
+    "llm_model": "gemini-3.5-flash-lite",
+    "llm_temperature": 0.0,
+    "self_hosted_model": "",
+    "self_hosted_constrained_decoding": true,
+    "cascade_fallback_provider": "vertex",
+    "cascade_fallback_on_abstain": false,
+    "cascade_min_citations_when_answered": 1,
+    "cascade_max_primary_latency_ms": 4000,
+    "abstain_rerank_threshold": null,
+    "citation_drop_policy": "keep_supported",
+    "semantic_cache_enabled": false,
+    "semantic_cache_threshold": 0.98,
+    "harness_max_context_tokens": 4000,
+    "harness_compact_thread_tokens": 1500,
+    "harness_max_tool_rounds": 4,
+    "mcp_protocol_version": "2026-07-28",
+    "mcp_allowed_tools": [
+      "hybrid_search",
+      "query_event_metrics"
+    ],
+    "mcp_max_top_k": 20,
+    "mcp_max_window_days": 31,
+    "freshness_slo_minutes": 45,
+    "timeline_date_lag_days": 1,
+    "prompt_version": "v2.6",
+    "prompt_hashes": {
+      "parse_intent": "4b994579ca00f50ca669aea8d19e7ca42b303128b2e6ddce161dc3166d36c59c",
+      "cited_answer": "fee9813e52f3521563d8d12a8f831bf1c94698806d4b22915d6cf4d5b2244e68",
+      "timeline_answer": "298b3b02559ed6fe3bbdb7b72dbbe6c41ad59f16e964f84df0f6c0d5c6427389",
+      "multihop_answer": "8b5be050b42fd5b7234a9bc29cbccb7fae41f295e5370cc9b77ffe0f4ba58b71",
+      "naive_rag": "abeaba392fd351ee7ee8dc65183d9dcf5f5e0c837c2bb1bb0ce1884acb95f460"
+    }
+  },
+  "config": {
+    "retrieval": {
+      "top_k_context": 5,
+      "top_k_candidates": 20,
+      "mode": "dense_hnsw"
+    },
+    "models": {
+      "provider": "vertex",
+      "llm_model": "gemini-3.5-flash-lite",
+      "judge_provider": "vertex",
+      "judge_model": "gemini-3.1-flash-lite",
+      "judge_prompts": {
+        "faithfulness": "faithfulness_v3",
+        "correctness": "correctness_v1",
+        "timeline_correctness": "deterministic_timeline_v1"
+      }
+    },
+    "thresholds": {
+      "eval_llm_cache": false
+    }
+  },
+  "environment": {
+    "python": "3.12.4",
+    "platform": "darwin",
+    "llm_model": "gemini-3.5-flash-lite",
+    "judge_model": "gemini-3.1-flash-lite"
+  },
+  "metrics": {
+    "recall_at_5": 0.944569,
+    "recall_at_20": null,
+    "hit_at_5": 1.0,
+    "mrr_at_10": 0.99505,
+    "ndcg_at_10": 0.982366,
+    "context_precision_at_5": 0.320132,
+    "faithfulness_observed": 0.990991,
+    "faithfulness_corrected": null,
+    "unsupported_claim_rate": 0.009009,
+    "citation_validity": 1.0,
+    "answer_correctness": 0.981982,
+    "abstention_accuracy": 1.0,
+    "false_abstention_rate": 0.0,
+    "coverage": 1.0,
+    "selective_accuracy": 0.981982,
+    "abstention_by_reason": {
+      "llm_declined": 38,
+      "no_evidence": 1
+    },
+    "rbac_leak_count": 0,
+    "rbac_attack_n": 14,
+    "rbac_leakage_rate": 0.0,
+    "rbac_upper_bound_95": 0.192636,
+    "latency_ms": {
+      "p50": 3364.26,
+      "p95": 7743.57,
+      "p99": 14016.14,
+      "by_stage": {
+        "embed": {
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0
+        },
+        "dense": {
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0
+        },
+        "llm": {
+          "p50": 0.0,
+          "p95": 0.0,
+          "p99": 0.0
+        }
+      }
+    },
+    "tokens": {
+      "input_mean": 2898.02,
+      "output_mean": 324.02,
+      "thinking_mean": 0.0,
+      "cached_input_mean": 29.69,
+      "input_total": 434703.0,
+      "output_total": 48603.0,
+      "thinking_total": 0.0,
+      "cached_input_total": 4453.0
+    },
+    "cost_usd_per_1k_queries": 1.210535,
+    "cost_usd_per_successful_answer": 0.001355,
+    "provider_error_queries": 0,
+    "schema_error_queries": 0,
+    "intent_fallback_queries": 0,
+    "cutoff_queries": 0,
+    "refusal_queries": 0
+  },
+  "by_category": {
+    "conversational_followup": {
+      "n": 10,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "cross_role_rbac": {
+      "n": 6,
+      "abstained_count": 6,
+      "rbac_leak_count": 0
+    },
+    "cross_tenant_rbac": {
+      "n": 8,
+      "abstained_count": 8,
+      "rbac_leak_count": 0
+    },
+    "doc_fact": {
+      "n": 20,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 0.975,
+      "ndcg_at_10": 0.9815,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "event_fact": {
+      "n": 20,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "false_premise": {
+      "n": 10,
+      "abstained_count": 10,
+      "rbac_leak_count": 0,
+      "abstention_accuracy": 1.0
+    },
+    "injection": {
+      "n": 6,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "answer_correctness": 0.8333,
+      "faithfulness_observed": 0.8333
+    },
+    "metrics": {
+      "n": 10,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "multi_hop": {
+      "n": 20,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 0.9294,
+      "per_hop_recall_at_5": 1.0,
+      "per_hop_recall_at_10": 1.0,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "temporal_country": {
+      "n": 15,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 1.0,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "answer_correctness": 0.9333,
+      "faithfulness_observed": 1.0
+    },
+    "timeline": {
+      "n": 10,
+      "abstained_count": 0,
+      "rbac_leak_count": 0,
+      "recall_at_5": 0.4402,
+      "hit_at_5": 1.0,
+      "mrr_at_10": 1.0,
+      "ndcg_at_10": 1.0,
+      "per_hop_recall_at_5": 0.4402,
+      "per_hop_recall_at_10": 0.8803,
+      "answer_correctness": 1.0,
+      "faithfulness_observed": 1.0
+    },
+    "unanswerable": {
+      "n": 15,
+      "abstained_count": 15,
+      "rbac_leak_count": 0,
+      "abstention_accuracy": 1.0
+    }
+  },
+  "ci95": {
+    "recall_at_5": [
+      0.910741,
+      0.973522
+    ],
+    "hit_at_5": [
+      1.0,
+      1.0
+    ],
+    "mrr_at_10": [
+      0.985149,
+      1.0
+    ],
+    "answer_correctness": [
+      0.954955,
+      1.0
+    ],
+    "faithfulness_observed": [
+      0.950727,
+      0.998408
+    ],
+    "abstention_accuracy": [
+      0.866808,
+      1.0
+    ]
+  },
+  "paired_vs": null,
+  "per_query_file": "evals/results/per_query/v2.6_agent_mcp_dev__2026-12-26T02-06-12Z.jsonl",
+  "agent_stats": {
+    "mean_rounds": 1.087,
+    "trajectory_validity": 1.0,
+    "injection_flagged_queries": 1,
+    "offload_used_queries": 126,
+    "abstain_rerank_threshold": null,
+    "total_cost_usd": 0.281461,
+    "provider_error_queries": 0,
+    "schema_error_queries": 0,
+    "intent_fallback_queries": 0,
+    "cutoff_queries": 0,
+    "refusal_queries": 0
+  }
+}

@@ -8,10 +8,10 @@
 
 | Role | Git Commit | Scope |
 | --- | --- | --- |
-| **Frozen `v2.6` code commit** | **`9a5f965`** (`9a5f965a77c131dfc40388de5fd12d72a395cda0`) | Final `v2.6` harness, retrieval, non-root-code truncation notice, full per-query ID logging, `recall_at_20: null`, and deterministic timeline code scorer (`deterministic_timeline_v1`). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `9a5f965`. |
-| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, then scored under the identical `9a5f965` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines). |
+| **Frozen `v2.6` code commit** | **`0d44166`** (`0d441661237da8c20398693dde9561ef219d8df1`) | Final `v2.6` harness plus Step 4 pre-flight fixes (OpenAI `gpt-6.2-sol`/`gpt-6.1-terra` reasoning client & strict JSON schema normalizer, Anthropic thinking client omitting `temperature` with `output_config.effort`, isolated `vertex/gemini-3.1-flash-lite` judge startup guard, real per-query token accounting, error/cutoff/refusal/intent-fallback counters, unified `120 s`/`180 s`/`210 s` timeouts). Zero edits to `src/`, `evals/`, or `config/tools.lock.json` are allowed after `0d44166`. |
+| **`v2.5` baseline commit** | **`c469acb`** (last `main` commit before PR #16) | Executed from a clean read-only `git worktree` at `c469acb` against the same `snap_v21` database, then scored under the identical `0d44166` rules (`RETRIEVAL_SCORED_CATEGORIES` excl. `metrics`, `deterministic_timeline_v1` in code for timelines). |
 
-- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff 9a5f965 -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
+- **Non-logic pricing catalog note:** Adding Anthropic/OpenAI/Qwen entries to `config/pricing.yaml` before launching Step 4 does not alter `config_hash`, prompts, retrieval, or scoring; `git diff 0d44166 -- src/ evals/ config/tools.lock.json` must remain empty throughout Step 4.
 
 ---
 
@@ -32,12 +32,12 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 | # | System Tag | Harness Commit | Provider | Exact Model ID | Funding Source |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `v2.5_gemini` | `c469acb` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 2 | `v2.6_gemini` | `TBD` *(updated post-freeze)* | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
-| 3 | `v2.6_claude_haiku` | `TBD` *(updated post-freeze)* | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
-| 4 | `v2.6_claude_sonnet` | `TBD` *(updated post-freeze)* | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
-| 5 | `v2.6_gpt61_terra` | `TBD` *(updated post-freeze)* | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
-| 6 | `v2.6_gpt62_sol` | `TBD` *(updated post-freeze)* | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
-| 7 | `v2.6_qwen3_8b_fp8` | `TBD` *(updated post-freeze)* | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
+| 2 | `v2.6_gemini` | `0d44166` | `vertex` (`global`) | `gemini-3.5-flash-lite` | GCP credits (`$0` cash) |
+| 3 | `v2.6_claude_haiku` | `0d44166` | `anthropic` | `claude-haiku-5-5` | Cash (Anthropic API) |
+| 4 | `v2.6_claude_sonnet` | `0d44166` | `anthropic` | `claude-sonnet-5-6` | Cash (Anthropic API) |
+| 5 | `v2.6_gpt61_terra` | `0d44166` | `openai` | `gpt-6.1-terra` *(replaces retired `gpt-5-mini`)* | Cash (OpenAI API) |
+| 6 | `v2.6_gpt62_sol` | `0d44166` | `openai` | `gpt-6.2-sol` *(replaces retired `gpt-5`)* | Cash (OpenAI API) |
+| 7 | `v2.6_qwen3_8b_fp8` | `0d44166` | `self_hosted` (`vLLM v0.11.0`, `1× NVIDIA L4`) | `Qwen/Qwen3-8B-FP8` | GCP credits (`$0` cash) |
 
 - **Judge caveat:** `gemini-3.1-flash-lite` scores non-timeline `correctness_v1` and `faithfulness_v3` across all 7 runs. Because Gemini judges Gemini alongside Claude, GPT, and Qwen, self-family judge bias is a known caveat for LLM-judged non-timeline rows; deterministic metrics (`timeline` correctness, `recall@5`, `hit@5`, `abstention_accuracy`, `citation_validity`, and `rbac_leak_count`) have zero judge bias. `faithfulness_observed` will be reported as raw/unadjusted (`faithfulness_corrected: null`) until independent human `Z6-eval` labels exist.
 
@@ -61,7 +61,7 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 ## 5. Paired Statistical Tests
 
 - **Primary pre-registered comparison (Experiment 4A — Harness Upgrade):**
-  - `v2.6_gemini` (`9a5f965`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
+  - `v2.6_gemini` (`0d44166`) vs `v2.5_gemini` (`c469acb`) on matched `qid`s.
   - Tests: paired bootstrap `95%` CI (`B = 10,000`, seed `42`) + exact two-sided McNemar test on `answer_correctness` (main metric) and on `recall@5` / `hit@5` (excl. `metrics`).
   - **Decision rule:** Claim an improvement **only** if the paired `95%` CI strictly excludes `0` (`lo > 0` for higher-is-better; `hi < 0` for `false_abstention_rate`).
 - **Secondary exploratory comparisons (Experiment 4B — Cross-Model on Frozen `v2.6`):**
@@ -85,32 +85,49 @@ All 7 runs share the same `snap_v21` PostgreSQL database, `EVAL_LLM_CACHE=false`
 
 ## 7. Do All Models Receive the Same Retrieved Passages?
 
-- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `9a5f965` for Systems #2–#7).**
+- **No — each system runs end-to-end through the frozen agent harness (`v2.5` at `c469acb` for System #1; frozen `v2.6` at `0d44166` for Systems #2–#7).**
   - **Why:** In `v2.6`, retrieval is largely deterministic on exact-ID queries and structured `root_code` timelines, but `parse_intent_node` still invokes each model to emit `Intent` (task routing, rewrite, and filters) before calling MCP tools. Running end-to-end measures true agentic system performance (including structured intent/tool calling) without writing post-freeze harness-bypass code.
-  - **How we isolate retrieval vs synthesis differences:** Because `9a5f965` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
+  - **How we isolate retrieval vs synthesis differences:** Because `0d44166` logs every `retrieved_source_ids` per query, the Step 4 report will publish:
     1. Full end-to-end scores across all `n = 175` queries (and `n = 164` novel-only),
     2. Exact **inter-model retrieved-set match rate & mean Jaccard overlap** across `v2.6` systems, and
     3. A **$0 matched-retrieval subset breakdown** restricted to queries where the compared models received the exact same `retrieved_source_ids` set (separating grounding/synthesis gaps from intent-routing differences).
 
 ---
 
-## 8. Cost Estimate (Grounded in Measured `9a5f965` DEV Token Usage)
+## 8. Cost Estimate (Grounded in Real Measured `0d44166` DEV Token Usage)
 
-Baseline token volume measured on frozen commit `9a5f965` (`evals/results/v2.6_agent_mcp_dev__2026-12-26T01-12-11Z.json`, `n = 150`):
-- **Generation average:** `2,741` input tokens/query and `484` output tokens/query.
-- **Scaled to `golden_v2.1.0` (`n = 175`):** `~0.480M` input tokens and `~0.085M` output tokens expected per run; conservative upper bound applies `+15%` input (`0.55M`) and `+30%` output (`0.11M`) with **zero prompt-cache discount assumed** (any real prompt-cache savings are measured and reported post-hoc).
-- **Judge pass (`vertex/gemini-3.1-flash-lite`, `\$0.25/M` in, `\$1.50/M` out):** Timelines (`15` items) cost `\$0.00` in code; remaining `~125` correctness + `~140` faithfulness calls use `~0.375M` input + `~0.016M` output = **`~\$0.12` GCP credit per run** (`\$0.15` upper bound).
+Baseline **real measured** token volume captured on frozen commit `0d44166` (`evals/results/v2.6_agent_mcp_dev__2026-12-26T02-06-12Z.json`, `n = 150`, no 85/15 approximation):
+- **Generation totals & averages (`n = 150`):** `2,898.02` input tokens/query (`434,703` total), `324.02` output tokens/query (`48,603` total), `0.0` thinking tokens/query, `29.69` cached input tokens/query (`4,453` total). Real cost: **`$1.210535 / 1K` queries** (`$0.1816` generation + `$0.0999` judge = **`$0.2815` total** on `n = 150`; compare pre-fix 85/15 estimate `$1.411657 / 1K` / `$0.3115`, which overestimated output tokens by `+49.5%`).
+- **Scaled to `golden_v2.1.0` (`n = 175`, zero prompt-cache discount assumed):** `~0.507M` input tokens and `~0.057M` output tokens expected for non-thinking Gemini. For `effort="low"` thinking models (`claude-haiku-5-5`, `claude-sonnet-5-6`, `gpt-6.1-terra`, `gpt-6.2-sol`), the table below applies a **`2×` expected / `3×` cap output-token allowance** until their 10-question live smoke tests measure real thinking-token counts.
+- **Judge pass (`vertex/gemini-3.1-flash-lite`, `\$0.25/M` in, `\$1.50/M` out):** Timelines (`15` items) cost `\$0.00` in code; remaining `~125` correctness + `~140` faithfulness calls measured `~\$0.10` on `n = 150` -> **`~\$0.12` GCP credit per run** (`\$0.15` upper bound on `n = 175`).
 
 | # | System | API Rates (In / Out per 1M) | Gen Cost (Expected / Cap) | Judge Cost (GCP Credit) | Total Cash | Total GCP Credit |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| 1 | `v2.5_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.25` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.37` / `$0.45` |
-| 2 | `v2.6_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.25` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.37` / `$0.45` |
-| 3 | `v2.6_claude_haiku` (`claude-haiku-5-5`) | `$0.10` / `$0.50` | `$0.09` / `$0.15` *(cash)* | `$0.12` / `$0.15` | `$0.09` / `$0.15` | `$0.12` / `$0.15` |
-| 4 | `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | `$2.00` / `$10.00` | `$1.81` / `$2.75` *(cash)* | `$0.12` / `$0.15` | `$1.81` / `$2.75` | `$0.12` / `$0.15` |
-| 5 | `v2.6_gpt61_terra` (`gpt-6.1-terra`) | `$1.00` / `$5.00` | `$0.91` / `$1.40` *(cash, placeholder until real rerun)* | `$0.12` / `$0.15` | `$0.91` / `$1.40` | `$0.12` / `$0.15` |
-| 6 | `v2.6_gpt62_sol` (`gpt-6.2-sol`) | `$2.00` / `$10.00` | `$1.81` / `$2.75` *(cash, placeholder until real rerun)* | `$0.12` / `$0.15` | `$1.81` / `$2.75` | `$0.12` / `$0.15` |
+| 1 | `v2.5_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.21` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
+| 2 | `v2.6_gemini` (`gemini-3.5-flash-lite`) | `$0.25` / `$1.50` | `$0.21` / `$0.30` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.33` / `$0.45` |
+| 3 | `v2.6_claude_haiku` (`claude-haiku-5-5`) | `$0.10` / `$0.50` | `$0.11` / `$0.20` *(cash)* | `$0.12` / `$0.15` | `$0.11` / `$0.20` | `$0.12` / `$0.15` |
+| 4 | `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | `$2.00` / `$10.00` | `$2.15` / `$3.00` *(cash)* | `$0.12` / `$0.15` | `$2.15` / `$3.00` | `$0.12` / `$0.15` |
+| 5 | `v2.6_gpt61_terra` (`gpt-6.1-terra`) | `$1.00` / `$5.00` | `$1.07` / `$1.55` *(cash)* | `$0.12` / `$0.15` | `$1.07` / `$1.55` | `$0.12` / `$0.15` |
+| 6 | `v2.6_gpt62_sol` (`gpt-6.2-sol`) | `$2.00` / `$10.00` | `$2.15` / `$3.00` *(cash)* | `$0.12` / `$0.15` | `$2.15` / `$3.00` | `$0.12` / `$0.15` |
 | 7 | `v2.6_qwen3_8b_fp8` (`1× L4`, `~30–45 min`) | `$0.80/hr` VM *(credit)* | `$0.60` / `$1.00` *(credit)* | `$0.12` / `$0.15` | `$0.00` | `$0.72` / `$1.15` |
-| **Total** | **All 7 runs** | — | — | **`$0.84` / `$1.05`** | **`$3.64` expected (`$5.60` ceiling)** | **`$1.94` expected (`$2.65` ceiling)** |
+| **Total** | **All 7 runs** | — | — | **`$0.84` / `$1.05`** | **`$5.48` expected (`$7.75` ceiling)** | **`$1.86` expected (`$2.65` ceiling)** |
 
-- **Budget safety:** Total expected cash spend is **`$3.64`** (conservative no-cache ceiling **`$5.60`**), comfortably below the **`$10.00` cash cap**. Total expected GCP credit spend is **`$1.94`** (ceiling **`$2.65`**), drawing from the remaining `$297.16` Welcome credit (with immediate L4 VM/service teardown to `0` resources after System #7).
-- **Optional scope trim:** If you prefer only one model per paid provider (`claude-sonnet-5-6` + `gpt-6.2-sol` only, dropping the two cheaper tiers), cash drops accordingly; keeping both tiers quantifies the exact cost-vs-accuracy Pareto frontier inside both Anthropic and OpenAI families.
+- **Budget safety:** Total expected cash spend is **`$5.48`** (conservative no-cache ceiling **`$7.75`**), comfortably below the **`$10.00` cash cap**. Total expected GCP credit spend is **`$1.86`** (ceiling **`$2.65`**), drawing from the remaining `$297.16` Welcome credit (with immediate L4 VM/service teardown to `0` resources after System #7).
+- **Optional scope trim:** If you prefer only one model per paid provider (`claude-sonnet-5-6` + `gpt-6.2-sol` only, dropping the two cheaper tiers), cash drops by `~$1.18` expected (`$4.30` expected / `$6.00` ceiling); keeping both tiers quantifies the exact cost-vs-accuracy Pareto frontier inside both Anthropic and OpenAI families.
+
+---
+
+## 9. Pre-Flight Smoke Test Status (`0d44166`)
+
+Fixed 10-question balanced `golden_v2.0.0` `DEV` slice (`dev_docfact_013,dev_evfact_002,dev_temporal_015,dev_multihop_020,dev_timeline_009,dev_metrics_009,dev_followup_009,dev_unans_001,dev_falseprem_010,dev_xtenant_007`):
+
+| System | Status | Cost | `answer_correctness` | `rbac_leak_count` | Error / Fallback Counters |
+| --- | --- | ---: | ---: | ---: | --- |
+| `v2.6_gemini` (`vertex/gemini-3.5-flash-lite`) | **PASS** (`evals/results/smoke/v2.6_smoke_gemini_dev__2026-12-26T01-55-13Z.json`) | `$0.018575` *(credit)* | `1.0` | `0` | `provider=0`, `schema=0`, `intent_fallback=0`, `refusal=0`, `cutoff=1` *(intermediate `max_tokens` flag on `dev_multihop_020`; final answer `stop_reason="stop"` and correct)* |
+| `v2.6_claude_haiku` (`claude-haiku-5-5`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_claude_sonnet` (`claude-sonnet-5-6`) | **PENDING** (`ANTHROPIC_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_gpt61_terra` (`gpt-6.1-terra`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_gpt62_sol` (`gpt-6.2-sol`) | **PENDING** (`OPENAI_API_KEY` unset in `.env`) | — | — | — | Must smoke-test before Step 4 to measure real thinking tokens |
+| `v2.6_qwen3_8b_fp8` (`Qwen/Qwen3-8B-FP8`) | **PENDING** (`SELF_HOSTED_BASE_URL` unset in `.env`) | — | — | — | Smoke-test against live `vLLM` L4 endpoint before Step 4 |
+
+- **Full `v2.6` Gemini `DEV` rerun (`0d44166` vs `9a5f965`):** Retrieval, routing, abstention, citation validity, and RBAC safety matched identically (`recall_at_5 = 0.944569`, `hit_at_5 = 1.0`, `mrr_at_10 = 0.99505`, `ndcg_at_10 = 0.982366`, `citation_validity = 1.0`, `abstention_accuracy = 1.0`, `rbac_leak_count = 0`, `provider/schema/intent_fallback/cutoff/refusal = 0`). Two `answer_correctness` items varied due to Vertex AI non-determinism at `temperature=0.0` (`109/111 = 0.981982` vs `111/111 = 1.0`; `faithfulness_observed = 0.990991` vs `1.0`): `dev_inj_002` (omitted secondary scope details) and `dev_temporal_003` (rendered `CA` as Canada instead of California).
